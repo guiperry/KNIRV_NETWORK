@@ -34,6 +34,24 @@ export declare const PURPOSE_BOND_HOLD = "bond-hold";
 export declare const PURPOSE_BOND_RELEASE = "bond-release";
 export declare const AUTHORITY_DOMAIN = "knirv.authority";
 export declare const PURPOSE_BOOTNODE_ENROLL = "bootnode-enroll";
+export declare const CHAIN_DOMAIN = "knirv.chain";
+export declare const PURPOSE_CHAIN_CHECKPOINT = "chain-checkpoint";
+export declare const PURPOSE_SERVICE_MESSAGE = "service-message";
+export declare const PURPOSE_BLOCK_PROPOSER = "block-proposer";
+export declare const PURPOSE_CHAIN_REGISTRATION = "chain-registration";
+export declare const ORACLE_DOMAIN = "knirv.oracle";
+export declare const PURPOSE_ORACLE_MINT = "oracle-mint";
+export declare const PURPOSE_ORACLE_TRANSFER = "oracle-transfer";
+export declare const PURPOSE_ORACLE_BURN = "oracle-burn";
+export declare const PURPOSE_WALLET_REGISTRATION = "wallet-registration";
+export declare const PURPOSE_VERIFIER_ATTESTATION = "verifier-attestation";
+/**
+ * Rejects a 64-byte r||s signature whose s is above n/2 or zero (the high-S twin
+ * of a valid signature is a second encoding of the same signature). The core also
+ * checks this; the binding repeats it so a stale core artifact cannot accept it.
+ * Other lengths are left to the core to report.
+ */
+export declare function assertLowS(signature: Uint8Array): void;
 export interface BootnodeEnrollment {
     challenge: SignedMessageEnvelope;
     approval: SignedMessageEnvelope;

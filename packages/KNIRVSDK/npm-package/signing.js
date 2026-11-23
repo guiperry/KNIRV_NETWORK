@@ -36,6 +36,38 @@ export const PURPOSE_BOND_RELEASE = 'bond-release';
 // Boot-node enrollment (DEC-2 / 2d.2) domain and purpose.
 export const AUTHORITY_DOMAIN = 'knirv.authority';
 export const PURPOSE_BOOTNODE_ENROLL = 'bootnode-enroll';
+// U12 reserved chain and oracle domains. Mirrors core/src/signing.rs.
+export const CHAIN_DOMAIN = 'knirv.chain';
+export const PURPOSE_CHAIN_CHECKPOINT = 'chain-checkpoint';
+export const PURPOSE_SERVICE_MESSAGE = 'service-message';
+export const PURPOSE_BLOCK_PROPOSER = 'block-proposer';
+export const PURPOSE_CHAIN_REGISTRATION = 'chain-registration';
+export const ORACLE_DOMAIN = 'knirv.oracle';
+export const PURPOSE_ORACLE_MINT = 'oracle-mint';
+export const PURPOSE_ORACLE_TRANSFER = 'oracle-transfer';
+export const PURPOSE_ORACLE_BURN = 'oracle-burn';
+export const PURPOSE_WALLET_REGISTRATION = 'wallet-registration';
+export const PURPOSE_VERIFIER_ATTESTATION = 'verifier-attestation';
+// secp256k1 group order n and n/2 for the low-S rule.
+const SECP256K1_N = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141');
+const SECP256K1_HALF_N = SECP256K1_N >> 1n;
+/**
+ * Rejects a 64-byte r||s signature whose s is above n/2 or zero (the high-S twin
+ * of a valid signature is a second encoding of the same signature). The core also
+ * checks this; the binding repeats it so a stale core artifact cannot accept it.
+ * Other lengths are left to the core to report.
+ */
+export function assertLowS(signature) {
+    if (signature.length !== 64)
+        return;
+    let s = 0n;
+    for (const byte of signature.subarray(32))
+        s = (s << 8n) | BigInt(byte);
+    if (s === 0n)
+        throw new Error('signing: signature s must be non-zero');
+    if (s > SECP256K1_HALF_N)
+        throw new Error('signing: signature s must be low-S (s <= n/2)');
+}
 const bytesOf = (reply) => fromBase64(reply.bytes_base64);
 const wireAction = (a) => ({
     schema_version: a.schemaVersion, action: a.action, sender: a.sender, recipient: a.recipient, amount: a.amount,
@@ -84,9 +116,11 @@ export function parseMessageEnvelope(data) {
     return { schemaVersion: p.schema_version, domain: p.domain, purpose: p.purpose, chainId: p.chain_id, nonce: p.nonce, issuedAtUnix: big(p.issued_at_unix), expiresAtUnix: big(p.expires_at_unix), payload: fromBase64(p.payload_base64) };
 }
 export async function verifyMessage(signed, expectedDomain, expectedPurpose, expectedChainId, expectedNonce, now) {
+    assertLowS(fromBase64(signed.signature));
     callLocal('signing.verify_message', { signed, domain: expectedDomain, purpose: expectedPurpose, chain_id: expectedChainId, nonce: expectedNonce, now_unix: unixSeconds(now) });
 }
 export async function verifyMessagePayload(signed, expectedDomain, expectedPurpose, expectedChainId, expectedPayload, now) {
+    assertLowS(fromBase64(signed.signature));
     callLocal('signing.verify_message_payload', { signed, domain: expectedDomain, purpose: expectedPurpose, chain_id: expectedChainId, payload_base64: toBase64(expectedPayload), now_unix: unixSeconds(now) });
 }
 // ---- Root tx-chain registry record signing (CRITICAL: unauthenticated POST /register) ----
@@ -193,6 +227,7 @@ export async function verifyMessageEnvelope(signed, expected) {
         const received = fromBase64(signed.envelope);
         if (canonical.length !== received.length || canonical.some((byte, index) => byte !== received[index]))
             return false;
+        assertLowS(fromBase64(signed.signature));
         // The envelope bytes are identical, so checking at its own issue time
         // exercises the signature and address without a wall-clock dependency.
         callLocal('signing.verify_message', {

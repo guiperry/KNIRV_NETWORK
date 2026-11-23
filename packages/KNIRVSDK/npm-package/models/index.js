@@ -120,8 +120,7 @@ export class ModelsClient {
     // ---- HANDS (server_tasks) -------------------------------------------------
     // Thin transport mirror of the Go SDK's HandsPrefix/RoleHands and the
     // KNIRVMODELS HANDS facade (pkg/models/hands.go). Untrained HANDS returns 503
-    // (NotReadyError) for generate. Only /generate is served: status, health,
-    // models, weights, plan and act were removed (Q169); /train is backend-only.
+    // (NotReadyError) for generate/plan/act/weights; status/health/models stay 200.
     handsGenerate(prompt, opts = {}) {
         return this.post(`${HandsPrefix}/generate`, { prompt, ...opts });
     }

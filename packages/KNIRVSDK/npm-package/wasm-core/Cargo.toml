@@ -1,6 +1,6 @@
 [package]
 name = "knirv-sdk-wasm-core"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 rust-version = "1.87"
 description = "Portable WebAssembly core for the KNIRV SDK npm package"
@@ -13,8 +13,11 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 hex = "0.4"
 sha2 = "0.10"
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
+# Keep the Rust bindings aligned with the pinned local wasm-bindgen CLI. This
+# prevents wasm-pack from attempting an implicit helper download during npm
+# prepack, which makes publishing non-reproducible.
+wasm-bindgen = "=0.2.127"
+wasm-bindgen-futures = "=0.4.77"
 js-sys = "0.3"
 # The Rust core is the source of truth. Only its local (non-network) operations
 # are reachable from here, so the HTTP stack is dropped at link time.
@@ -30,4 +33,6 @@ strip = "symbols"
 # The bundled wasm-opt version in this environment does not support Rust's
 # bulk-memory instructions. A current CI wasm-opt may be enabled separately.
 [package.metadata.wasm-pack.profile.release]
+# The bundled wasm-opt version in this environment does not support Rust's
+# bulk-memory instructions. A current CI wasm-opt may be enabled separately.
 wasm-opt = false

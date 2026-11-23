@@ -1,0 +1,31 @@
+import * as signing from './signing.js';
+// Pins every reserved domain and purpose literal. The Rust table in
+// core/src/signing.rs (RESERVED_DOMAIN_PURPOSES) and the Go constants in
+// go-package/signing/domains.go carry the same values; a typo in any one of them
+// changes the signed bytes, so each literal is asserted by name here.
+const expected = {
+    CONTROLLER_DOMAIN: 'knirv.controller',
+    REGISTRY_DOMAIN: 'knirv.registry',
+    AUTHORITY_DOMAIN: 'knirv.authority',
+    PURPOSE_BOOTNODE_ENROLL: 'bootnode-enroll',
+    PURPOSE_BOND_HOLD: 'bond-hold',
+    PURPOSE_BOND_RELEASE: 'bond-release',
+    CHAIN_DOMAIN: 'knirv.chain',
+    PURPOSE_CHAIN_CHECKPOINT: 'chain-checkpoint',
+    PURPOSE_SERVICE_MESSAGE: 'service-message',
+    PURPOSE_BLOCK_PROPOSER: 'block-proposer',
+    PURPOSE_CHAIN_REGISTRATION: 'chain-registration',
+    ORACLE_DOMAIN: 'knirv.oracle',
+    PURPOSE_ORACLE_MINT: 'oracle-mint',
+    PURPOSE_ORACLE_TRANSFER: 'oracle-transfer',
+    PURPOSE_ORACLE_BURN: 'oracle-burn',
+    PURPOSE_WALLET_REGISTRATION: 'wallet-registration',
+    PURPOSE_VERIFIER_ATTESTATION: 'verifier-attestation',
+};
+const exported = signing;
+for (const [name, value] of Object.entries(expected)) {
+    if (exported[name] !== value) {
+        throw new Error(`${name} must equal ${JSON.stringify(value)}, got ${JSON.stringify(exported[name])}`);
+    }
+}
+console.log(`reservedDomains.test: ok (${Object.keys(expected).length} literals pinned)`);

@@ -11,7 +11,7 @@ const coreAssets = resolve(root, "../core/wasm-modules/assets");
 rmSync(output, { recursive: true, force: true });
 mkdirSync(output, { recursive: true });
 
-execFileSync("wasm-pack", ["build", "wasm-core", "--target", "web", "--release", "--out-dir", "../wasm", "--out-name", "knirv_sdk_core"], {
+execFileSync("wasm-pack", ["build", "wasm-core", "--target", "web", "--release", "--out-dir", "../wasm", "--out-name", "knirv_sdk_core", "--mode", "no-install"], {
   cwd: root,
   stdio: "inherit",
   // The release environment deliberately pins wasm-pack; suppress its
