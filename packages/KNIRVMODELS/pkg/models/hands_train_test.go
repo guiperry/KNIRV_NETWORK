@@ -66,20 +66,27 @@ func writeTrainAsset(t *testing.T, path string, frames []trainFrame) {
 	}
 }
 
-func mountTrainHands(t *testing.T, gen generator) *httptest.Server {
+// trainServer pairs a HANDS mux served on a Unix socket with a client that dials
+// that socket. /train is socket-only, so every train call goes through it.
+type trainServer struct {
+	h      *Hands
+	client *http.Client
+	base   string
+}
+
+func mountTrainHands(t *testing.T, gen generator) *trainServer {
 	t.Helper()
 	h := NewHandsWith(func() (generator, error) { return gen, nil },
 		nil, nil, nil, frame.Default())
 	mux := http.NewServeMux()
 	h.Mount(mux, "/models/hands")
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return srv
+	client, base := serveOnUnixSocket(t, mux)
+	return &trainServer{h: h, client: client, base: base}
 }
 
-func postTrain(t *testing.T, srv *httptest.Server, body string) *http.Response {
+func postTrain(t *testing.T, s *trainServer, body string) *http.Response {
 	t.Helper()
-	resp, err := http.Post(srv.URL+"/models/hands/train", "application/json", bytes.NewBufferString(body))
+	resp, err := s.client.Post(s.base+"/models/hands/train", "application/json", bytes.NewBufferString(body))
 	if err != nil {
 		t.Fatalf("post train: %v", err)
 	}
@@ -87,21 +94,14 @@ func postTrain(t *testing.T, srv *httptest.Server, body string) *http.Response {
 	return resp
 }
 
-func waitForJob(t *testing.T, srv *httptest.Server) map[string]any {
+// waitForJob polls the in-process job snapshot (GET /status was removed) until
+// the training job leaves the running state.
+func waitForJob(t *testing.T, s *trainServer) *TrainJob {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		resp, err := http.Get(srv.URL + "/models/hands/status")
-		if err != nil {
-			t.Fatalf("status: %v", err)
-		}
-		var payload struct {
-			Training map[string]any `json:"training"`
-		}
-		_ = json.NewDecoder(resp.Body).Decode(&payload)
-		resp.Body.Close()
-		if payload.Training != nil && payload.Training["state"] != "running" {
-			return payload.Training
+		if job := s.h.trainingSnapshot(); job != nil && job.State != "running" {
+			return job
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -135,8 +135,8 @@ func TestHandsTrainTrainsAndSaves(t *testing.T) {
 	}
 
 	final := waitForJob(t, srv)
-	if final["state"] != "succeeded" {
-		t.Fatalf("final state = %v (%v), want succeeded", final["state"], final["error"])
+	if final.State != "succeeded" {
+		t.Fatalf("final state = %v (%v), want succeeded", final.State, final.Error)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "model-latest")); err != nil {
 		t.Fatalf("checkpoint not saved: %v", err)
@@ -159,7 +159,7 @@ func TestHandsTrainRejectsBadRequests(t *testing.T) {
 	writeTrainAsset(t, asset, []trainFrame{{id: "f1", valid: true, tokens: []int{1, 2, 3, 4}}})
 	srv := mountTrainHands(t, newTrainEngine(t))
 
-	if resp, err := http.Get(srv.URL + "/models/hands/train"); err != nil {
+	if resp, err := srv.client.Get(srv.base + "/models/hands/train"); err != nil {
 		t.Fatal(err)
 	} else if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("GET status = %d, want 405", resp.StatusCode)
@@ -236,7 +236,7 @@ func TestHandsTrainConflictAndGenerationBlocked(t *testing.T) {
 		t.Fatalf("second train status = %d, want 409", resp.StatusCode)
 	}
 
-	gresp, err := http.Post(srv.URL+"/models/hands/generate", "application/json",
+	gresp, err := srv.client.Post(srv.base+"/models/hands/generate", "application/json",
 		bytes.NewBufferString(`{"prompt":"hi","maxTokens":4}`))
 	if err != nil {
 		t.Fatal(err)
@@ -248,8 +248,8 @@ func TestHandsTrainConflictAndGenerationBlocked(t *testing.T) {
 
 	close(gen.release)
 	final := waitForJob(t, srv)
-	if final["state"] != "succeeded" {
-		t.Fatalf("final state = %v, want succeeded", final["state"])
+	if final.State != "succeeded" {
+		t.Fatalf("final state = %v, want succeeded", final.State)
 	}
 }
 
@@ -296,5 +296,47 @@ func TestHandsTrainRejectsOutOfVocabularyTokens(t *testing.T) {
 	resp := postTrain(t, srv, `{"input":`+strconv.Quote(asset)+`,"contextLength":4}`)
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422 for out-of-vocabulary token", resp.StatusCode)
+	}
+}
+
+// /train is socket-only: the same mux served over TCP must refuse it (404), must
+// not start a job, and must still serve /generate there.
+func TestHandsTrainRefusedOnTCP(t *testing.T) {
+	t.Setenv("KNIRV_HANDS_ENABLED", "1")
+	dir := t.TempDir()
+	t.Setenv("KNIRV_HANDS_DIR", dir)
+	asset := filepath.Join(dir, "corpus.nrv")
+	writeTrainAsset(t, asset, []trainFrame{{id: "f1", valid: true, tokens: []int{1, 2, 3, 4}}})
+
+	h := NewHandsWith(func() (generator, error) { return newTrainEngine(t), nil },
+		nil, nil, nil, frame.Default())
+	mux := http.NewServeMux()
+	h.Mount(mux, "/models/hands")
+	tcp := httptest.NewServer(mux)
+	t.Cleanup(tcp.Close)
+
+	body := `{"input":` + strconv.Quote(asset) + `,"maxSteps":1,"contextLength":4}`
+	resp, err := http.Post(tcp.URL+"/models/hands/train", "application/json", bytes.NewBufferString(body))
+	if err != nil {
+		t.Fatalf("tcp train: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("TCP /train status = %d, want 404", resp.StatusCode)
+	}
+	if job := h.trainingSnapshot(); job != nil {
+		t.Fatalf("TCP /train started a job: %+v", job)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "model-latest")); err == nil {
+		t.Fatalf("TCP /train wrote a checkpoint")
+	}
+
+	gresp, err := http.Post(tcp.URL+"/models/hands/generate", "application/json", bytes.NewBufferString(`{"prompt":"hi","n":4}`))
+	if err != nil {
+		t.Fatalf("tcp generate: %v", err)
+	}
+	gresp.Body.Close()
+	if gresp.StatusCode == http.StatusNotFound {
+		t.Fatalf("TCP /generate is not mounted; it must stay served")
 	}
 }

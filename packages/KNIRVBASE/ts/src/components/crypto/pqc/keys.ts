@@ -101,6 +101,19 @@ function resolveLegacyMLDSAField(current: Uint8Array, legacyField: unknown, suff
   return current;
 }
 
+// ML-DSA-65 key seed length (FIPS 204). The Rust core writes this seed as mldsa_private_key.
+const MLDSA_SEED_LEN = 32;
+
+// expandMLDSASeed derives the ML-DSA-65 key pair from a 32-byte seed (FIPS 204 KeyGen).
+// If wantPub is non-empty it must equal the derived public key; a mismatch is refused.
+function expandMLDSASeed(seed: Uint8Array, wantPub: Uint8Array): { publicKey: Uint8Array; secretKey: Uint8Array } {
+  const { publicKey, secretKey } = ml_dsa65.keygen(seed);
+  if (wantPub.length && !bytesEqual(wantPub, publicKey)) {
+    throw new Error('mldsa_public_key does not match the mldsa_private_key seed');
+  }
+  return { publicKey, secretKey };
+}
+
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -120,12 +133,20 @@ export function loadPQCKeyPair(data: string): PQCKeyPair {
     );
   }
   // TODO(PI_Q31): drop the dilithium_* fallback after the next release.
-  const mldsaPub = resolveLegacyMLDSAField(bufferFromField(j.mldsa_public_key), j.dilithium_public_key, 'public_key');
-  const mldsaPriv = resolveLegacyMLDSAField(
+  let mldsaPub = resolveLegacyMLDSAField(bufferFromField(j.mldsa_public_key), j.dilithium_public_key, 'public_key');
+  let mldsaPriv = resolveLegacyMLDSAField(
     bufferFromField(j.mldsa_private_key),
     j.dilithium_private_key,
     'private_key'
   );
+  // The Rust core stores the 32-byte FIPS 204 seed as mldsa_private_key and derives the
+  // public key from it. Expand the seed to the full ML-DSA-65 secret key here. A full
+  // secret key (the form this binding writes) is loaded as-is.
+  if (mldsaPriv.length === MLDSA_SEED_LEN) {
+    const expanded = expandMLDSASeed(mldsaPriv, mldsaPub);
+    mldsaPub = expanded.publicKey;
+    mldsaPriv = expanded.secretKey;
+  }
   return {
     id: j.id,
     name: j.name,

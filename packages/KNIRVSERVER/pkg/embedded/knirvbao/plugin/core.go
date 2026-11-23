@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 )
 
-const embeddedCoreVersion = "0.2.1"
-const embeddedCoreDigest = "d0ab3b57ce5d2aeee7f6727faaa91a3f6a56149fc34539723517a2a974484092"
+const embeddedCoreVersion = "0.2.2"
+const embeddedCoreDigest = "75d9956a59bc16e70a70973680235ade9fee8f9f51ac52c6d7a5ba17bd188250"
 
 //go:embed assets/knirv_core.wasm
 var embeddedCore []byte

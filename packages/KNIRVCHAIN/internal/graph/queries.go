@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"KNIRVCHAIN/internal/database"
+	pb "KNIRVCHAIN/internal/protocol/proto"
 	"KNIRVCHAIN/internal/types"
 )
 
@@ -31,13 +32,13 @@ func (gq *GraphQueries) GetNodeStore() *NodeStore {
 }
 
 // FindErrorNodesByType finds error nodes by error type
-func (gq *GraphQueries) FindErrorNodesByType(errorType string, limit int) ([]*types.ErrorNodeRecord, error) {
+func (gq *GraphQueries) FindErrorNodesByType(errorType string, limit int) ([]*pb.ErrorNode, error) {
 	nodeIDs, err := gq.nodeStore.ListNodesByType("error_node")
 	if err != nil {
 		return nil, fmt.Errorf("failed to list error nodes: %w", err)
 	}
 
-	var errorNodes []*types.ErrorNodeRecord
+	var errorNodes []*pb.ErrorNode
 	for _, id := range nodeIDs {
 		node, err := gq.nodeStore.GetErrorNode(id)
 		if err != nil {
@@ -486,7 +487,7 @@ func (gq *GraphQueries) GetRecentNodes(hours int, limit int) ([]*RecentNodeResul
 			// Extract creation time (this is a simplified approach)
 			var createdAt int64
 			switch n := node.(type) {
-			case *types.ErrorNodeRecord:
+			case *pb.ErrorNode:
 				createdAt = n.CreatedAt
 			case *types.SkillNode:
 				createdAt = n.CreatedAt

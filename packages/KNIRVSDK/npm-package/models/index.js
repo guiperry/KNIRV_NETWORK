@@ -120,20 +120,10 @@ export class ModelsClient {
     // ---- HANDS (server_tasks) -------------------------------------------------
     // Thin transport mirror of the Go SDK's HandsPrefix/RoleHands and the
     // KNIRVMODELS HANDS facade (pkg/models/hands.go). Untrained HANDS returns 503
-    // (NotReadyError) for generate/plan/act/weights; status/health/models stay 200.
-    handsStatus() { return this.json(`${HandsPrefix}/status`); }
-    handsHealth() { return this.json(`${HandsPrefix}/health`); }
-    handsModels() { return this.json(`${HandsPrefix}/models`); }
-    /** 503 -> NotReadyError until HANDS has a checkpoint. */
-    handsWeights() { return this.requestWithHeaders(`${HandsPrefix}/weights`, "GET", undefined, {}); }
+    // (NotReadyError) for generate. Only /generate is served: status, health,
+    // models, weights, plan and act were removed (Q169); /train is backend-only.
     handsGenerate(prompt, opts = {}) {
         return this.post(`${HandsPrefix}/generate`, { prompt, ...opts });
-    }
-    handsPlan(prompt, opts = {}) {
-        return this.post(`${HandsPrefix}/plan`, { prompt, ...opts });
-    }
-    handsAct(prompt, opts = {}) {
-        return this.post(`${HandsPrefix}/act`, { prompt, ...opts });
     }
     // ---- HEAD VLM (vision / multimodal) ----------------------------------------
     // Transport mirror of the Go SDK HeadVision / HeadGenerate / HeadStatus. The four
@@ -168,20 +158,6 @@ export class ModelsClient {
         if (out.error)
             throw new Error(`heart: ${out.error}`);
         return out.text ?? "";
-    }
-    /** Decision-aware HEART generate. When resolve is true HEART consults the
-     *  decision core; otherwise it degrades to plain generation and never fails
-     *  just because the core is unavailable. Returns the full response. */
-    async heartGenerateWithDecision(prompt, resolve, decision) {
-        const body = { prompt };
-        if (resolve)
-            body.with_decision = true;
-        if (decision)
-            body.decision = decision;
-        const out = await this.post(`${HEART_PREFIX}/generate`, body);
-        if (out.error)
-            throw new Error(`heart: ${out.error}`);
-        return out;
     }
     hasherValidate(req) { return this.post(`${HASHER_PREFIX}/validate`, req); }
     hasherInfer(text) { return this.post(`${HASHER_PREFIX}/infer`, { text }); }

@@ -779,3 +779,14 @@ force-release-micro-nowebview-public:
 	echo "--------------------------------------------------"; \
 	echo "Release $$NEW_VERSION (NoWebView) has been built and uploaded to the public repository."; \
 	echo "Public repo: /home/gperry/Documents/GitHub/KNIRV/_PUBLIC"
+
+# Regenerate internal/protocol/proto/graph.pb.go from shared-proto with the pinned
+# protoc / protoc-gen-go (see scripts/proto-gen.sh). No schema change.
+.PHONY: proto
+proto:
+	../../scripts/proto-gen.sh "$(CURDIR)" KNIRVCHAIN/internal/protocol/proto
+# Drift check (DVE-D3-2): regenerate into a temp dir and diff against the committed
+# graph.pb.go. Never writes into the tree. See scripts/proto-check.sh.
+.PHONY: proto-check
+proto-check:
+	../../scripts/proto-check.sh "$(CURDIR)" KNIRVCHAIN/internal/protocol/proto

@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -552,6 +553,29 @@ func (s *Server) setupRoutes() error {
 		// /api/chain/* — Standardized chain prefix (Phase 2).
 		// Strip /api/chain prefix so /api/chain/chain becomes /chain,
 		// matching KNIRVCHAIN's native route format.
+		// State-changing PoAuD management routes need an admin bearer token at the
+		// gateway (same requireAdminJWT wrapper as the monitor prefixes). They must be
+		// registered before the /api/chain/ prefix below, which gorilla/mux matches
+		// first-come. GET /api/chain/poaud/status and all other /api/chain/* routes
+		// are unchanged. The gated set is decided on the normalised path (see
+		// isChainPoAuDGated), so trailing-slash, %2F and dot-segment spellings of
+		// the four routes cannot skip the gate.
+		// The gateway's own internal token is attached only after requireAdminJWT
+		// passes (withChainInternalToken), so KNIRVCHAIN's token gate on these four
+		// routes is satisfied for admins and never for anyone else.
+		if s.config.InternalAuthToken == "" {
+			s.logger.Warn("KNIRV_INTERNAL_AUTH_TOKEN is unset: admin-gated /api/chain/poaud management routes are forwarded without the internal token and KNIRVCHAIN will answer 503")
+		}
+		r.PathPrefix("/api/chain/").MatcherFunc(isChainPoAuDGated).Handler(requireAdminJWT(withChainInternalToken(s.config.InternalAuthToken, http.StripPrefix("/api/chain", chainProxy).ServeHTTP)))
+		// State-changing KNIRVCHAIN routes with no legitimate gateway caller: admin JWT only.
+		r.PathPrefix("/api/chain/").MatcherFunc(isChainStateChangingGated).Handler(requireAdminJWT(http.StripPrefix("/api/chain", chainProxy).ServeHTTP))
+		// KNIRVCHAIN's /internal/* routes (dht, db, p2p received-block/tx, chain sync)
+		// have no credential check and are for node-local and peer traffic only.
+		// Answer 404 for every spelling of them before the prefix proxy below sees them.
+		r.PathPrefix("/api/chain/").MatcherFunc(isChainInternalRequest).HandlerFunc(http.NotFound)
+		// Routes that must never be reachable through the passthrough (the public
+		// event-bundle mint has its own session-authorised route; the faucet is test-only).
+		r.PathPrefix("/api/chain/").MatcherFunc(isChainBlockedRequest).HandlerFunc(http.NotFound)
 		r.PathPrefix("/api/chain/").Handler(http.StripPrefix("/api/chain", chainProxy))
 
 		// Flat /chain/* redirect → /api/chain/* (Phase 2)
@@ -623,15 +647,28 @@ func (s *Server) setupRoutes() error {
 	if s.config.GraphSocketPath != "" {
 		graphProxy := newSocketProxy(s.config.GraphSocketPath, "http://knirvgraph")
 
-		// /api/graph/* — Standardized graph prefix.
-		// Strip /api/graph so /api/graph/* becomes /* on KNIRVGRAPH.
-		r.PathPrefix("/api/graph/").Handler(http.StripPrefix("/api/graph", graphProxy))
+		// /api/graph/* — Standardized graph prefix. Only /api is stripped, so the
+		// public path /api/graph/errors/commit reaches KNIRVGRAPH as
+		// /graph/errors/commit, the route KNIRVGRAPH serves.
+		//
+		// Legacy aliases stay so existing callers keep working. They are
+		// registered first because mux matches in registration order.
+		//   /api/graph/graph/* → /graph/*  (doubled prefix used before this fix)
+		//   /api/graph/nrv/*   → /nrv/*    (pre-rename routes; embedded webgui uses these)
+		r.PathPrefix("/api/graph/graph/").Handler(http.StripPrefix("/api/graph", graphProxy))
+		r.PathPrefix("/api/graph/nrv/").Handler(http.StripPrefix("/api/graph", graphProxy))
+		r.PathPrefix("/api/graph/").Handler(http.StripPrefix("/api", graphProxy))
 
-		// Flat /graph/* redirect → /api/graph/*
-		r.PathPrefix("/graph/").Handler(http.StripPrefix("/graph",
-			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				http.Redirect(w, r, "/api/graph"+r.URL.Path, http.StatusMovedPermanently)
-			})))
+		// Flat /graph/* redirect → /api/graph/*. The prefix is not stripped here:
+		// /graph/errors/commit must redirect to /api/graph/errors/commit. The
+		// query string is kept.
+		r.PathPrefix("/graph/").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			target := "/api" + r.URL.Path
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusMovedPermanently)
+		})
 
 		s.logger.Info("Graph proxy registered", zap.String("socket", s.config.GraphSocketPath))
 	} else {
@@ -655,6 +692,9 @@ func (s *Server) setupRoutes() error {
 	} else {
 		s.logger.Warn("Shell proxy not configured — /api/shell/* will not be proxied")
 	}
+
+	// HANDS routes are never public: 404 before the generic models socket proxy.
+	registerKnirvModelsHandsNotFound(r)
 
 	// Models proxy — KNIRVMODELS via Unix socket (Phase 8)
 	if s.config.ModelsSocketPath != "" {
@@ -1094,24 +1134,37 @@ func (s *Server) Start() error {
 		}
 	}
 
-	// Setup CORS.
-	//
-	// AllowedOrigins must NOT be the literal "*" here: rs/cors sends whatever
-	// is configured verbatim as Access-Control-Allow-Origin, and per the Fetch
-	// spec browsers reject "Access-Control-Allow-Origin: *" combined with
-	// "Access-Control-Allow-Credentials: true" — the response must echo the
-	// specific requesting origin instead. AllowOriginFunc achieves "allow any
-	// origin" while making rs/cors echo back the actual Origin header, which
-	// is what every browser-side gateway health probe (WebGUI port scan, P2P
-	// transport modal, etc.) needs to succeed instead of silently CORS-failing.
-	c := cors.New(cors.Options{
-		AllowOriginFunc:  func(origin string) bool { return true },
+	// Setup CORS. Two exact-match policies, selected by path:
+	//   - API routes: allowlist from CORSAllowedOrigins, overridden by
+	//     KNIRV_GATEWAY_CORS_ORIGINS. Credentials only when the list is non-empty.
+	//   - /health: separate non-credentialed policy so browser probes keep
+	//     working. Credentials are never granted there.
+	apiRule := gatewayAPICORSRule(s.config.CORSAllowedOrigins)
+	probeRule := gatewayProbeCORSRule()
+	corsHeaders := []string{"Authorization", "Content-Type", "Accept", "X-Requested-With"}
+	apiCORS := cors.New(cors.Options{
+		AllowOriginFunc:  apiRule.AllowOrigin,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"*"},
-		AllowCredentials: true,
+		AllowedHeaders:   corsHeaders,
+		AllowCredentials: apiRule.AllowCredentials,
+	})
+	probeCORS := cors.New(cors.Options{
+		AllowOriginFunc:  probeRule.AllowOrigin,
+		AllowedMethods:   []string{"GET", "HEAD", "OPTIONS"},
+		AllowedHeaders:   corsHeaders,
+		AllowCredentials: probeRule.AllowCredentials,
 	})
 
-	handler := c.Handler(wrapWithSecurityHeaders(s.router))
+	secured := wrapWithSecurityHeaders(s.router)
+	apiHandler := apiCORS.Handler(secured)
+	probeHandler := probeCORS.Handler(secured)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if gatewayIsCORSProbePath(r.URL.Path) {
+			probeHandler.ServeHTTP(w, r)
+			return
+		}
+		apiHandler.ServeHTTP(w, r)
+	})
 
 	listenAddr := fmt.Sprintf(":%d", s.actualPort)
 	s.httpServer = &http.Server{
@@ -1246,8 +1299,11 @@ func newSocketProxy(socketPath, targetBase string) *httputil.ReverseProxy {
 		},
 	}
 	target, _ := url.Parse(targetBase)
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.Transport = transport
+	proxy := &httputil.ReverseProxy{
+		Transport: transport,
+		// Rewrite (not Director) via gatewayRewrite, shared with newHTTPProxy.
+		Rewrite: gatewayRewrite(target),
+	}
 	// Strip CORS headers from the upstream response so the gateway's own CORS
 	// middleware is the single authority.  Without this the backend can inject
 	// Access-Control-Allow-Origin alongside the gateway's wildcard, producing
@@ -1352,8 +1408,13 @@ func newHTTPProxy(targetBase string) (*httputil.ReverseProxy, error) {
 	if err != nil {
 		return nil, err
 	}
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.FlushInterval = -1
+	// Same inbound-header sanitizing as newSocketProxy (PI_Q277b F2): a client
+	// cannot spoof X-KNIRV-*, X-Forwarded-*, Forwarded or X-Real-IP into these
+	// backends (KNIRVSERVER, Xion, IPFS, embedder).
+	proxy := &httputil.ReverseProxy{
+		Rewrite:       gatewayRewrite(target),
+		FlushInterval: -1,
+	}
 	proxy.ModifyResponse = func(response *http.Response) error {
 		for _, header := range []string{
 			"Access-Control-Allow-Origin", "Access-Control-Allow-Headers",
@@ -1728,12 +1789,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"dht":       dhtStatus,
 	}
 
+	status = gatewayHealthBody(status, r.Header.Get("Origin") != "")
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(status)
 }
 
 func (s *Server) handleControllerProxy() http.Handler {
-	return s.proxyHandler.DynamicProxy(func(r *http.Request) (string, error) {
+	return s.controllerProxyFor(func(r *http.Request) (string, error) {
 		sess, err := s.sessionManager.GetOrCreate(r, nil)
 		if err != nil {
 			return "", fmt.Errorf("failed to get session: %w", err)
@@ -1745,6 +1807,28 @@ func (s *Server) handleControllerProxy() http.Handler {
 		}
 
 		return controllerURL, nil
+	})
+}
+
+// controllerProxyFor builds the /controller proxy for a resolved target. The
+// inbound request is sanitized before it reaches the proxy, so client-supplied
+// X-KNIRV-*, X-Forwarded-*, Forwarded and X-Real-IP never reach the controller.
+func (s *Server) controllerProxyFor(getTarget func(*http.Request) (string, error)) http.Handler {
+	return controllerInboundSanitizer(s.proxyHandler.DynamicProxy(getTarget))
+}
+
+// controllerInboundSanitizer strips client identity and forwarding headers
+// before the request is proxied. The proxy's own Director then sets
+// X-Forwarded-For from the peer (the stripped inbound copy is gone, so it is
+// set once). X-Real-IP is set from the peer like the other gateway proxies.
+// Internal token and app-forward marker are not set on this route.
+func controllerInboundSanitizer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stripInboundIdentityHeaders(r.Header)
+		if host := gatewayRemoteHost(r.RemoteAddr); host != "" {
+			r.Header.Set("X-Real-IP", host)
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -2294,6 +2378,106 @@ func (s *Server) handleCacheStatus(w http.ResponseWriter, r *http.Request) {
 		"count":     count,
 		"resources": resources,
 	})
+}
+
+// isChainInternalRequest reports whether an /api/chain/* request would reach
+// KNIRVCHAIN's /internal/* routes after the prefix is stripped. r.URL.Path is
+// already percent-decoded, so encoded spellings are covered. The remainder is
+// cleaned the way the chain's own mux cleans it, so dot segments and doubled
+// slashes resolve to the same answer. The match is case-insensitive.
+func isChainInternalRequest(r *http.Request, _ *mux.RouteMatch) bool {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/chain")
+	cleaned := path.Clean("/" + rest)
+	first := strings.SplitN(strings.TrimPrefix(strings.ToLower(cleaned), "/"), "/", 2)[0]
+	return first == "internal"
+}
+
+// chainPoAuDGatedPaths are the KNIRVCHAIN PoAuD management routes that need an
+// admin bearer token, as normalised /poaud/... paths (see chainSubpathNormalised).
+var chainPoAuDGatedPaths = map[string]bool{
+	"/poaud/enable":                 true,
+	"/poaud/disable":                true,
+	"/poaud/network-authors/add":    true,
+	"/poaud/network-authors/remove": true,
+}
+
+// isChainPoAuDGated reports whether an /api/chain/* request targets one of the
+// gated PoAuD routes, for any method and any spelling that normalises to it.
+// GET /poaud/status and GET /poaud/network-authors stay open.
+func isChainPoAuDGated(r *http.Request, _ *mux.RouteMatch) bool {
+	return chainPoAuDGatedPaths[chainSubpathNormalised(r)]
+}
+
+// withChainInternalToken puts the gateway's internal token into the request
+// context so the socket proxy's Rewrite sets X-KNIRV-Internal-Token on the
+// forwarded request. Wrap only the admin-gated handler, so the token is attached
+// after requireAdminJWT has passed. An empty token attaches nothing.
+func withChainInternalToken(token string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if token != "" {
+			r = r.WithContext(withGatewayInternalToken(r.Context(), token))
+		}
+		next(w, r)
+	}
+}
+
+// chainBlockedPaths are KNIRVCHAIN routes that the public /api/chain/ passthrough
+// must not carry, as normalised /api/... paths. The gateway's session-authorised
+// /api/v1/event-bundles/mint route is the only public event-bundle mint entry.
+var chainBlockedPaths = map[string]bool{
+	"/api/v1/event-bundles/mint": true,
+	"/test/faucet":               true,
+}
+
+// isChainBlockedRequest reports whether an /api/chain/* request targets a route in
+// chainBlockedPaths, for any spelling that normalises to it. Answer 404, never proxy.
+func isChainBlockedRequest(r *http.Request, _ *mux.RouteMatch) bool {
+	return chainBlockedPaths[chainSubpathNormalised(r)]
+}
+
+// chainAdminWriteExact and chainAdminWritePrefixes are state-changing KNIRVCHAIN
+// routes with no legitimate gateway caller (caller table in DIRECT_GwChain3). Every
+// method except GET, HEAD and OPTIONS is admin-gated on the normalised path. Reads
+// stay open: the arena reads /mcp/capability/list and /get through the gateway.
+var chainAdminWriteExact = map[string]bool{
+	"/validation-proofs/mint":   true,
+	"/ulora-bundles/mint":       true,
+	"/badge-credentials/mint":   true,
+	"/badge-credentials/revoke": true,
+	"/p2p/connect":              true,
+	"/nft/upload":               true,
+	"/nft/attach-capability":    true,
+	"/agent/capability/invoke":  true,
+}
+
+var chainAdminWritePrefixes = []string{"/mcp/capability", "/agent/resource-capability"}
+
+// isChainStateChangingGated reports whether an /api/chain/* request is a non-safe
+// method on one of the chainAdminWrite routes, for any spelling that normalises to it.
+func isChainStateChangingGated(r *http.Request, _ *mux.RouteMatch) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	p := chainSubpathNormalised(r)
+	if chainAdminWriteExact[p] {
+		return true
+	}
+	for _, base := range chainAdminWritePrefixes {
+		if p == base || strings.HasPrefix(p, base+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// chainSubpathNormalised returns the /api/chain-relative path the way the chain's
+// mux resolves it: r.URL.Path is already percent-decoded, the remainder is cleaned
+// (dot segments, doubled slashes, and any trailing slash are removed) and
+// lower-cased.
+func chainSubpathNormalised(r *http.Request) string {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/chain")
+	return strings.ToLower(path.Clean("/" + rest))
 }
 
 // Chain P2P proxy handlers

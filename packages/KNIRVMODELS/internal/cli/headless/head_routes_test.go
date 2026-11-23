@@ -219,10 +219,16 @@ func TestRegistryOverUnixSocketWithSDKClient(t *testing.T) {
 	if _, err := c.Manifest(ctx); err != nil {
 		t.Fatalf("manifest: %v", err)
 	}
-	// HANDS reaches /models/hands/status and reports as server_tasks in the registry.
+	// HANDS reaches /models/hands/generate (untrained => 503, never 404). The removed
+	// /status route must be a 404 (Q169).
 	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, sdk.HandsPrefix+"/generate", strings.NewReader(`{"prompt":"x","n":4}`)))
+	if rec.Code == http.StatusNotFound {
+		t.Fatalf("%s: got 404, want HANDS reachable", sdk.HandsPrefix+"/generate")
+	}
+	rec = httptest.NewRecorder()
 	s.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, sdk.HandsPrefix+"/status", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("%s: got %d, want 200 (HANDS reachable)", sdk.HandsPrefix+"/status", rec.Code)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("%s: got %d, want 404 (route removed)", sdk.HandsPrefix+"/status", rec.Code)
 	}
 }

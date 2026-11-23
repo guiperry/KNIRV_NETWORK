@@ -6,6 +6,7 @@
 pub mod eventlog;
 #[path = "../wasm-modules/proof-verifier/src/mmr.rs"]
 pub mod mmr;
+pub mod kinds;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

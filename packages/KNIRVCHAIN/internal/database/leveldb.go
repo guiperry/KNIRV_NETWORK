@@ -202,6 +202,31 @@ func (db *LevelDB) PutBytes(key string, data []byte) error {
 	return nil
 }
 
+// BytesWrite is one write in an atomic batch: a Put of Data under Key, or a
+// Delete of Key when Delete is set.
+type BytesWrite struct {
+	Key    string
+	Data   []byte
+	Delete bool
+}
+
+// WriteBytesBatch applies all writes in one goleveldb batch. The batch is
+// atomic: either every write is applied or none is.
+func (db *LevelDB) WriteBytesBatch(writes []BytesWrite) error {
+	batch := new(leveldb.Batch)
+	for _, write := range writes {
+		if write.Delete {
+			batch.Delete([]byte(write.Key))
+		} else {
+			batch.Put([]byte(write.Key), write.Data)
+		}
+	}
+	if err := db.Client.Write(batch, &opt.WriteOptions{Sync: true}); err != nil {
+		return fmt.Errorf("failed to write batch of %d keys: %w", len(writes), err)
+	}
+	return nil
+}
+
 // GetBytes retrieves raw byte data from the database
 func (db *LevelDB) GetBytes(key string) ([]byte, error) {
 	data, err := db.Client.Get([]byte(key), &opt.ReadOptions{})

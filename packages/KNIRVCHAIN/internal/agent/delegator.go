@@ -9,6 +9,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 
 	agentlog "KNIRVCHAIN/internal/log"
+	"KNIRVCHAIN/internal/safego"
 	"KNIRVCHAIN/internal/types"
 )
 
@@ -29,7 +30,7 @@ func StartTransactionDelegator(bc *BlockchainStruct, tpm *TransactionPoolManager
 
 	agentlog.LogInfo("Starting Transaction Delegator with PoAu-D enabled")
 
-	go func() {
+	safego.Go("agent.delegator", func() {
 		ticker := time.NewTicker(DelegationScanInterval)
 		defer ticker.Stop()
 
@@ -40,10 +41,13 @@ func StartTransactionDelegator(bc *BlockchainStruct, tpm *TransactionPoolManager
 			}
 
 			// Get transactions from the main pool
-			bc.Lock()
-			mainPoolTxs := make([]*Transaction, len(bc.TransactionPool))
-			copy(mainPoolTxs, bc.TransactionPool)
-			bc.Unlock()
+			mainPoolTxs := func() []*Transaction {
+				bc.Lock()
+				defer bc.Unlock()
+				txs := make([]*Transaction, len(bc.TransactionPool))
+				copy(txs, bc.TransactionPool)
+				return txs
+			}()
 
 			delegatedCount := 0
 			for _, tx := range mainPoolTxs {
@@ -70,7 +74,7 @@ func StartTransactionDelegator(bc *BlockchainStruct, tpm *TransactionPoolManager
 			// Reclaim stale delegated transactions
 			tpm.ReclaimStaleTransactions(MaxSubpoolStaleTime)
 		}
-	}()
+	})
 }
 
 // DelegateTransaction attempts to delegate an MCPInvokeCapability transaction to its owner

@@ -45,6 +45,11 @@ func knirvGraphConfig(appDataDir, binaryPath, authToken, oracledRPCURL string, p
 		k, v, _ := strings.Cut(kv, "=")
 		overrides[k] = v
 	}
+	// The launcher's internal token: KNIRVGRAPH's chain and oracle clients read
+	// it from this variable. An empty token adds no variable.
+	if authToken != "" {
+		overrides["KNIRV_INTERNAL_AUTH_TOKEN"] = authToken
+	}
 	if oracledRPCURL != "" {
 		overrides["KNIRV_ORACLED_RPC_URL"] = oracledRPCURL
 	}

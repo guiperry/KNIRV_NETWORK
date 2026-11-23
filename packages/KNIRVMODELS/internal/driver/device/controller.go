@@ -409,11 +409,18 @@ func (d *Device) unloadKernelModule() error {
 
 	d.originalModuleLoaded = true
 
-	// Stop any cgminer processes that might be using the device
-	log.Printf("Stopping cgminer processes...")
-	exec.Command("killall", "-9", "cgminer").Run()
-	exec.Command("killall", "-9", "bmminer").Run()
-	exec.Command("pkill", "-9", "-f", "cgminer").Run()
+	// Stop only the miner processes this process recorded when it started
+	// them (see minerstop.go). Miners are never killed by name. Unrecorded
+	// miners are logged and left running.
+	if psOut, err := exec.Command("ps", "aux").Output(); err != nil {
+		log.Printf("Warning: could not list processes to check for unrecorded miners: %v", err)
+	} else {
+		warnUnrecordedMiners(string(psOut), log.Printf)
+	}
+	log.Printf("Stopping recorded miner processes...")
+	if _, err := stopRecordedMiners(func(pid int) error { return syscall.Kill(pid, syscall.SIGKILL) }, log.Printf); err != nil {
+		log.Printf("Warning: failed to stop some recorded miner processes: %v", err)
+	}
 
 	// Give processes time to fully terminate and release device references
 	log.Printf("Waiting for processes to terminate...")

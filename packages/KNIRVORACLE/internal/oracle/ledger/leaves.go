@@ -20,13 +20,19 @@ import (
 // LeafListPath is the leaf-hash list that belongs to the log at logPath.
 func LeafListPath(logPath string) string { return logPath + ".leaves" }
 
-// openLeafList opens the leaf-hash list for appending, creating it if absent.
-func openLeafList(logPath string) (*os.File, error) {
-	f, err := os.OpenFile(LeafListPath(logPath), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
-	if err != nil {
-		return nil, fmt.Errorf("ledger: open leaf list: %w", err)
+// ensureLeafList opens the leaf-hash list for appending, creating it on the first
+// append. Open never creates it: an empty list created at startup would hide a
+// missing list (a legacy log with records and no list) from VerifyLeafList.
+func (l *Log) ensureLeafList() error {
+	if l.leaves != nil {
+		return nil
 	}
-	return f, nil
+	f, err := os.OpenFile(LeafListPath(l.path), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		return fmt.Errorf("ledger: open leaf list: %w", err)
+	}
+	l.leaves = f
+	return nil
 }
 
 // appendLeafHashes writes and fsyncs the hashes of records to the leaf-hash list.
@@ -34,6 +40,9 @@ func openLeafList(logPath string) (*os.File, error) {
 func (l *Log) appendLeafHashes(records []Record) error {
 	if len(records) == 0 {
 		return nil
+	}
+	if err := l.ensureLeafList(); err != nil {
+		return err
 	}
 	var b strings.Builder
 	for _, r := range records {

@@ -449,8 +449,11 @@ func (s *Supervisor) resolveServer(ctx context.Context, host Host) (string, erro
 	s.setState("building", "llama-server: "+spec.Variant)
 	dir, err := EnsureBuild(ctx, s.cfg.DataDir, spec, s.cfg.Logf)
 	if err != nil && spec.CUDA {
-		s.cfg.Logf("warning: CUDA build failed (%v); falling back to the CPU build", err)
-		spec = ChooseBuild(host, "")
+		s.cfg.Logf("warning: CUDA build failed (%v); retrying with the CPU build", err)
+		// Do not call ChooseBuild(host, "") here. That intentionally retains the
+		// CUDA variant so a runtime-only host can reuse a prebuilt CUDA binary, and
+		// therefore used to retry with CUDAHome="" forever.
+		spec = ChooseCPU(host)
 		dir, err = EnsureBuild(ctx, s.cfg.DataDir, spec, s.cfg.Logf)
 	}
 	if err != nil {

@@ -57,18 +57,25 @@ func Uninstall() {
 	fmt.Printf("KNIRVCHAIN %s Node has been uninstalled.\n", role.String())
 }
 
+// stopRunningProcesses asks the service manager to stop this node's own unit, by unit name.
+// No process is matched by name or command line: a node run outside the service is left alone.
 func stopRunningProcesses(role config.Role) {
-	// Implementation will vary by OS
-	serviceName := getServiceName(role)
-	switch runtime.GOOS {
+	for _, c := range stopCommands(runtime.GOOS, getServiceName(role)) {
+		_ = exec.Command(c[0], c[1:]...).Run()
+	}
+}
+
+// stopCommands returns the service-manager commands that stop the unit serviceName on goos.
+// On macOS none is needed here: removeSystemService unloads the launchd job (launchctl unload)
+// in the removal step, which also stops it.
+func stopCommands(goos, serviceName string) [][]string {
+	switch goos {
+	case "linux":
+		return [][]string{{"systemctl", "stop", serviceName}}
 	case "windows":
-		// Windows implementation
-		cmd := exec.Command("taskkill", "/F", "/IM", serviceName+".exe")
-		cmd.Run()
+		return [][]string{{"sc", "stop", serviceName}}
 	default:
-		// Unix-like implementation
-		cmd := exec.Command("pkill", "-f", serviceName)
-		cmd.Run()
+		return nil
 	}
 }
 

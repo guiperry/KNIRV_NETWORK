@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"KNIRVCHAIN/internal/graph"
+	pb "KNIRVCHAIN/internal/protocol/proto"
 	"KNIRVCHAIN/internal/types"
 )
 
@@ -24,12 +25,12 @@ func NewLoRAManager(nodeStore *graph.NodeStore) *LoRAManager {
 }
 
 // GenerateLoRAAdapter generates a LoRA adapter for solving an error
-func (lm *LoRAManager) GenerateLoRAAdapter(errorNode *types.ErrorNodeRecord, minerAddress string) (*types.LoRAAdapterPointer, error) {
+func (lm *LoRAManager) GenerateLoRAAdapter(errorNode *pb.ErrorNode, minerAddress string) (*types.LoRAAdapterPointer, error) {
 	// Analyze the error to determine optimal LoRA parameters
 	rank, alpha, targetModules := lm.analyzeErrorForLoRAParams(errorNode)
 
 	// Generate adapter ID
-	adapterID := lm.generateAdapterID(errorNode.ID, minerAddress)
+	adapterID := lm.generateAdapterID(errorNode.GetId(), minerAddress)
 
 	// Simulate IPFS CID generation (in reality, this would upload to IPFS)
 	ipfsCID := lm.generateIPFSCID(adapterID, rank, alpha, targetModules)
@@ -51,12 +52,12 @@ func (lm *LoRAManager) GenerateLoRAAdapter(errorNode *types.ErrorNodeRecord, min
 		return nil, fmt.Errorf("failed to create LoRA adapter pointer: %w", err)
 	}
 
-	log.Printf("Generated LoRA adapter: %s for error %s", adapterID, errorNode.ID)
+	log.Printf("Generated LoRA adapter: %s for error %s", adapterID, errorNode.GetId())
 	return loraAdapter, nil
 }
 
 // analyzeErrorForLoRAParams analyzes an error to determine optimal LoRA parameters
-func (lm *LoRAManager) analyzeErrorForLoRAParams(errorNode *types.ErrorNodeRecord) (int, float64, []string) {
+func (lm *LoRAManager) analyzeErrorForLoRAParams(errorNode *pb.ErrorNode) (int, float64, []string) {
 	// This is a simplified analysis
 	// In a real system, this would use ML to analyze the error pattern
 
@@ -202,7 +203,7 @@ type LoRAStatistics struct {
 }
 
 // OptimizeLoRAParams suggests optimal LoRA parameters based on error analysis
-func (lm *LoRAManager) OptimizeLoRAParams(errorNode *types.ErrorNodeRecord) (*LoRAOptimizationResult, error) {
+func (lm *LoRAManager) OptimizeLoRAParams(errorNode *pb.ErrorNode) (*LoRAOptimizationResult, error) {
 	// Analyze the error and suggest parameters
 	rank, alpha, modules := lm.analyzeErrorForLoRAParams(errorNode)
 

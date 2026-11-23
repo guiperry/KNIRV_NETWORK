@@ -46,21 +46,22 @@ export class KnirvModelsService {
   }
 
   /**
-   * Generates text with HEART and checks it with HASHER. Returns null when HEART
-   * is not ready, abstains, or HASHER refutes the text.
+   * Generates text with HEART (plain generation) and checks it with HASHER. Returns
+   * null when HASHER refutes the text. HEART-not-ready falls back to HEAD.
    */
   async generateVerifiedText(prompt: string): Promise<VerifiedText | null> {
     try {
       const { client } = await this.load();
-      const heart = await client.heartGenerateWithDecision(prompt, true);
-      if (!heart.ready || heart.abstained || !heart.text) {
+      // Plain generation: HEART is never asked to decide on this route.
+      const text = await client.heartGenerate(prompt);
+      if (!text) {
         return this.generateWithHead(prompt);
       }
-      const verification = await client.hasherVerify({ text: heart.text, delivery: 'inline', budget_ms: 2000 });
+      const verification = await client.hasherVerify({ text, delivery: 'inline', budget_ms: 2000 });
       if (verification.verdict === 'refuted') {
         return null;
       }
-      return { text: heart.text, source: 'heart', verification };
+      return { text, source: 'heart', verification };
     } catch (error) {
       if (this.isNotReady(error)) {
         return this.generateWithHead(prompt);

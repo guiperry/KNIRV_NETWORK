@@ -4,14 +4,29 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"log"
 	"time"
 
 	"KNIRVCHAIN/internal/classifier"
 	"KNIRVCHAIN/internal/monitoring"
+	pb "KNIRVCHAIN/internal/protocol/proto"
 	"KNIRVCHAIN/internal/types"
 )
+
+// ErrVerifierNotConfigured is returned by every verification path until a real
+// verifier backend (for example the validation_core DVE client) is wired in.
+// Callers must treat it as a refusal: nothing may be minted, stored or
+// published on the strength of an unverified proposal.
+var ErrVerifierNotConfigured = errors.New("KNIRVCHAIN proof verifier not configured: no real validation backend is wired")
+
+// Verifier is the injection point for skill and capability verification.
+// Minting code depends on this interface, so a real implementation can be
+// supplied later without changing the minting logic.
+type Verifier interface {
+	ValidateSkill(ctx context.Context, errorNode *pb.ErrorNode, loraAdapter *types.LoRAAdapterPointer) (*ValidationResponse, error)
+	ValidateCapabilityProposal(capabilityNode *types.CapabilityNode) (*CapabilityValidationResult, error)
+}
 
 // ProofVerifier handles verification of validation proofs from KNIRVSERVER DVE
 type ProofVerifier struct {
@@ -43,7 +58,7 @@ func NewKNIRVNexusClient(endpoint string) *KNIRVNexusClient {
 
 // ValidationRequest represents a request to validate a skill
 type ValidationRequest struct {
-	ErrorNode   *types.ErrorNodeRecord    `json:"error_node"`
+	ErrorNode   *pb.ErrorNode             `json:"error_node"`
 	LoRAAdapter *types.LoRAAdapterPointer `json:"lora_adapter"`
 	TestCases   []TestCase                `json:"test_cases"`
 	RequestID   string                    `json:"request_id"`
@@ -79,7 +94,7 @@ type TestResult struct {
 }
 
 // ValidateSkill sends a validation request to KNIRVSERVER DVE
-func (pv *ProofVerifier) ValidateSkill(ctx context.Context, errorNode *types.ErrorNodeRecord, loraAdapter *types.LoRAAdapterPointer) (*ValidationResponse, error) {
+func (pv *ProofVerifier) ValidateSkill(ctx context.Context, errorNode *pb.ErrorNode, loraAdapter *types.LoRAAdapterPointer) (*ValidationResponse, error) {
 	// Generate test cases from the error node
 	testCases, err := pv.generateTestCases(errorNode)
 	if err != nil {
@@ -91,7 +106,7 @@ func (pv *ProofVerifier) ValidateSkill(ctx context.Context, errorNode *types.Err
 		ErrorNode:   errorNode,
 		LoRAAdapter: loraAdapter,
 		TestCases:   testCases,
-		RequestID:   pv.generateRequestID(errorNode.ID, loraAdapter.AdapterID),
+		RequestID:   pv.generateRequestID(errorNode.GetId(), loraAdapter.AdapterID),
 		RequestedAt: time.Now().Unix(),
 	}
 
@@ -110,7 +125,8 @@ func (pv *ProofVerifier) ValidateSkill(ctx context.Context, errorNode *types.Err
 }
 
 // generateTestCases creates test cases from an error node
-func (pv *ProofVerifier) generateTestCases(errorNode *types.ErrorNodeRecord) ([]TestCase, error) {
+func (pv *ProofVerifier) generateTestCases(errorNode *pb.ErrorNode) ([]TestCase, error) {
+	contextMap := errorNode.GetContext().AsMap()
 	// This is a simplified implementation
 	// In a real system, this would analyze the error pattern and generate
 	// relevant test cases to validate the skill
@@ -120,19 +136,19 @@ func (pv *ProofVerifier) generateTestCases(errorNode *types.ErrorNodeRecord) ([]
 			ID:             "test_1",
 			Input:          "Sample input that would trigger the error",
 			ExpectedOutput: "Expected correct output",
-			Context:        errorNode.Context,
+			Context:        contextMap,
 		},
 		{
 			ID:             "test_2",
 			Input:          "Another sample input",
 			ExpectedOutput: "Another expected output",
-			Context:        errorNode.Context,
+			Context:        contextMap,
 		},
 		{
 			ID:             "test_3",
 			Input:          "Edge case input",
 			ExpectedOutput: "Edge case expected output",
-			Context:        errorNode.Context,
+			Context:        contextMap,
 		},
 	}
 
@@ -146,48 +162,15 @@ func (pv *ProofVerifier) generateRequestID(errorNodeID, adapterID string) string
 	return hex.EncodeToString(hash[:])
 }
 
-// ValidateSkill sends the validation request to KNIRVSERVER DVE
+// ValidateSkill sends the validation request to KNIRVSERVER DVE.
+// No backend is wired yet, so it fails closed immediately: it returns
+// ErrVerifierNotConfigured and never fabricates a response or metrics.
+// Wire a real client here (or inject a Verifier) to enable skill validation.
 func (knc *KNIRVNexusClient) ValidateSkill(ctx context.Context, request *ValidationRequest) (*ValidationResponse, error) {
-	// This is a placeholder implementation
-	// In a real system, this would make an HTTP/gRPC call to KNIRVSERVER DVE
-
-	log.Printf("Sending validation request to KNIRVSERVER DVE: %s", request.RequestID)
-
-	// Simulate network delay
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-time.After(2 * time.Second): // Simulate processing time
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-
-	// Simulate validation response
-	// In reality, this would come from the actual KNIRVSERVER DVE
-	response := &ValidationResponse{
-		RequestID: request.RequestID,
-		IsValid:   true, // Assume validation passes for this example
-		Performance: types.SkillPerformance{
-			Accuracy:        0.87,
-			Precision:       0.85,
-			Recall:          0.82,
-			F1Score:         0.83,
-			TestCasesRun:    uint64(len(request.TestCases)),
-			TestCasesPass:   uint64(len(request.TestCases) - 1), // Pass all but one
-			AvgResponseTime: 120,
-		},
-		TestResults: []TestResult{
-			{TestCaseID: "test_1", Passed: true, ResponseTime: 115},
-			{TestCaseID: "test_2", Passed: true, ResponseTime: 125},
-			{TestCaseID: "test_3", Passed: false, ResponseTime: 130, Error: "Incorrect output"},
-		},
-		ValidatedAt: time.Now().Unix(),
-	}
-
-	// Generate validation proof
-	proofData := fmt.Sprintf("proof:%s:%t:%d", request.RequestID, response.IsValid, response.ValidatedAt)
-	proofHash := sha256.Sum256([]byte(proofData))
-	response.ValidationProof = hex.EncodeToString(proofHash[:])
-
-	return response, nil
+	return nil, ErrVerifierNotConfigured
 }
 
 // verifyValidationResponse verifies the integrity of the validation response
@@ -278,19 +261,14 @@ func (pv *ProofVerifier) GetValidationHistory(skillID string) ([]*ValidationResp
 }
 
 // ValidateCapabilityProposal validates a capability proposal
+// It fails closed: no MCP compliance check is implemented yet, so it returns
+// ErrVerifierNotConfigured instead of a fabricated pass.
 func (pv *ProofVerifier) ValidateCapabilityProposal(capabilityNode *types.CapabilityNode) (*CapabilityValidationResult, error) {
-	// This would validate MCP protocol compliance
-	// For now, return a mock validation
-
-	result := &CapabilityValidationResult{
-		IsValid:         true,
-		ComplianceScore: 0.95,
-		ValidatedAt:     time.Now().Unix(),
-		Notes:           "MCP protocol compliance verified",
-	}
-
-	return result, nil
+	return nil, ErrVerifierNotConfigured
 }
+
+// Compile-time check that ProofVerifier satisfies Verifier.
+var _ Verifier = (*ProofVerifier)(nil)
 
 // CapabilityValidationResult represents the result of capability validation
 type CapabilityValidationResult struct {

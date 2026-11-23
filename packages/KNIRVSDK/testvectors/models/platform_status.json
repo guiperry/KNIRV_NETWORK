@@ -22,7 +22,7 @@
       {"role": "generate", "label": "text generation", "model": "heart", "version": "gpt-0.2", "state": "ready"},
       {"role": "validate", "label": "validation", "model": "hasher", "version": "unified-1", "state": "ready"},
       {"role": "vision", "label": "vision and mirrored text", "model": "head", "version": "v3-1a2b3c4d", "state": "ready"},
-      {"role": "server_tasks", "label": "server tasks and skills", "model": "hands", "version": "hands-1", "state": "ready"},
+      {"role": "server_tasks", "label": "HANDS (server tasks and skills)", "model": "hands", "version": "hands-1", "state": "ready"},
       {"role": "external", "label": "fallback and planning", "model": "external", "version": "provider-chain", "state": "ready", "detail": "chosen per request; the only model that leaves this machine"}
     ]
   },
@@ -41,7 +41,7 @@
       {"role": "generate", "label": "text generation", "model": "heart", "version": "", "state": "idle", "detail": "not built yet; built on first use"},
       {"role": "validate", "label": "validation", "model": "hasher", "version": "", "state": "unavailable", "detail": "not served by the models daemon"},
       {"role": "vision", "label": "vision and mirrored text", "model": "head", "version": "", "state": "not ready", "detail": "no model published"},
-      {"role": "server_tasks", "label": "server tasks and skills", "model": "llama", "version": "", "state": "unavailable", "detail": "llama is not running"},
+      {"role": "server_tasks", "label": "HANDS (server tasks and skills)", "model": "llama", "version": "", "state": "unavailable", "detail": "llama is not running"},
       {"role": "external", "label": "fallback and planning", "model": "external", "version": "provider-chain", "state": "not ready", "detail": "circuit open: HTTP 500"}
     ]
   },
@@ -52,7 +52,7 @@
       {"role": "generate", "label": "text generation", "model": "heart", "version": "", "state": "unavailable", "detail": "dial unix models.sock: connection refused"},
       {"role": "validate", "label": "validation", "model": "hasher", "version": "", "state": "unavailable", "detail": "dial unix models.sock: connection refused"},
       {"role": "vision", "label": "vision and mirrored text", "model": "head", "version": "", "state": "unavailable", "detail": "dial unix models.sock: connection refused"},
-      {"role": "server_tasks", "label": "server tasks and skills", "model": "llama", "version": "", "state": "not ready", "detail": "health check failed"},
+      {"role": "server_tasks", "label": "HANDS (server tasks and skills)", "model": "llama", "version": "", "state": "not ready", "detail": "health check failed"},
       {"role": "external", "label": "fallback and planning", "model": "external", "version": "provider-chain", "state": "ready", "detail": "chosen per request; the only model that leaves this machine"}
     ]
   }

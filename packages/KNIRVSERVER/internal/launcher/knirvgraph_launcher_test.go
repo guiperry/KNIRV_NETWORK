@@ -346,3 +346,54 @@ func TestKNIRVGraphOracledRPCURLOmittedWithoutBackendPort(t *testing.T) {
 		t.Fatal("KNIRV_ORACLED_RPC_URL set with an empty URL")
 	}
 }
+
+// The graph child gets the launcher's internal auth token under the variable its
+// chain and oracle clients read, the same value backend_server receives.
+func TestKNIRVGraphChildGetsInternalAuthToken(t *testing.T) {
+	fake := writeFakeKNIRVGraph(t)
+	appDir := n17Isolate(t, fake)
+
+	m, err := startKNIRVGraphWith(appDir, n17Token, fake, "", knirvGraphPorts{}, zap.NewNop())
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Stop() })
+	_, _, env := n17Readiness(t, appDir)
+
+	if got, ok := n17LastEnv(env, "KNIRV_INTERNAL_AUTH_TOKEN"); !ok || got != n17Token {
+		t.Fatalf("child KNIRV_INTERNAL_AUTH_TOKEN = %q (present %v), want the launcher token", got, ok)
+	}
+}
+
+// The standard log package (log.Printf, not only the zap logger) never carries the token,
+// neither while the child starts nor while its manager config is built.
+func TestKNIRVGraphStdLogNeverContainsToken(t *testing.T) {
+	buf := captureLauncherLog(t)
+	fake := writeFakeKNIRVGraph(t)
+	appDir := n17Isolate(t, fake)
+
+	_ = knirvGraphConfig(appDir, fake, n17Token, "", knirvGraphPorts{})
+
+	m, err := startKNIRVGraphWith(appDir, n17Token, fake, "", knirvGraphPorts{}, zap.NewNop())
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Stop() })
+	n17Readiness(t, appDir)
+
+	if strings.Contains(buf.String(), n17Token) {
+		t.Fatalf("standard log output leaks the launcher auth token: %q", buf.String())
+	}
+}
+
+// An empty launcher token adds no KNIRV_INTERNAL_AUTH_TOKEN override at all.
+func TestKNIRVGraphEmptyTokenAddsNoInternalAuthVariable(t *testing.T) {
+	cfg := knirvGraphConfig("/d", "/b", "", "", knirvGraphPorts{})
+	if _, ok := cfg.EnvOverrides["KNIRV_INTERNAL_AUTH_TOKEN"]; ok {
+		t.Fatal("KNIRV_INTERNAL_AUTH_TOKEN set with an empty launcher token")
+	}
+	cfg = knirvGraphConfig("/d", "/b", n17Token, "", knirvGraphPorts{})
+	if got := cfg.EnvOverrides["KNIRV_INTERNAL_AUTH_TOKEN"]; got != n17Token {
+		t.Fatalf("override = %q, want the launcher token", got)
+	}
+}

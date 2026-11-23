@@ -74,36 +74,7 @@ export interface HandsRequest {
     temperature?: number;
     topK?: number;
 }
-/** HANDS status (GET /models/hands/{status,health}). `role` is RoleHands ("server_tasks"). */
-export interface HandsStatus {
-    name: string;
-    role: string;
-    ready: boolean;
-    loaded: boolean;
-    version?: string;
-    trained?: boolean;
-    backend: string;
-    since?: string;
-    error?: string;
-}
-/** HANDS capabilities (GET /models/hands/models). */
-export interface HandsModels {
-    name: string;
-    role: string;
-    backend: string;
-    version: string;
-    capabilities: string[];
-    endpoints: string[];
-}
-/** HANDS checkpoint info (GET /models/hands/weights); 503 until trained. */
-export interface HandsWeights {
-    name: string;
-    version: string;
-    backend: string;
-    checkpoint: string;
-    progress: number;
-}
-/** HANDS generation (POST /models/hands/{generate,plan,act}). */
+/** HANDS generation (POST /models/hands/generate). */
 export interface HandsGenerateResponse {
     text: string;
     stage?: string;
@@ -291,29 +262,16 @@ export interface SetQuestion {
         text: string;
     }[];
 }
-/** Decision envelope: the output of the decision core, or a caller-supplied decision. */
-export interface DecisionEnvelope {
-    decisions: Decision[];
-    abstained?: boolean;
-    reason?: string;
-}
-/** Decision-aware HEART generate request. Plain generation (no decision and
- *  with_decision false) never consults the decision core, so legacy clients keep
- *  working when the core is unavailable. The wire field is `with_decision` to
- *  match the Rust core / Go server contract. */
+/** HEART generate request: plain text generation. The prompt is the only input;
+ *  HEART never consults the decision core on this route. */
 export interface HeartGenerateRequest {
     prompt: string;
-    decision?: DecisionEnvelope;
-    with_decision?: boolean;
 }
-/** Decision-aware HEART generate response; always carries the (possibly absent
- *  or abstaining) decision metadata alongside the text. */
+/** HEART generate response. */
 export interface HeartGenerateResponse {
     text?: string;
     ready: boolean;
     progress: number;
-    decision?: DecisionEnvelope;
-    abstained?: boolean;
     error?: string;
 }
 export interface Manifest {
@@ -404,14 +362,7 @@ export declare class ModelsClient {
     health(): Promise<Health>;
     heartHealth(): Promise<HeartHealth>;
     hasherStatus(): Promise<HasherStatus>;
-    handsStatus(): Promise<HandsStatus>;
-    handsHealth(): Promise<HandsStatus>;
-    handsModels(): Promise<HandsModels>;
-    /** 503 -> NotReadyError until HANDS has a checkpoint. */
-    handsWeights(): Promise<HandsWeights>;
     handsGenerate(prompt: string, opts?: HandsRequest): Promise<HandsGenerateResponse>;
-    handsPlan(prompt: string, opts?: HandsRequest): Promise<HandsGenerateResponse>;
-    handsAct(prompt: string, opts?: HandsRequest): Promise<HandsGenerateResponse>;
     headStatus(): Promise<HeadStatus>;
     headCapabilities(): Promise<HeadCapabilities>;
     headGenerate(req: HeadGenerateRequest): Promise<HeadGenerateResponse>;
@@ -419,10 +370,6 @@ export declare class ModelsClient {
     private post;
     /** HEART text; NotReadyError until HEART has a trained generator. */
     heartGenerate(prompt: string): Promise<string>;
-    /** Decision-aware HEART generate. When resolve is true HEART consults the
-     *  decision core; otherwise it degrades to plain generation and never fails
-     *  just because the core is unavailable. Returns the full response. */
-    heartGenerateWithDecision(prompt: string, resolve: boolean, decision?: DecisionEnvelope): Promise<HeartGenerateResponse>;
     hasherValidate(req: HasherValidateRequest): Promise<HasherValidateResult>;
     hasherInfer(text: string): Promise<HasherInferResult>;
     hasherIndexSearch(req: IndexSearchRequest): Promise<IndexSearchResult>;

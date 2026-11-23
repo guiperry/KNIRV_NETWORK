@@ -176,6 +176,18 @@ func LoadPQCKeyPair(data []byte) (*PQCKeyPair, error) {
 		}
 	}
 
+	// The Rust core stores the 32-byte FIPS 204 seed as mldsa_private_key and derives
+	// the public key from it. Expand the seed to the full ML-DSA-65 secret key here.
+	// A full secret key (the form this binding writes) is loaded as-is.
+	if len(kp.DilithiumPrivateKeyBytes) == mldsaSeedLen {
+		pubBytes, privBytes, err := expandDilithiumSeed(kp.DilithiumPrivateKeyBytes, kp.DilithiumPublicKeyBytes)
+		if err != nil {
+			return nil, fmt.Errorf("failed to expand Dilithium seed: %w", err)
+		}
+		kp.DilithiumPublicKeyBytes = pubBytes
+		kp.DilithiumPrivateKeyBytes = privBytes
+	}
+
 	// Unmarshal ML-DSA keys
 	if len(kp.DilithiumPublicKeyBytes) > 0 {
 		pubKey, err := UnmarshalDilithiumPublicKey(kp.DilithiumPublicKeyBytes)

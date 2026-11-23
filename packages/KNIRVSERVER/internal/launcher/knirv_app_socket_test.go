@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 // newAppSocketTestApp builds the real router (setupRoutes) inside a temp dir. HOME, XDG
@@ -105,6 +106,9 @@ func TestPublicTCPListenerAnswersOnlyHealthAndVersion(t *testing.T) {
 // router (so KNIRVGATEWAY can forward to it) with mode 0600 and no TCP bind.
 func TestAppSocketServesMovedPaths(t *testing.T) {
 	app, tmp := newAppSocketTestApp(t)
+	// Configure the launcher admin gate secret (read per request by jwtSigningSecret).
+	gateSecret := testSecret(t)
+	t.Setenv("KNIRV_JWT_SECRET", gateSecret)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	app.startKnirvRouteSockets(ctx)
@@ -143,8 +147,14 @@ func TestAppSocketServesMovedPaths(t *testing.T) {
 		return resp.StatusCode, string(b)
 	}
 
-	if code, _ := get("/api/v1/system/info", nil); code != http.StatusOK {
-		t.Fatalf("app socket /api/v1/system/info = %d, want 200", code)
+	// /api/v1/system/info sits behind the launcher admin gate (Q276): it is 401 without
+	// a valid admin token and 200 with one minted from the configured gate secret.
+	if code, _ := get("/api/v1/system/info", nil); code != http.StatusUnauthorized {
+		t.Fatalf("app socket /api/v1/system/info without token = %d, want 401", code)
+	}
+	adminTok := signGateToken(t, jwt.SigningMethodHS256, []byte(gateSecret), gateClaims("admin"))
+	if code, _ := get("/api/v1/system/info", map[string]string{"Authorization": "Bearer " + adminTok}); code != http.StatusOK {
+		t.Fatalf("app socket /api/v1/system/info with admin token = %d, want 200", code)
 	}
 	if code, body := get("/", nil); code != http.StatusOK || !strings.Contains(body, "spa") {
 		t.Fatalf("app socket / = %d %q, want the SPA", code, body)

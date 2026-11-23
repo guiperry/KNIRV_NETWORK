@@ -9,12 +9,10 @@ import (
 	"log"
 	"math"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/guiperry/text-embedder/pkg/embed"
-	sdk "github.com/guiperry/knirv-sdk-go/models"
 	"knirvmodels/pkg/embeddings"
 	"knirvmodels/pkg/hands"
 	handstok "knirvmodels/pkg/hands/tokenizer"
@@ -29,10 +27,6 @@ type HEARTService struct {
 	// generateTextFn is the text-generation seam (defaults to the HANDS engine).
 	// Tests may override it to avoid loading the full model.
 	generateTextFn func(prompt string, n int, temperature float32, topK int) (string, error)
-	// decisionReasonFn is a test seam: when set, resolveDecision consults it
-	// instead of the decision core so tests can force unavailable/abstain/select
-	// without a promoted model.
-	decisionReasonFn func(ctx context.Context, tokens []uint32) (json.RawMessage, error)
 	bridge            *CerebrasBridge
 	processor         *NetworkMetricsProcessor
 	tokenizer         handstok.Tokenizer
@@ -1186,116 +1180,26 @@ func (hs *HEARTService) findSimilarErrors(inquiry *HEARTErrorInquiry) []SimilarE
 	}
 }
 
-// HeartGenerateRequest is the decision-aware /heart/generate body. The optional
-// Decision envelope lets a caller inject a decision already produced by the
-// decision core (or have HEART run the core itself when requested). Plain
-// generation (no Decision and WithDecision=false) never consults the decision
-// core, so legacy clients keep working even when the core is unavailable.
+// HeartGenerateRequest is the /heart/generate body. Generation is plain text
+// generation: the prompt is the only input. The decision core is never consulted on
+// this route (decisions are served at /models/heart/decide), so an unavailable core
+// cannot block or abstain generation.
 type HeartGenerateRequest struct {
-	Prompt       string            `json:"prompt"`
-	Decision     *DecisionEnvelope `json:"decision,omitempty"`
-	WithDecision bool              `json:"with_decision,omitempty"`
+	Prompt string `json:"prompt"`
 }
 
-// DecisionEnvelope carries the decision-core output so it can be supplied by the
-// caller or surfaced by HEART. It mirrors the SDK Reasoning envelope: each
-// Decision records whether a head selected an option or abstained.
-type DecisionEnvelope struct {
-	Decisions []sdk.Decision `json:"decisions,omitempty"`
-	Abstained bool           `json:"abstained,omitempty"`
-	Reason    string         `json:"reason,omitempty"`
-}
-
-// HeartGenerateResponse is the decision-aware /heart/generate response. It always
-// carries the (possibly abstaining) decision metadata alongside the text.
+// HeartGenerateResponse is the /heart/generate response.
 type HeartGenerateResponse struct {
-	Text      string            `json:"text,omitempty"`
-	Ready     bool              `json:"ready"`
-	Progress  float64           `json:"progress"`
-	Decision  *DecisionEnvelope `json:"decision,omitempty"`
-	Abstained bool              `json:"abstained,omitempty"`
-	Tokens    int               `json:"tokens,omitempty"`
-	Error     string            `json:"error,omitempty"`
+	Text     string  `json:"text,omitempty"`
+	Ready    bool    `json:"ready"`
+	Progress float64 `json:"progress"`
+	Tokens   int     `json:"tokens,omitempty"`
+	Error    string  `json:"error,omitempty"`
 }
 
-// decisionAbstains reports whether the envelope represents an abstention: either
-// it was flagged as abstained, or every decision head explicitly abstained.
-func decisionAbstains(env *DecisionEnvelope) bool {
-	if env == nil {
-		return false
-	}
-	if env.Abstained {
-		return true
-	}
-	for i := range env.Decisions {
-		if env.Decisions[i].Abstain {
-			return true
-		}
-	}
-	return false
-}
-
-// decisionSummary renders the envelope as a short frame prefix.
-func decisionSummary(env *DecisionEnvelope) string {
-	if env == nil {
-		return ""
-	}
-	var b strings.Builder
-	for _, d := range env.Decisions {
-		if d.Abstain {
-			b.WriteString(fmt.Sprintf("[decision:%s abstain]", d.Name))
-			continue
-		}
-		if d.Selected != nil {
-			b.WriteString(fmt.Sprintf("[decision:%s=%s]", d.Name, *d.Selected))
-		}
-	}
-	return b.String()
-}
-
-// encodeDecisionTokens byte-v1 encodes the prompt for the decision core. The SDK
-// core may be unavailable offline; a panic there is converted to an error so the
-// caller can abstain gracefully.
-func encodeDecisionTokens(prompt string) (tokens []uint32, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("decision encoding unavailable: %v", r)
-		}
-	}()
-	tokens = sdk.EncodeByteV1(prompt, 256)
-	return tokens, nil
-}
-
-// resolveDecision returns the decision envelope to use for a generate request.
-// If the caller supplied one it is trusted; otherwise the decision core
-// (served under /models/heart/decide) is consulted. A core failure is returned
-// as an error so callers can short-circuit gracefully.
-func (hs *HEARTService) resolveDecision(ctx context.Context, prompt string) (*DecisionEnvelope, error) {
-	tokens, err := encodeDecisionTokens(prompt)
-	if err != nil {
-		return nil, err
-	}
-	var raw json.RawMessage
-	if hs.decisionReasonFn != nil {
-		raw, err = hs.decisionReasonFn(ctx, tokens)
-	} else {
-		raw, err = hs.decisionService().Reason(ctx, tokens)
-	}
-	if err != nil {
-		return nil, err
-	}
-	var r sdk.Reasoning
-	if err := json.Unmarshal(raw, &r); err != nil {
-		return nil, err
-	}
-	return &DecisionEnvelope{Decisions: r.Decisions}, nil
-}
-
-// handleGenerate handles /heart/generate requests from the backend harness.
-// It is decision-aware: it runs (or accepts) a decision from the core and only
-// proceeds to text generation when the decision does not abstain. Returns a 503
-// with readiness status when the model isn't trained, or when the decision core
-// cannot be reached.
+// handleGenerate handles /heart/generate requests from the backend harness. It runs
+// plain text generation. It returns a 503 with readiness status when the engine is
+// missing or the model is not trained, or when generation fails.
 func (hs *HEARTService) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
@@ -1326,71 +1230,27 @@ func (hs *HEARTService) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve the decision only when the caller asks for one (explicit envelope
-	// or WithDecision). Plain generation — what SDK HeartGenerate and the harness
-	// send — must never fail or abstain just because the decision core is
-	// unavailable; it degrades to ungated generation with decision=nil.
-	var env *DecisionEnvelope
-	if req.Decision != nil {
-		env = req.Decision
-	} else if req.WithDecision {
-		d, err := hs.resolveDecision(r.Context(), req.Prompt)
-		if err != nil {
-			// Decision core unavailable (e.g. no promoted model offline): abstain gracefully.
-			w.WriteHeader(http.StatusServiceUnavailable)
-			json.NewEncoder(w).Encode(HeartGenerateResponse{
-				Error:     fmt.Sprintf("decision core unavailable: %v", err),
-				Ready:     engine.IsReady(),
-				Progress:  engine.Progress(),
-				Abstained: true,
-				Decision:  &DecisionEnvelope{Abstained: true, Reason: err.Error()},
-			})
-			return
-		}
-		env = d
-	}
-
-	// An abstaining decision short-circuits generation.
-	if env != nil && decisionAbstains(env) {
-		json.NewEncoder(w).Encode(HeartGenerateResponse{
-			Ready:     engine.IsReady(),
-			Progress:  engine.Progress(),
-			Abstained: true,
-			Decision:  env,
-		})
-		return
-	}
-
 	if !engine.IsReady() {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		json.NewEncoder(w).Encode(HeartGenerateResponse{
 			Error:    "model not trained",
 			Ready:    false,
 			Progress: engine.Progress(),
-			Decision: env,
 		})
 		return
-	}
-
-	// Inject the decision frame so generation is conditioned on the decision.
-	generatePrompt := req.Prompt
-	if summary := decisionSummary(env); summary != "" {
-		generatePrompt = summary + " " + req.Prompt
 	}
 
 	maxNewTokens := 256
 	temperature := float32(0.8)
 	topK := 40
 
-	text, err := gen(generatePrompt, maxNewTokens, temperature, topK)
+	text, err := gen(req.Prompt, maxNewTokens, temperature, topK)
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		json.NewEncoder(w).Encode(HeartGenerateResponse{
-			Error:     fmt.Sprintf("generation failed: %v", err),
-			Ready:     true,
-			Progress:  1.0,
-			Abstained: false,
-			Decision:  env,
+			Error:    fmt.Sprintf("generation failed: %v", err),
+			Ready:    true,
+			Progress: 1.0,
 		})
 		return
 	}
@@ -1400,7 +1260,6 @@ func (hs *HEARTService) handleGenerate(w http.ResponseWriter, r *http.Request) {
 		Ready:    true,
 		Progress: 1.0,
 		Tokens:   len(text),
-		Decision: env,
 	})
 }
 

@@ -37,10 +37,10 @@ func testSuiteTests() []ErrorTestCase {
 	return tests
 }
 
-// goldenSuiteHash is H(b0||...||b7) for testSuiteTests() on node "golden-node",
-// with testBracketEncoder. It was computed once by the store and is pinned here.
+// goldenSuiteHash is the version-2 suite_hash for testSuiteTests() on node
+// "golden-node", with testBracketEncoder. It was computed once by the store and is pinned here.
 // TestSuiteHashGolden also recomputes it independently from the encoder.
-const goldenSuiteHash = "c5b20f4d9e47865e4bc3111e76cea3e7eb70d626175bfda51c3baefa8f00714d"
+const goldenSuiteHash = "298e7373c171bf8691861ff022691b53bd62f0d2a6112affe38d984297e2ee73"
 
 func independentSuiteHash(t *testing.T, nodeID string, tests []ErrorTestCase) string {
 	t.Helper()
@@ -61,7 +61,7 @@ func TestSuiteHashGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := independentSuiteHash(t, "golden-node", testSuiteTests())
+	want := independentSuiteHashV2(t, "golden-node", testSuiteTests())
 	if s.SuiteHash != want {
 		t.Fatalf("suite_hash must equal H(8 brackets in order): got %s want %s", s.SuiteHash, want)
 	}

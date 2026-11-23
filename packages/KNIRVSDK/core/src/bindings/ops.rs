@@ -73,6 +73,7 @@ fn dispatch_inner(operation: &str, payload: &Value) -> Option<Op> {
     Some(match operation {
         "evidence.build_event_log" => evidence_build(payload),
         "evidence.verify_event_log" => evidence_verify(payload),
+        "evidence.validate_event_payload" => evidence_validate_event_payload(payload),
         "evidence.merkle_root" => evidence_merkle_root(payload),
         "evidence.verify_artifact_merkle" => evidence_verify_merkle(payload),
         "evidence.sha256" => evidence_sha256(payload),
@@ -119,6 +120,7 @@ fn dispatch_inner(operation: &str, payload: &Value) -> Option<Op> {
         "signing.sign_bootnode_enroll_approval" => sign_bootnode_enroll_approval(payload),
         "signing.verify_bootnode_enrollment" => verify_bootnode_enrollment(payload),
         "signing.public_key" => sign_public_key(payload),
+        "keys.generate_secp256k1" => keys_generate_secp256k1(payload),
         "address.encode_raw" => address_encode_raw(payload),
         "replication.head_payload" => repl_head_payload(payload),
         "replication.head_hash" => repl_head_hash(payload),
@@ -601,6 +603,11 @@ fn signed_json(s: &crate::signing::SignedMessageEnvelope) -> Value {
         "public_key": s.public_key,
         "address": s.address,
     })
+}
+
+fn keys_generate_secp256k1(_payload: &Value) -> Op {
+    let key = signing::generate_secp256k1_private_key();
+    Ok(json!({ "private_key_base64": b64(key.as_slice()) }))
 }
 
 fn sign_registry_record(payload: &Value) -> Op {
@@ -1102,7 +1109,7 @@ fn evidence_hashes(payload: &Value) -> Result<Vec<String>, BindingError> {
 }
 
 fn evidence_build(payload: &Value) -> Op {
-    let (events, root) = crate::evidence::eventlog::build_chain(evidence_events(payload)?)
+    let (events, root) = crate::evidence::kinds::build_checked(evidence_events(payload)?)
         .map_err(BindingError::invalid)?;
     Ok(json!({ "events": events, "root": root }))
 }
@@ -1111,8 +1118,18 @@ fn evidence_verify(payload: &Value) -> Op {
     let events = serde_json::to_string(evidence_events(payload)?)
         .map_err(|error| BindingError::invalid(error.to_string()))?;
     let expected_root = payload.get("expected_root").and_then(Value::as_str).unwrap_or_default();
-    serde_json::from_str(&crate::evidence::eventlog::verify_json(&events, expected_root))
+    serde_json::from_str(&crate::evidence::kinds::verify_checked(&events, expected_root))
         .map_err(|error| BindingError::invalid(error.to_string()))
+}
+
+/// `evidence.validate_event_payload`: `{kind, payload}` -> `{valid}` or
+/// `{valid: false, error}`. Accepts any key order; refuses a kind the bundle does not name.
+fn evidence_validate_event_payload(payload: &Value) -> Op {
+    let kind = required_string(payload, "kind")?;
+    Ok(match crate::evidence::kinds::check_event(kind, payload.get("payload")) {
+        Ok(()) => json!({ "valid": true }),
+        Err(error) => json!({ "valid": false, "error": error }),
+    })
 }
 
 fn evidence_merkle_root(payload: &Value) -> Op {

@@ -28,7 +28,9 @@ func newKnirvServerAppProxy(socketPath string) http.Handler {
 	}
 	proxy := newSocketProxy(socketPath, "http://knirvserver-app")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Set(KnirvServerAppForwardHeader, "1")
+		// The marker travels in the request context and gatewayRewrite sets the
+		// header after stripping client headers, so a client cannot spoof it.
+		r = r.WithContext(withGatewayForwardMarker(r.Context()))
 		proxy.ServeHTTP(w, r)
 	})
 }

@@ -31,7 +31,7 @@ func TestVerifyCoreWarmedBeforeBudgetedRequest(t *testing.T) {
 	// Fresh process: TestMain set up KNIRV_SDK_DATA_DIR but did NOT pre-warm. Build a real
 	// Harness over a fake daemon and verify the first budgeted request returns in budget.
 	d := &verifyDaemon{verify: truthful}
-	_, heart, hasher := DaemonModels(d.client(t))
+	_, heart, hasher, _ := DaemonModelsAll(d.client(t))
 	h := NewHarness([]HarnessModel{heart, hasher})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

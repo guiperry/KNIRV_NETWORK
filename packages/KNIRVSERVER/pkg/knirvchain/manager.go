@@ -16,18 +16,23 @@ import (
 	"syscall"
 	"time"
 
+	"KNIRVCHAIN/internal/pidstop"
+
 	"go.uber.org/zap"
 )
 
-func killStaleChain(binaryPath string) {
-	if binaryPath == "" {
-		return
+// chainRecord is the pidstop record name of the KNIRVCHAIN child this manager started.
+const chainRecord = "knirvchain"
+
+// killStaleChain stops the KNIRVCHAIN recorded in runDir by an earlier manager that died
+// without stopping it. Only that recorded pid is signalled, and only while it is still
+// the process the record names. No process is matched by name.
+func killStaleChain(runDir string) error {
+	if runDir == "" {
+		return nil
 	}
-	binaryName := filepath.Base(binaryPath)
-	if cmd := exec.Command("pkill", "-TERM", "-x", binaryName); cmd.Run() == nil {
-		time.Sleep(1 * time.Second)
-	}
-	exec.Command("pkill", "-KILL", "-x", binaryName).Run()
+	_, err := pidstop.StopNamed(runDir, chainRecord)
+	return err
 }
 
 func waitForPortFree(port int, deadline time.Duration) bool {
@@ -212,7 +217,9 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 
 	m.logger.Info("Killing any stale KNIRVCHAIN processes", zap.String("binary", m.config.BinaryPath))
-	killStaleChain(m.config.BinaryPath)
+	if err := killStaleChain(filepath.Join(getChainAppDataDir(), "run")); err != nil {
+		m.logger.Warn("stale KNIRVCHAIN pid record not usable", zap.Error(err))
+	}
 
 	if m.config.SocketPath == "" && !waitForPortFree(m.config.Port, 5*time.Second) {
 		m.logger.Warn("API port still occupied after kill — proceeding anyway",
@@ -254,7 +261,6 @@ func (m *Manager) Start(ctx context.Context) error {
 		"-p2p.port", fmt.Sprintf("%d", m.config.P2PPort),
 		"-skip-install",
 		"-non-interactive",
-		"-no-wallet-server",
 		"-gui=false",
 	}
 	if m.config.SocketPath != "" {
@@ -283,6 +289,9 @@ func (m *Manager) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to start KNIRVCHAIN: %w", err)
 	}
 
+	if err := pidstop.RecordCmd(filepath.Join(getChainAppDataDir(), "run"), chainRecord, m.cmd); err != nil {
+		m.logger.Warn("could not record the KNIRVCHAIN pid", zap.Error(err))
+	}
 	m.logger.Info("KNIRVCHAIN subprocess started",
 		zap.Int("pid", m.cmd.Process.Pid))
 

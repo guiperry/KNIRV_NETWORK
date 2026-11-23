@@ -31,6 +31,13 @@ A comprehensive graph-based application featuring Network Resolution Vectors (NR
 └─────────────────────────────────────────────────────────────┘
 ```
 
+## Deployment: single instance
+
+KNIRVGRAPH is single-instance: run one instance per store. Test-suite and NRV-index
+writes are ordered by an in-process mutex only, not by a store-level
+compare-and-swap, so that mutex is the only guard. A store-level CAS is needed only
+if KNIRVGRAPH is ever scaled out to multiple writers.
+
 ## Features
 
 ### 🧠 Network Resolution Vector (NRV) System

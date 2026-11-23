@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"strings"
@@ -37,5 +39,19 @@ func TestEmbeddedCoreWorksOffline(t *testing.T) {
 	cmd.Env = append(os.Environ(), "KNIRVBAO_CORE_TEST_CHILD=1", "KNIRV_SDK_BASE_URL=http://127.0.0.1:1")
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("offline signer: %v: %s", err, output)
+	}
+}
+
+func TestEmbeddedCoreAssetMatchesDigest(t *testing.T) {
+	wasm, err := os.ReadFile("assets/knirv_core.wasm")
+	if os.IsNotExist(err) {
+		t.Skip("assets/knirv_core.wasm absent (gitignored build artifact); skipping digest pin check")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(wasm)
+	if got := hex.EncodeToString(sum[:]); got != embeddedCoreDigest {
+		t.Fatalf("embedded asset sha256 %s differs from embeddedCoreDigest %s; rebuild plugin assets", got, embeddedCoreDigest)
 	}
 }

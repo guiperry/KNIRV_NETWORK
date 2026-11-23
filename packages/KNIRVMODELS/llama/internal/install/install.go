@@ -312,6 +312,15 @@ func (i *Installer) pinnedBuild() (tag string, build int, err error) {
 // the update failed; the working binary is never removed before a replacement
 // has been verified.
 func (i *Installer) updateServer(ctx context.Context, o Options, server string) string {
+	// A source build is tagged by the installer with the upstream release it was
+	// built from. Some upstream source builds report a local build number (often
+	// b1) from --version even when they were checked out at a current release.
+	// The recorded source tag is the authoritative provenance in that case;
+	// consulting --version first otherwise rebuilds the same source on every
+	// startup.
+	if st, err := readStamp(server); err == nil && st != nil && st.Source == sourceGitBuild {
+		return i.refreshStampedBuild(ctx, o, server, *st)
+	}
 	installed, ierr := i.installedBuild(ctx, server)
 	if errors.Is(ierr, errUnknownBuild) {
 		return i.refreshUnknownServer(ctx, o, server)
@@ -891,7 +900,8 @@ func cudaRequested(getenv func(string) string, lookPath func(string) (string, er
 // -DLLAMA_USE_PREBUILT_UI=OFF stops llama.cpp from fetching its prebuilt web UI,
 // since the installer downloads nothing beyond the llama.cpp sources.
 // -DLLAMA_BUILD_UI=OFF is explicit as well, so the no-npm, no-network guarantee does
-// not depend on upstream's default.
+// not depend on upstream's default. GGML_CCACHE=OFF prevents an optional compiler-cache
+// probe: runtime must never install packages merely to speed a fallback build.
 //
 // GGML_CUDA is always passed explicitly. The build directory is reused between
 // updates and CMake keeps the previous cache value, so omitting it would leave a
@@ -901,7 +911,7 @@ func cmakeConfigureArgs(src, build string, cuda bool) []string {
 	if cuda {
 		gpu = "-DGGML_CUDA=ON"
 	}
-	return []string{"-S", src, "-B", build, "-DLLAMA_BUILD_SERVER=ON", "-DLLAMA_USE_PREBUILT_UI=OFF", "-DLLAMA_BUILD_UI=OFF", gpu}
+	return []string{"-S", src, "-B", build, "-DLLAMA_BUILD_SERVER=ON", "-DLLAMA_USE_PREBUILT_UI=OFF", "-DLLAMA_BUILD_UI=OFF", "-DGGML_CCACHE=OFF", gpu}
 }
 
 // ensureCommands installs only missing native-build dependencies. It is called

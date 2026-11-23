@@ -20,6 +20,10 @@ type Config struct {
 	ChainID    string
 	PublicHost string
 
+	// CORSAllowedOrigins is the exact-match browser origin allowlist for the
+	// gateway. Empty means no cross-origin credentialed access.
+	CORSAllowedOrigins []string `mapstructure:"cors_allowed_origins"`
+
 	// DHT/P2P configuration
 	DisableDHT       bool
 	DHTPort          int
@@ -229,6 +233,7 @@ func Load() (*Config, error) {
 		GitSocketPath:              getEnv("GIT_SOCKET_PATH", ""),
 		KnirvServerAppSocketPath:   getEnv("KNIRVSERVER_APP_SOCKET_PATH", ""),
 		OracleGatewayURL:           getEnv("ORACLE_GATEWAY_URL", ""),
+		CORSAllowedOrigins:         getEnvArray("KNIRV_GATEWAY_CORS_ORIGINS", []string{}),
 		TurnServerEnabled:          getEnvBool("TURN_SERVER_ENABLED", true),
 		TurnServerUDPPort:          getEnvInt("TURN_SERVER_UDP_PORT", 3478),
 		TurnServerTCPPort:          getEnvInt("TURN_SERVER_TCP_PORT", 3479),

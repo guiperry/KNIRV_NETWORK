@@ -405,7 +405,12 @@ func (s *InferenceService) GenerateTextWithContext(ctx context.Context, modelNam
 			return "", err
 		}
 		log.Printf("InferenceService: harness routed generation to %s (trace %s)", tr.Chosen, tr.ID)
-		s.storeCache(promptText, res.Text)
+		// Only a clean answer is cached. A degraded result (not what was asked for) or a
+		// trace carrying an error must not be replayed to later callers. The Generate chain
+		// sets neither today, so this guards future producers.
+		if !tr.Degraded && tr.Error == "" {
+			s.storeCache(promptText, res.Text)
+		}
 		return res.Text, nil
 	}
 

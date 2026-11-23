@@ -451,15 +451,24 @@ build: generate build-driver build-pipeline-all cli
 test-training:
 	@echo "🎯 Testing training functionality..."
 	@echo "Starting hasher-host with training API..."
-	@$(BIN_DIR)/$(HOST_BINARY) --port 8081 &
+	@$(BIN_DIR)/$(HOST_BINARY) --port 8081 & echo $$! > $(BIN_DIR)/.test-training.pid
 	@sleep 2
 	@echo "Testing training API call..."
 	@curl -X POST http://localhost:8081/api/v1/train \
 		-H "Content-Type: application/json" \
 		-d '{"epochs": 1, "learning_rate": 0.001, "batch_size": 32, "data_samples": ["test sample"]}' \
 		2>/dev/null || echo "❌ Training API test failed"
-	@pkill -f hasher-host || true
-	@echo "✅ Training test complete"
+	@PIDFILE=$(BIN_DIR)/.test-training.pid; \
+	if [ ! -f "$$PIDFILE" ]; then echo "❌ refusing to stop: no pid file at $$PIDFILE"; exit 1; fi; \
+	PID=$$(cat "$$PIDFILE"); \
+	case "$$PID" in \
+		''|*[!0-9]*|0*|1) echo "❌ refusing to stop: invalid pid '$$PID' in $$PIDFILE"; rm -f "$$PIDFILE"; exit 1 ;; \
+	esac; \
+	if kill "$$PID"; then \
+		rm -f "$$PIDFILE"; echo "✅ Stopped hasher-host (pid $$PID)"; echo "✅ Training test complete"; \
+	else \
+		rm -f "$$PIDFILE"; echo "❌ failed to stop hasher-host (pid $$PID)"; exit 1; \
+	fi
 
 .DEFAULT_GOAL := help
 

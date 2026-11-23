@@ -10,7 +10,7 @@ import (
 
 func TestCMakeConfigureArgsCPUDefault(t *testing.T) {
 	got := cmakeConfigureArgs("/src", "/src/build", false)
-	want := []string{"-S", "/src", "-B", "/src/build", "-DLLAMA_BUILD_SERVER=ON", "-DLLAMA_USE_PREBUILT_UI=OFF", "-DLLAMA_BUILD_UI=OFF", "-DGGML_CUDA=OFF"}
+	want := []string{"-S", "/src", "-B", "/src/build", "-DLLAMA_BUILD_SERVER=ON", "-DLLAMA_USE_PREBUILT_UI=OFF", "-DLLAMA_BUILD_UI=OFF", "-DGGML_CCACHE=OFF", "-DGGML_CUDA=OFF"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("args = %v\nwant %v", got, want)
 	}
@@ -23,6 +23,9 @@ func TestCMakeConfigureArgsCUDA(t *testing.T) {
 	}
 	if !contains(got, "-DLLAMA_USE_PREBUILT_UI=OFF") {
 		t.Fatalf("args = %v; want -DLLAMA_USE_PREBUILT_UI=OFF", got)
+	}
+	if !contains(got, "-DGGML_CCACHE=OFF") {
+		t.Fatalf("args = %v; want -DGGML_CCACHE=OFF", got)
 	}
 }
 

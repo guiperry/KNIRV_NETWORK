@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"KNIRVCHAIN/config"
+	"KNIRVCHAIN/internal/safego"
 )
 
 const (
@@ -125,7 +126,7 @@ func (pcm *P2PConsensusManager) Start() {
 		return
 	}
 	log.Printf("[%s][%s] Starting P2P consensus manager...", pcm.nodeRole.String(), pcm.blockchain.GetChainID())
-	go pcm.runForkResolution()
+	safego.Go("p2p.runForkResolution", pcm.runForkResolution)
 
 	log.Printf("[%s][%s] P2P consensus manager started successfully.", pcm.nodeRole.String(), pcm.blockchain.GetChainID())
 }
@@ -282,14 +283,21 @@ func (pcm *P2PConsensusManager) publishToGateway(path string, data []byte) error
 
 // requestChainFromPeers asks KNIRVGATEWAY to find peers and sync chain.
 func (pcm *P2PConsensusManager) requestChainFromPeers() {
-	pcm.mu.Lock()
-	if pcm.isSyncing {
-		log.Printf("[%s][%s] Sync already in progress, skipping.", pcm.nodeRole.String(), pcm.blockchain.GetChainID())
-		pcm.mu.Unlock()
+	// The lock is released by a deferred call, so a panic inside (recovered by
+	// safego in runForkResolution) cannot leave pcm.mu held.
+	started := func() bool {
+		pcm.mu.Lock()
+		defer pcm.mu.Unlock()
+		if pcm.isSyncing {
+			log.Printf("[%s][%s] Sync already in progress, skipping.", pcm.nodeRole.String(), pcm.blockchain.GetChainID())
+			return false
+		}
+		pcm.isSyncing = true
+		return true
+	}()
+	if !started {
 		return
 	}
-	pcm.isSyncing = true
-	pcm.mu.Unlock()
 
 	defer func() {
 		pcm.mu.Lock()

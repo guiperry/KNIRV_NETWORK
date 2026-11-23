@@ -32,7 +32,14 @@ type Block struct {
 	Transactions    []*Transaction `json:"transactions"`
 	BlockHash       []byte         `json:"hash"`
 	ProposerAddress string         `json:"proposer_address,omitempty"`
-	Header          BlockHeader    `json:"header"`
+	// ProposerPubKey and ProposerSig are inert until the proposer-authority
+	// gate (block_authority.go) is activated. They are deliberately NOT part of
+	// Hash(): a signature cannot cover itself, and ProposerAddress already
+	// commits to the proposer. Blocks that leave them empty marshal and hash
+	// exactly as before.
+	ProposerPubKey []byte      `json:"proposer_pubkey,omitempty"`
+	ProposerSig    []byte      `json:"proposer_sig,omitempty"`
+	Header         BlockHeader `json:"header"`
 	// Track which transactions are invalid (not persisted to JSON)
 	InvalidTxHashes map[string]string `json:"-"`
 }
@@ -262,6 +269,8 @@ func (b *Block) DeepCopy() *Block {
 		// Data:         copiedData, // Removed
 		BlockHash:       copiedHash,
 		ProposerAddress: b.ProposerAddress,
+		ProposerPubKey:  copyBytesOrNil(b.ProposerPubKey),
+		ProposerSig:     copyBytesOrNil(b.ProposerSig),
 		Header:          b.Header,
 		InvalidTxHashes: copiedInvalidTxHashes,
 	}

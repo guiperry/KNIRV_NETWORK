@@ -18,6 +18,7 @@ import (
 	"data-mapper/internal/arxiv"
 	"data-mapper/internal/checkpoint"
 	"data-mapper/internal/embedder"
+	"data-mapper/internal/pidstop"
 
 	"github.com/vbauerster/mpb/v8"
 	"github.com/vbauerster/mpb/v8/decor"
@@ -580,9 +581,7 @@ func RunContinuousWorkflow(ctx context.Context, config *Config, statsManager *St
 		if !config.GoatMode || config.CloudflareEndpoint == "" {
 			fmt.Println("🚀 Ensuring OpenCode server is running on port 5500...")
 			if !IsOpenCodeRunning() {
-				go func() {
-					exec.Command("opencode", "serve", "--port", "5500").Start()
-				}()
+				go startOpenCodeServer()
 				// Give it a moment to start
 				time.Sleep(2 * time.Second)
 			} else {
@@ -1713,4 +1712,22 @@ func RunGoatMiningPhase(ctx context.Context, config *Config, provider embedder.E
 		return 0, 0, fmt.Errorf("GOAT fetch failed after %d retries: %w", maxRetries, lastErr)
 	}
 	return 0, 0, fmt.Errorf("GOAT fetch failed after %d retries: no valid response", maxRetries)
+}
+
+// startOpenCodeServer starts the opencode server this program owns. Its pid is recorded
+// under <app data>/run/opencode.pid so KillServers can stop exactly that process. The
+// child is reaped here when it exits.
+func startOpenCodeServer() {
+	cmd := exec.Command("opencode", "serve", "--port", "5500")
+	if err := cmd.Start(); err != nil {
+		return
+	}
+	if appDataDir := strings.TrimSpace(os.Getenv("KNIRV_APP_DATA_DIR")); appDataDir != "" {
+		if err := pidstop.RecordCmd(filepath.Join(appDataDir, "run"), openCodeRecord, cmd); err != nil {
+			fmt.Printf("⚠️  could not record the opencode pid: %v\n", err)
+		}
+	} else {
+		fmt.Println("⚠️  KNIRV_APP_DATA_DIR is not set; the opencode server cannot be stopped by kill-servers")
+	}
+	_ = cmd.Wait()
 }

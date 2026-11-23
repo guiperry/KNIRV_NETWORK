@@ -20,17 +20,29 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+
+	"knirvmodels/internal/pidstop"
 )
 
-// killStaleLlama stops only the child recorded in the pid file in pidPath, and only
-// while that pid is still a KNIRVLLAMA started from binaryPath. It never matches by
-// name, so other llama-server processes on the host are left alone.
-func killStaleLlama(pidPath, binaryPath string) {
-	if binaryPath == "" || pidPath == "" {
+// knirvllamaRecord is the pidstop record name of the KNIRVLLAMA child this manager
+// started. The record lives in the manager's DataDir as knirvllama.pid.
+const knirvllamaRecord = "knirvllama"
+
+// killStaleLlama stops the child recorded in dataDir by an earlier manager that died
+// without stopping it. pidstop signals only a pid that is still the process that
+// record names (argv[0] and start time); a missing, stale or foreign record signals
+// nothing. It never matches by name, so other llama-server processes are left alone.
+func killStaleLlama(dataDir string) {
+	if dataDir == "" {
 		return
 	}
-	stopStaleChild(pidPath, binaryPath)
+	if _, err := pidstop.StopNamed(dataDir, knirvllamaRecord); err != nil {
+		log.Printf("KNIRVLLAMA: stale pid record in %s not usable: %v", dataDir, err)
+	}
 }
+
+// killStale is replaced by tests so they never signal a process they did not start.
+var killStale = killStaleLlama
 
 type Manager struct {
 	binaryPath string
@@ -51,9 +63,6 @@ type Manager struct {
 	attempt   int
 	lastError string
 }
-
-// killStale is replaced by tests so they never signal a process they did not start.
-var killStale = killStaleLlama
 
 // resolveBinary is replaced by tests that need a binary that cannot be found.
 var resolveBinary = resolveLlamaBinaryPath
@@ -368,7 +377,7 @@ func (m *Manager) startOnce(ctx context.Context, attempt int) error {
 	}
 	m.config.BinaryPath = resolved
 
-	killStale(pidFilePath(m.config.DataDir), m.config.BinaryPath)
+	killStale(m.config.DataDir)
 
 	if err := os.MkdirAll(m.config.DataDir, 0755); err != nil {
 		return permanent{fmt.Errorf("failed to create data directory: %w", err)}
@@ -450,14 +459,13 @@ func (m *Manager) startOnce(ctx context.Context, attempt int) error {
 
 	// One goroutine owns Wait for the life of the child, so a crash is reaped at once
 	// (no zombie) and both startup and Stop learn about it from the same channel.
-	pidPath := pidFilePath(m.config.DataDir)
-	if err := writePIDFile(pidPath, cmd.Process.Pid); err != nil {
-		m.logf("could not record pid file %s: %v (a later start cannot stop this child if the manager dies)", pidPath, err)
+	if err := pidstop.RecordCmd(m.config.DataDir, knirvllamaRecord, cmd); err != nil {
+		m.logf("could not record pid file in %s: %v (a later start cannot stop this child if the manager dies)", m.config.DataDir, err)
 	}
 
 	go func() {
 		err := cmd.Wait()
-		removePIDFile(pidPath, cmd.Process.Pid)
+		pidstop.ForgetNamed(m.config.DataDir, knirvllamaRecord, cmd.Process.Pid)
 		outW.Flush()
 		errW.Flush()
 		m.setWaitErr(err)

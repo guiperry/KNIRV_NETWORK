@@ -154,33 +154,16 @@ pub struct Reasoning {
     pub policy_bundle_hash: String,
 }
 
-/// Decision envelope: the output of the decision core (or a caller-supplied
-/// decision). Mirrors the Go `DecisionEnvelope` and the TS `DecisionEnvelope`.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
-pub struct DecisionEnvelope {
-    #[serde(default)]
-    pub decisions: Vec<Decision>,
-    #[serde(default)]
-    pub abstained: bool,
-    #[serde(default)]
-    pub reason: Option<String>,
-}
-
-/// HEART generate request. Plain generation (no `decision` and `with_decision`
-/// false) never consults the decision core, so legacy clients keep working when
-/// the core is unavailable. Set `with_decision` to have HEART resolve the core.
+/// HEART generate request. Plain text generation: the prompt is the only input.
+/// HEART never consults the decision core on this route; decisions are served only
+/// at `/models/heart/decide`, so there is no decision side-channel here.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HeartGenerateRequest {
     #[serde(default)]
     pub prompt: String,
-    #[serde(default)]
-    pub decision: Option<DecisionEnvelope>,
-    #[serde(default)]
-    pub with_decision: bool,
 }
 
-/// HEART generate response: always carries the (possibly absent or abstaining)
-/// decision metadata alongside the text.
+/// HEART generate response: the generated text and HEART's readiness.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HeartGenerateResponse {
     #[serde(default)]
@@ -190,14 +173,10 @@ pub struct HeartGenerateResponse {
     #[serde(default)]
     pub progress: f64,
     #[serde(default)]
-    pub decision: Option<DecisionEnvelope>,
-    #[serde(default)]
-    pub abstained: bool,
-    #[serde(default)]
     pub error: Option<String>,
 }
 
-/// Route the decision-aware HEART generate contract is served at.
+/// Route HEART plain text generation is served at.
 pub const HEART_GENERATE_PATH: &str = "/models/heart/generate";
 
 #[derive(Debug, Default, Deserialize)]
@@ -852,7 +831,7 @@ pub fn roles(s: &PlatformStatus) -> Vec<RoleLine> {
     // operator-facing GPT that proposes and runs server tasks), not llama. llama
     // is only an explicit fallback when HANDS is not registered with the models
     // daemon. The contract lives here, in the core, never in the bindings.
-    let mut server_tasks = daemon("server_tasks", "server tasks and skills", "hands");
+    let mut server_tasks = daemon("server_tasks", "HANDS (server tasks and skills)", "hands");
     if !s.daemon.iter().any(|m| m.name == "hands") {
         // Fall back to the embedded llama wrapper for the server_tasks line.
         server_tasks.model = "llama".into();
@@ -1087,26 +1066,18 @@ mod tests {
     #[test]
     fn heart_generate_contract_roundtrip() {
         let v: Value = vector("heart_generate.json");
-        let req: HeartGenerateRequest =
-            serde_json::from_value(v["request"].clone()).unwrap();
+        let req: HeartGenerateRequest = serde_json::from_value(v["request"].clone()).unwrap();
         assert_eq!(req.prompt, "restart the failing service");
-        assert!(req.with_decision);
-        assert!(req.decision.is_none());
+        // Only the prompt goes on the wire: no decision or with_decision field.
+        assert_eq!(
+            serde_json::to_value(&req).unwrap(),
+            json!({"prompt": "restart the failing service"})
+        );
 
-        let resp: HeartGenerateResponse =
-            serde_json::from_value(v["response"].clone()).unwrap();
+        let resp: HeartGenerateResponse = serde_json::from_value(v["response"].clone()).unwrap();
         assert_eq!(resp.text, "restarting service");
-        assert!(!resp.abstained);
-        let env = resp.decision.unwrap();
-        assert_eq!(env.decisions[0].name, "action");
-        assert_eq!(env.decisions[0].selected.as_deref(), Some("restart-service"));
-
-        // Plain request: no decision, no with_decision -> default fields.
-        let plain: HeartGenerateRequest =
-            serde_json::from_value(v["plain_request"].clone()).unwrap();
-        assert!(!plain.with_decision);
-        assert!(plain.decision.is_none());
-        assert_eq!(plain.prompt, "hello");
+        assert!(resp.ready);
+        assert!(resp.error.is_none());
 
         // The path constant must match the server route.
         assert_eq!(HEART_GENERATE_PATH, "/models/heart/generate");

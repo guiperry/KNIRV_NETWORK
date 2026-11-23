@@ -13,8 +13,10 @@ import (
 	"KNIRVCHAIN/internal/graph"
 	"KNIRVCHAIN/internal/monitoring"
 	"KNIRVCHAIN/internal/pricing"
+	pb "KNIRVCHAIN/internal/protocol/proto"
 	"KNIRVCHAIN/internal/resilience"
 	"KNIRVCHAIN/internal/types"
+	"KNIRVCHAIN/internal/validation"
 )
 
 // SkillMiner handles the mining of skills from error nodes
@@ -98,14 +100,20 @@ func (sm *SkillMiner) SubmitMiningProposal(errorNodeID, minerAddress string, lor
 	)
 
 	// Verify the error node exists
-	errorNode, err := sm.nodeStore.GetErrorNode(errorNodeID)
+	// The strict decode still runs: a corrupt or unknown-status row fails here.
+	_, err := sm.nodeStore.GetErrorNode(errorNodeID)
 	if err != nil {
 		return nil, fmt.Errorf("error node not found: %w", err)
 	}
 
-	// Check if error is still open for mining
-	if errorNode.Status != types.NodeStatusOpen && errorNode.Status != types.NodeStatusInProgress {
-		return nil, fmt.Errorf("error node is not available for mining (status: %s)", errorNode.Status)
+	// Check if error is still open for mining. Check the raw stored status:
+	// GetErrorNode normalises "" to Open, which must not make an unmigrated row eligible.
+	rawStatus, err := sm.nodeStore.ErrorNodeRawStatus(errorNodeID)
+	if err != nil {
+		return nil, fmt.Errorf("error node not found: %w", err)
+	}
+	if !graph.RawErrorNodeStatusEligible(rawStatus) {
+		return nil, fmt.Errorf("error node is not available for mining (status: %s)", rawStatus)
 	}
 
 	// Generate proposed skill ID
@@ -244,16 +252,11 @@ type ValidationResult struct {
 	Reason          string                 `json:"reason,omitempty"`
 }
 
-// validateWithKNIRVNEXUS simulates validation with KNIRVSERVER DVE
-// In a real implementation, this would make an actual call to KNIRVSERVER
-func (sm *SkillMiner) validateWithKNIRVNEXUS(errorNode *types.ErrorNodeRecord, loraAdapter *types.LoRAAdapterPointer) (*ValidationResult, error) {
-	// This is a placeholder implementation
-	// In the real system, this would:
-	// 1. Send the error node and LoRA adapter to KNIRVSERVER DVE
-	// 2. DVE would run the LoRA adapter against test cases derived from the error
-	// 3. DVE would return performance metrics and validation proof
-
-	// Simulate validation logic
+// validateWithKNIRVNEXUS validates a LoRA adapter against KNIRVSERVER DVE.
+// No DVE client is wired yet, so it fails closed: it never fabricates
+// performance metrics or a validation proof. The only local outcome is the
+// parameter check, which rejects an adapter without a real verdict.
+func (sm *SkillMiner) validateWithKNIRVNEXUS(errorNode *pb.ErrorNode, loraAdapter *types.LoRAAdapterPointer) (*ValidationResult, error) {
 	if loraAdapter.Rank <= 0 || loraAdapter.Alpha <= 0 {
 		return &ValidationResult{
 			IsValid: false,
@@ -261,39 +264,11 @@ func (sm *SkillMiner) validateWithKNIRVNEXUS(errorNode *types.ErrorNodeRecord, l
 		}, nil
 	}
 
-	// Generate mock performance metrics
-	performance := types.SkillPerformance{
-		Accuracy:        0.85 + float64(loraAdapter.Rank%10)*0.01, // 0.85-0.94
-		Precision:       0.82 + float64(loraAdapter.Rank%8)*0.01,  // 0.82-0.89
-		Recall:          0.80 + float64(loraAdapter.Rank%12)*0.01, // 0.80-0.91
-		F1Score:         0.83 + float64(loraAdapter.Rank%9)*0.01,  // 0.83-0.91
-		TestCasesRun:    100,
-		TestCasesPass:   uint64(85 + loraAdapter.Rank%10), // 85-94
-		AvgResponseTime: int64(150 - loraAdapter.Rank%50), // 100-149ms
-	}
-
-	// Validate performance
-	if err := performance.Validate(); err != nil {
-		return &ValidationResult{
-			IsValid: false,
-			Reason:  fmt.Sprintf("Performance validation failed: %v", err),
-		}, nil
-	}
-
-	// Generate validation proof
-	proofData := fmt.Sprintf("validated:%s:%s:%d", errorNode.ID, loraAdapter.AdapterID, time.Now().Unix())
-	proofHash := sha256.Sum256([]byte(proofData))
-	validationProof := hex.EncodeToString(proofHash[:])
-
-	return &ValidationResult{
-		IsValid:         true,
-		Performance:     performance,
-		ValidationProof: validationProof,
-	}, nil
+	return nil, validation.ErrVerifierNotConfigured
 }
 
 // createValidatedSkillNode creates a skill node from a validated proposal
-func (sm *SkillMiner) createValidatedSkillNode(errorNode *types.ErrorNodeRecord, proposal *MiningProposal, validationResult *ValidationResult) (*types.SkillNode, error) {
+func (sm *SkillMiner) createValidatedSkillNode(errorNode *pb.ErrorNode, proposal *MiningProposal, validationResult *ValidationResult) (*types.SkillNode, error) {
 	skillNode, err := types.NewSkillNode(
 		proposal.ProposedSkillID,
 		fmt.Sprintf("Skill for %s error", errorNode.ErrorType),
@@ -317,7 +292,7 @@ func (sm *SkillMiner) createValidatedSkillNode(errorNode *types.ErrorNodeRecord,
 
 	// Create relationship between error node and skill node
 	_, err = sm.relManager.CreateRelationship(
-		"error_node", errorNode.ID,
+		"error_node", errorNode.GetId(),
 		"skill_node", skillNode.ID,
 		graph.RelationshipTypeErrorToSkill,
 		map[string]interface{}{
@@ -333,7 +308,7 @@ func (sm *SkillMiner) createValidatedSkillNode(errorNode *types.ErrorNodeRecord,
 	if sm.eventBus != nil {
 		sm.eventBus.Publish(resilience.NewEvent(resilience.EventTypeSkillMined, "skill_miner", map[string]interface{}{
 			"skill_node_id": skillNode.ID,
-			"error_node_id": errorNode.ID,
+			"error_node_id": errorNode.GetId(),
 			"miner_address": proposal.MinerAddress,
 			"performance":   validationResult.Performance,
 			"nrn_reward":    skillNode.NRNReward,
@@ -414,8 +389,10 @@ func (sm *SkillMiner) ConfirmSkillNode(skillNodeID string) error {
 	if err == nil {
 		skills, _ := sm.graphQueries.GetSkillsForError(skillNode.ErrorNodeID)
 		if len(skills) == 1 { // This is the first skill
-			errorNode.Status = types.NodeStatusResolved
-			sm.nodeStore.StoreErrorNode(errorNode)
+			errorNode.Status = graph.ErrorNodeStatusResolved
+			if err := sm.nodeStore.StoreErrorNode(errorNode); err != nil {
+				log.Printf("Warning: failed to store resolved error node %s: %v", errorNode.GetId(), err)
+			}
 		}
 	}
 

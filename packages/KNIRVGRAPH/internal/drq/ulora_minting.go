@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -96,11 +99,47 @@ type ULoRATargetModel struct {
 	ActivationFunc     string `json:"activation_func"`
 }
 
+// paramCountLeadingNumber matches the number at the front of a param_count value,
+// with its sign. Mirrors KNIRVULORA's BaseModelSpec check (internal/api/manifest.go),
+// which KNIRVGRAPH cannot import: a plain count ("238960128") and a size label
+// ("7.61b", "7B", "35b-a3b") both start with one.
+var paramCountLeadingNumber = regexp.MustCompile(`^([+-]?)(\d+(?:\.\d+)?)`)
+
+// validateParamCount refuses an unset, zero or negative param_count. ulora keys
+// its connector cache on this value, so an empty or non-positive one would bind
+// or compile against a model that does not exist. A value with no leading number
+// (a version label such as "v3") is opaque and only has to be non-empty.
+//
+// Checking it here means a bad spec fails in KNIRVGRAPH, before a compile is
+// dispatched, rather than inside ulorad after the corpus has been sent.
+func validateParamCount(raw string) error {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return errors.New("param_count is required (ulora keys its connector cache on it; an unset count is refused)")
+	}
+	m := paramCountLeadingNumber.FindStringSubmatch(v)
+	if m == nil {
+		return nil
+	}
+	n, err := strconv.ParseFloat(m[2], 64)
+	if err != nil || math.IsInf(n, 0) {
+		return fmt.Errorf("param_count %q is not a usable number", raw)
+	}
+	if m[1] == "-" || n == 0 {
+		return fmt.Errorf("param_count must be positive, got %q", raw)
+	}
+	return nil
+}
+
 // validate rejects a spec that would compile into an unbindable manifest.
 func (m ULoRATargetModel) validate() error {
-	switch {
-	case strings.TrimSpace(m.Family) == "":
+	if strings.TrimSpace(m.Family) == "" {
 		return errors.New("family is required")
+	}
+	if err := validateParamCount(m.ParamCount); err != nil {
+		return err
+	}
+	switch {
 	case strings.TrimSpace(m.AttentionMechanism) == "":
 		return errors.New("attention_mechanism is required (ulora validates it; a bundle without it cannot be bound)")
 	case strings.TrimSpace(m.ActivationFunc) == "":

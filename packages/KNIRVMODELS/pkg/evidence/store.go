@@ -29,28 +29,43 @@ func (s *Store) path(d Digest) string {
 
 // Put stores normalized text and returns its id. Putting the same bytes again is
 // a no-op that returns the same id.
+//
+// The name is only a claim until the bytes are checked: a file under the name that does
+// not hash to it (a write torn by a crash) is replaced, not trusted. The write itself is
+// temp file, fsync, rename, fsync of the directory (writeFileAtomic). Batch writers use
+// putDeferred and sync the directories once per batch instead.
 func (s *Store) Put(normalized []byte) (Digest, error) {
-	d := SnapshotID(normalized)
-	p := s.path(d)
-	if _, err := os.Stat(p); err == nil {
-		return d, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
-		return d, err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(p), ".put-*")
+	dirs := map[string]bool{}
+	d, err := s.putDeferred(normalized, dirs)
 	if err != nil {
 		return d, err
 	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(normalized); err != nil {
-		tmp.Close()
+	return d, syncDirs(dirs)
+}
+
+// putDeferred is Put without the directory fsync (the group commit for Index.Ingest). The
+// file content is still fsynced before its rename. Every directory whose entries must be
+// durable before a reference to this snapshot is published is added to dirs: the prefix
+// directory the name lives in, and the store root when that prefix directory is created
+// here. The caller must call syncDirs(dirs) before publishing anything that cites the
+// snapshot. An existing file also records its directory, because a name written by an
+// earlier run may not have been synced yet.
+func (s *Store) putDeferred(normalized []byte, dirs map[string]bool) (Digest, error) {
+	d := SnapshotID(normalized)
+	p := s.path(d)
+	dir := filepath.Dir(p)
+	dirs[dir] = true
+	if b, err := os.ReadFile(p); err == nil && SnapshotID(b) == d {
+		return d, nil
+	}
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		dirs[s.dir] = true
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return d, err
 	}
-	if err := tmp.Close(); err != nil {
-		return d, err
-	}
-	return d, os.Rename(tmp.Name(), p)
+	_, err := writeFileAtomicNoDirSync(p, normalized)
+	return d, err
 }
 
 // Has reports whether a snapshot is stored.
@@ -70,7 +85,12 @@ func (s *Store) ReadSpan(d Digest, start, end int) (string, error) {
 	}
 	defer f.Close()
 	buf := make([]byte, end-start)
-	if _, err := f.ReadAt(buf, int64(start)); err != nil && err != io.EOF {
+	n, err := f.ReadAt(buf, int64(start))
+	if n < len(buf) {
+		// A short read is never returned as text: the unfilled tail of buf would be NULs.
+		if err == nil || err == io.EOF {
+			return "", fmt.Errorf("evidence: snapshot %s ends before byte %d", d, end)
+		}
 		return "", err
 	}
 	return string(buf), nil

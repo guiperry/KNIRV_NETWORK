@@ -29,3 +29,13 @@ func registerKnirvSocketRoutes(r *mux.Router, proofSocket string) {
 func registerGitPublicNotFound(r *mux.Router) {
 	r.PathPrefix("/git/").HandlerFunc(http.NotFound)
 }
+
+// registerKnirvModelsHandsNotFound keeps the HANDS model routes off the public
+// gateway. KNIRVMODELS serves /models/hands/train only on its Unix socket, and the
+// gateway's /api/knirvmodels/ prefix proxy would otherwise forward any HANDS path
+// to that socket. The socket cannot tell a gateway caller from a backend caller,
+// so the gateway itself answers 404 for every /api/knirvmodels/models/hands path.
+// It must be registered before the /api/knirvmodels/ proxy.
+func registerKnirvModelsHandsNotFound(r *mux.Router) {
+	r.PathPrefix("/api/knirvmodels/models/hands").HandlerFunc(http.NotFound)
+}

@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"sync"
 	"time"
@@ -14,16 +15,22 @@ import (
 
 // indexHolder opens the evidence index on first use, like the other HASHER parts,
 // so a daemon that never answers an index request never touches the directory.
+// A failed open is retried after a bounded backoff (retryGate), not cached for the life
+// of the process, so a repaired directory is picked up without a restart.
 type indexHolder struct {
 	dir        string
 	embedderID string
 	mu         sync.Mutex
 	ix         *evidence.Index
-	err        error
+	openErr    error
+	openGate   retryGate
 
 	// live builds the retriever once the index is open; nil disables live lookup.
-	live func(ix *evidence.Index, dir string) (*livesearch.Retriever, error)
-	ret  *livesearch.Retriever
+	// The build runs outside mu (see Retriever); building marks one in flight.
+	live     func(ix *evidence.Index, dir string) (*livesearch.Retriever, error)
+	ret      *livesearch.Retriever
+	building bool
+	liveGate retryGate
 }
 
 // UseIndex points HASHER at an evidence index directory. embedderID is only used
@@ -31,7 +38,12 @@ type indexHolder struct {
 func (h *Hasher) UseIndex(dir, embedderID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.index = &indexHolder{dir: dir, embedderID: embedderID}
+	h.index = &indexHolder{
+		dir:        dir,
+		embedderID: embedderID,
+		openGate:   newRetryGate(openRetryBase, openRetryMax),
+		liveGate:   newRetryGate(liveRetryBase, liveRetryMax),
+	}
 }
 
 // UseLive enables live lookup (Wikipedia/arXiv) on top of the index. build is called once,
@@ -45,27 +57,61 @@ func (h *Hasher) UseLive(build func(ix *evidence.Index, dir string) (*livesearch
 }
 
 // Retriever returns the live retriever, or nil when live lookup is not configured.
+//
+// The build runs outside holder.mu, so Index callers are never stalled behind a slow
+// build. A caller that finds a build already in flight, or a failed build still inside
+// its backoff, gets errLiveUnavailable at once. A failed build is retried after the
+// backoff, not on every request, and its details are logged here, not returned.
 func (h *Hasher) Retriever() (*livesearch.Retriever, error) {
 	ix, err := h.Index()
 	if err != nil {
-		return nil, err
+		if err == errNoIndex {
+			return nil, err
+		}
+		// Index logged the open failure with its cause; the caller gets the fixed text.
+		return nil, errLiveUnavailable
 	}
 	h.mu.Lock()
 	holder := h.index
 	h.mu.Unlock()
 	holder.mu.Lock()
-	defer holder.mu.Unlock()
-	if holder.ret == nil && holder.live != nil {
-		holder.ret, err = holder.live(ix, holder.dir)
-		if err != nil {
-			return nil, err
-		}
+	if holder.ret != nil {
+		ret := holder.ret
+		holder.mu.Unlock()
+		return ret, nil
 	}
-	return holder.ret, nil
+	if holder.live == nil {
+		holder.mu.Unlock()
+		return nil, nil
+	}
+	if holder.building || !holder.liveGate.allow(time.Now()) {
+		holder.mu.Unlock()
+		return nil, errLiveUnavailable
+	}
+	holder.building = true
+	build, dir := holder.live, holder.dir
+	holder.mu.Unlock()
+
+	ret, err := build(ix, dir)
+	ret, err = buildResult(ret, err)
+
+	holder.mu.Lock()
+	defer holder.mu.Unlock()
+	holder.building = false
+	if err != nil {
+		holder.liveGate.failed(time.Now())
+		log.Printf("HASHER: live lookup build for %s failed; next attempt not before %s: %v",
+			dir, holder.liveGate.next.Format(time.RFC3339), err)
+		return nil, errLiveUnavailable
+	}
+	holder.ret = ret
+	holder.liveGate.reset()
+	return ret, nil
 }
 
 // Index returns the evidence index, opening it on first use. It is nil, with an
-// error, when no directory was configured or the index cannot be opened.
+// error, when no directory was configured or the index cannot be opened. A failed open
+// is retried after a bounded backoff; each failed attempt is logged with its cause.
 func (h *Hasher) Index() (*evidence.Index, error) {
 	h.mu.Lock()
 	holder := h.index
@@ -75,17 +121,40 @@ func (h *Hasher) Index() (*evidence.Index, error) {
 	}
 	holder.mu.Lock()
 	defer holder.mu.Unlock()
-	if holder.ix == nil && holder.err == nil {
-		holder.ix, holder.err = evidence.Open(holder.dir, holder.embedderID)
+	if holder.ix != nil {
+		return holder.ix, nil
 	}
-	return holder.ix, holder.err
+	now := time.Now()
+	if !holder.openGate.allow(now) {
+		return nil, holder.openErr
+	}
+	ix, err := evidence.Open(holder.dir, holder.embedderID)
+	if err != nil {
+		holder.openErr = err
+		holder.openGate.failed(now)
+		log.Printf("HASHER: evidence index %s did not open (attempt %d); next attempt not before %s: %v",
+			holder.dir, holder.openGate.fails, holder.openGate.next.Format(time.RFC3339), err)
+		return nil, err
+	}
+	holder.ix, holder.openErr = ix, nil
+	holder.openGate.reset()
+	return ix, nil
 }
 
 type indexError string
 
 func (e indexError) Error() string { return string(e) }
 
-const errNoIndex = indexError("no evidence index is configured")
+const (
+	errNoIndex         = indexError("no evidence index is configured")
+	errLiveUnavailable = indexError("live lookup is unavailable")
+)
+
+// writeIndexUnavailable answers 503 with a fixed text. The cause was logged where it
+// happened, so file paths and wrapped errors never reach the caller.
+func writeIndexUnavailable(w http.ResponseWriter) {
+	WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "evidence index is unavailable"})
+}
 
 // StartWitnessing starts the background scheduler that drains the witness queue
 // through the default seeder-backed Witnesser (Task 3.9 follow-up). It opens the
@@ -118,7 +187,7 @@ func (h *Hasher) mountIndex(mux *http.ServeMux, prefix string) {
 		}
 		ix, err := h.Index()
 		if err != nil {
-			WriteJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error()})
+			writeIndexUnavailable(w)
 			return
 		}
 		WriteJSON(w, http.StatusOK, ix.Status())
@@ -130,7 +199,7 @@ func (h *Hasher) mountIndex(mux *http.ServeMux, prefix string) {
 		}
 		ix, err := h.Index()
 		if err != nil {
-			WriteJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error()})
+			writeIndexUnavailable(w)
 			return
 		}
 		var req struct {
@@ -148,7 +217,12 @@ func (h *Hasher) mountIndex(mux *http.ServeMux, prefix string) {
 		}
 		if m := livesearch.Mode(req.Mode); m == livesearch.ModeFlash || m == livesearch.ModeHybrid {
 			ret, err := h.Retriever()
-			if err != nil || ret == nil {
+			if err != nil {
+				// The build error was logged where it happened; the client gets a fixed text.
+				WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": errLiveUnavailable.Error()})
+				return
+			}
+			if ret == nil {
 				WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "live lookup is not configured"})
 				return
 			}
@@ -204,7 +278,7 @@ func (h *Hasher) mountOntology(mux *http.ServeMux, prefix string) {
 		}
 		ix, err := h.Index()
 		if err != nil {
-			WriteJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error()})
+			writeIndexUnavailable(w)
 			return
 		}
 		var cfg orgontology.Config
@@ -229,7 +303,7 @@ func (h *Hasher) mountOntology(mux *http.ServeMux, prefix string) {
 		}
 		ix, err := h.Index()
 		if err != nil {
-			WriteJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error()})
+			writeIndexUnavailable(w)
 			return
 		}
 		tenant := r.URL.Query().Get("tenant")
@@ -250,7 +324,7 @@ func (h *Hasher) mountOntology(mux *http.ServeMux, prefix string) {
 		}
 		ix, err := h.Index()
 		if err != nil {
-			WriteJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error()})
+			writeIndexUnavailable(w)
 			return
 		}
 		var c evidence.Claim

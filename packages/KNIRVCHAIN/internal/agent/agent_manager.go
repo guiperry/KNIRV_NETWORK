@@ -94,14 +94,13 @@ func (b *Block) VerifyBlock() bool {
 
 // BlockchainStruct type definition
 type BlockchainStruct struct {
-	Blocks          []*Block        `json:"blocks"`
-	TransactionPool []*Transaction  `json:"transaction_pool"`
-	PoAuDEnabled    bool            `json:"poaud_enabled"`
-	ChainAddress    string          `json:"chain_address"`
-	Reflections     map[string]bool `json:"reflections"`
-	mcpProcessor    *MCPProcessor   `json:"-"`
-	db              *LevelDB        `json:"-"`
-	mu              sync.RWMutex    `json:"-"`
+	Blocks          []*Block       `json:"blocks"`
+	TransactionPool []*Transaction `json:"transaction_pool"`
+	PoAuDEnabled    bool           `json:"poaud_enabled"`
+	ChainAddress    string         `json:"chain_address"`
+	mcpProcessor    *MCPProcessor  `json:"-"`
+	db              *LevelDB       `json:"-"`
+	mu              sync.RWMutex   `json:"-"`
 }
 
 func (bc *BlockchainStruct) SetBlocks(blocks []*Block) {

@@ -1,0 +1,35 @@
+# verify-nrv-rename.allow: deliberate back-compat lines the DVE-U31 grep gate accepts.
+# Format (one entry per line, 4 fields separated by '|'):
+#   tag | repo-relative file path | fixed string that must occur in the line | expected count
+# - Exact file path only (no globs, no directories). The fixed string is matched literally.
+# - expected count = number of matching lines in that file. Any other count fails the gate,
+#   so a widened string, a duplicated line or a stale entry is caught.
+# - Tags: (a) Q78 back-compat reader, (b) test asserts absence or back-compat,
+#   (d) deliberate DVE-U1 residue (back-compat emitter or input-only key, kept one release).
+# - Real leftovers that U1 still renames are NOT listed here and must keep failing the gate.
+#
+# Sources: reports/DVE_U31_grep_gate.md (sections (a), (b), (d) after U1), and the
+# U1 patches as applied to a scratch copy (DVE_Q158_NQ8, t1).
+
+# (a) Q78 back-compat reader: KNIRVGRAPH locator reads legacy nrv_source / nrvSource rows
+(a) Q78 back-compat reader | KNIRV_NETWORK/packages/KNIRVGRAPH/internal/locator/error_node_compat.go | // Persisted rows written before the nrv_source | 1
+(a) Q78 back-compat reader | KNIRV_NETWORK/packages/KNIRVGRAPH/internal/locator/error_node_compat.go | oldKeys := []string{"nrvSource", "nrv_source"} | 1
+(a) Q78 back-compat reader | KNIRV_NETWORK/packages/KNIRVGRAPH/internal/locator/announcement_ref_migration.go | rows (either prefix) that carried nrvSource or nrv_source | 1
+(a) Q78 back-compat reader | KNIRV_NETWORK/packages/KNIRVGRAPH/internal/locator/announcement_ref_migration.go | renames the JSON field nrvSource / nrv_source to | 1
+(a) Q78 back-compat reader | KNIRV_NETWORK/packages/KNIRVGRAPH/internal/locator/announcement_ref_migration.go | range []string{"nrvSource", "nrv_source"} | 1
+(a) Q78 back-compat reader | KNIRV_NETWORK/packages/KNIRVGRAPH/internal/locator/announcement_ref_migration.go | conflicting values for nrvSource and nrv_source | 1
+
+# (b) test asserts absence or back-compat of the legacy keys
+(b) test asserts absence or back-compat | KNIRV_NETWORK/packages/KNIRVGRAPH/internal/locator/error_node_compat_test.go | func TestPersistedRowWithOldNrvSourceKeyLoadsAsAnnouncementRef( | 1
+(b) test asserts absence or back-compat | KNIRV_NETWORK/packages/KNIRVGRAPH/internal/locator/error_node_compat_test.go | "nrv_source":"src-2" | 1
+(b) test asserts absence or back-compat | KNIRV_NETWORK/packages/KNIRVGRAPH/internal/locator/announcement_ref_migration_test.go | strings.Contains(string(raw), "nrv_source") | 1
+(b) test asserts absence or back-compat | KNIRV_NETWORK/packages/KNIRVGRAPH/internal/locator/announcement_ref_migration_test.go | doc["nrv_source"] = "hash-2" | 1
+
+# (d) deliberate DVE-U1 residue: back-compat emitter and input-only context key
+(d) deliberate DVE-U1 residue | KNIRV_CORP/packages/server/backend_server/internal/services/plugins/fintech/evidence_pack.go | DeprecatedNRVTrace *TrailTraceEvidence | 1
+(d) deliberate DVE-U1 residue | KNIRV_CORP/packages/server/backend_server/internal/services/plugins/fintech/verification_trail_alias_test.go | // TestTraceFromContextAcceptsLegacyNRVTraceIDKey pins the DVE-U1 back-compat | 1
+(d) deliberate DVE-U1 residue | KNIRV_CORP/packages/server/backend_server/internal/services/plugins/fintech/verification_trail_alias_test.go | // Remove together with legacyNRVTraceIDKey one release after the rename. | 1
+(d) deliberate DVE-U1 residue | KNIRV_CORP/packages/server/backend_server/internal/services/plugins/fintech/verification_trail_alias_test.go | func TestTraceFromContextAcceptsLegacyNRVTraceIDKey( | 1
+(d) deliberate DVE-U1 residue | KNIRV_CORP/packages/server/backend_server/internal/services/plugins/fintech/verification_trail_tracer.go | // legacyNRVTraceIDKey is the pre-rename context key. | 1
+(d) deliberate DVE-U1 residue | KNIRV_CORP/packages/server/backend_server/internal/services/plugins/fintech/verification_trail_tracer.go | const legacyNRVTraceIDKey = "nrv_trace_id" | 1
+(d) deliberate DVE-U1 residue | KNIRV_CORP/packages/server/backend_server/internal/services/plugins/fintech/verification_trail_tracer.go | ctx.Value(legacyNRVTraceIDKey) | 1

@@ -23,13 +23,14 @@ type CapabilityMinter struct {
 	nodeStore     *graph.NodeStore
 	relManager    *graph.RelationshipManager
 	blockchain    *blockchain.BlockchainStruct
-	proofVerifier *validation.ProofVerifier
+	proofVerifier validation.Verifier
 	pricingEngine *pricing.PricingEngine
 	metrics       *monitoring.Metrics
 }
 
-// NewCapabilityMinter creates a new capability minter
-func NewCapabilityMinter(graphQueries *graph.GraphQueries, nodeStore *graph.NodeStore, relManager *graph.RelationshipManager, bc *blockchain.BlockchainStruct, proofVerifier *validation.ProofVerifier) *CapabilityMinter {
+// NewCapabilityMinter creates a new capability minter. proofVerifier is an
+// injected validation.Verifier; a nil verifier makes every minting path refuse.
+func NewCapabilityMinter(graphQueries *graph.GraphQueries, nodeStore *graph.NodeStore, relManager *graph.RelationshipManager, bc *blockchain.BlockchainStruct, proofVerifier validation.Verifier) *CapabilityMinter {
 	return &CapabilityMinter{
 		graphQueries:  graphQueries,
 		nodeStore:     nodeStore,
@@ -66,6 +67,12 @@ const (
 
 // SubmitMintingProposal submits a proposal to mint a capability from a context
 func (cm *CapabilityMinter) SubmitMintingProposal(contextNodeID, minterAddress string, mcpServer *types.MCPServerPointer, capabilityType types.CapabilityType, accessControl types.AccessControlPolicy) (*MintingProposal, error) {
+	// Fail closed before any input handling, node lookup or transaction: without
+	// an injected verifier a proposal cannot be checked, so nothing is written.
+	if err := requireConfiguredVerifier(cm.proofVerifier != nil, "submit minting proposal"); err != nil {
+		return nil, err
+	}
+
 	// Validate inputs
 	if contextNodeID == "" {
 		return nil, fmt.Errorf("context_node_id cannot be empty")
@@ -199,14 +206,27 @@ func (cm *CapabilityMinter) ValidateCapabilityProposal(proposal *MintingProposal
 }
 
 // validateMCPServerCompliance validates MCP server compliance
+// It fails closed: a missing verifier, a verifier error, or an invalid result
+// all return an error, so the caller refuses to create or mint the capability.
 func (cm *CapabilityMinter) validateMCPServerCompliance(mcpServer *types.MCPServerPointer) (*validation.CapabilityValidationResult, error) {
+	if cm.proofVerifier == nil {
+		return nil, validation.ErrVerifierNotConfigured
+	}
+
 	// Create a temporary capability node for validation
 	tempCapabilityNode := &types.CapabilityNode{
 		MCPPointer: mcpServer,
 	}
 
-	// Use the proof verifier to validate MCP compliance
-	return cm.proofVerifier.ValidateCapabilityProposal(tempCapabilityNode)
+	// Use the injected verifier to validate MCP compliance
+	result, err := cm.proofVerifier.ValidateCapabilityProposal(tempCapabilityNode)
+	if err != nil {
+		return nil, fmt.Errorf("capability verification failed: %w", err)
+	}
+	if result == nil || !result.IsValid {
+		return nil, fmt.Errorf("capability verification did not pass")
+	}
+	return result, nil
 }
 
 // createValidatedCapabilityNode creates a capability node from a validated proposal
@@ -300,6 +320,13 @@ func (cm *CapabilityMinter) MintCapabilityNode(capabilityNodeID string) error {
 	capabilityNode, err := cm.nodeStore.GetCapabilityNode(capabilityNodeID)
 	if err != nil {
 		return fmt.Errorf("capability node not found: %w", err)
+	}
+
+	// Refuse before any ledger write unless the node passes verification now.
+	// Nodes stored by an earlier run (for example under the old placeholder)
+	// must not mint without a real verdict.
+	if _, err := cm.validateMCPServerCompliance(capabilityNode.MCPPointer); err != nil {
+		return fmt.Errorf("refusing to mint capability node %s: %w", capabilityNodeID, err)
 	}
 
 	// Create minting transaction
@@ -405,7 +432,7 @@ func (cm *CapabilityMinter) InvokeCapability(ctx context.Context, capabilityNode
 
 	// Check if invoker has sufficient NRN balance
 	if err := cm.checkNRNBalance(invokerAddress, capabilityNode.NRNCost); err != nil {
-		return nil, fmt.Errorf("insufficient NRN balance: %w", err)
+		return nil, fmt.Errorf("NRN balance check failed: %w", err)
 	}
 
 	// Invoke the capability via MCP
@@ -441,9 +468,9 @@ func (cm *CapabilityMinter) checkAccessControl(capabilityNode *types.CapabilityN
 
 // checkNRNBalance checks if the invoker has sufficient NRN balance
 func (cm *CapabilityMinter) checkNRNBalance(invokerAddress string, requiredAmount uint64) error {
-	// This would check the blockchain balance
-	// For now, assume sufficient balance
-	return nil
+	// No ledger balance check is wired, so the balance cannot be shown sufficient.
+	// Fail closed; previously this always returned nil.
+	return failClosedBalanceCheck()
 }
 
 // deductNRNCost deducts the NRN cost from the invoker's balance
@@ -456,13 +483,7 @@ func (cm *CapabilityMinter) deductNRNCost(invokerAddress string, amount uint64) 
 
 // invokeViaMCP invokes the capability via MCP protocol
 func (cm *CapabilityMinter) invokeViaMCP(ctx context.Context, capabilityNode *types.CapabilityNode, parameters map[string]interface{}) (interface{}, error) {
-	// This would make an actual MCP call to the server
-	// For now, return a mock result
-	result := map[string]interface{}{
-		"result":        "capability invoked successfully",
-		"output":        "mock output",
-		"invocation_id": fmt.Sprintf("inv_%d", time.Now().Unix()),
-	}
-
-	return result, nil
+	// No MCP client is wired, so no call is made. Fail closed; previously this
+	// returned a fabricated "capability invoked successfully" result.
+	return failClosedInvoke()
 }

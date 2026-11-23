@@ -3,6 +3,9 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -54,9 +57,51 @@ type BaseModelSpec struct {
 	ActivationFunc     string `json:"activation_func"`
 }
 
+// paramCountLeadingNumber matches the number at the front of a param_count value,
+// with its sign. A plain count ("238960128") and a size label ("7.61b", "7B",
+// "35b-a3b") both start with one.
+var paramCountLeadingNumber = regexp.MustCompile(`^([+-]?)(\d+(?:\.\d+)?)`)
+
+// paramCountNonFiniteLiteral matches the non-finite float spellings (inf, infinity,
+// nan, with an optional sign) that strconv.ParseFloat would accept. A count is never
+// non-finite, so these are refused before any parsing. They are checked against the
+// lower-cased, trimmed value.
+var paramCountNonFiniteLiteral = regexp.MustCompile(`^[+-]?(inf|infinity|nan)$`)
+
+// validateParamCount refuses an unset, zero or negative param_count. The value is
+// the connector cache key, so an empty or non-positive one would read or write a
+// connector that belongs to no model. A value that does not start with a number
+// (a version string used as a label, for example) is an opaque label and is only
+// required to be non-empty. Non-finite literals (inf, infinity, nan) are refused
+// even though they do not start with a digit.
+func validateParamCount(raw string) error {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return fmt.Errorf("base_source_model.param_count is required: an unset or empty count is refused")
+	}
+	if paramCountNonFiniteLiteral.MatchString(strings.ToLower(v)) {
+		return fmt.Errorf("base_source_model.param_count %q is not a usable number", raw)
+	}
+	m := paramCountLeadingNumber.FindStringSubmatch(v)
+	if m == nil {
+		return nil
+	}
+	n, err := strconv.ParseFloat(m[2], 64)
+	if err != nil || math.IsInf(n, 0) || math.IsNaN(n) {
+		return fmt.Errorf("base_source_model.param_count %q is not a usable number", raw)
+	}
+	if m[1] == "-" || n == 0 {
+		return fmt.Errorf("base_source_model.param_count must be positive, got %q", raw)
+	}
+	return nil
+}
+
 func (b *BaseModelSpec) Validate() error {
 	if strings.TrimSpace(b.Family) == "" {
 		return fmt.Errorf("base_source_model.family is required")
+	}
+	if err := validateParamCount(b.ParamCount); err != nil {
+		return err
 	}
 	if b.HiddenSize <= 0 {
 		return fmt.Errorf("base_source_model.hidden_size must be positive")

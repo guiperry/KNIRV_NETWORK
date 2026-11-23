@@ -1,13 +1,9 @@
 package types
 
 import (
-	"fmt"
 	"time"
 
 	"KNIRVCHAIN/internal/errors"
-	"KNIRVCHAIN/internal/protocol/proto"
-
-	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // NodeStatus represents the status of a node in the transformation flows
@@ -139,123 +135,6 @@ func (or *OwnershipRecord) AddEntry(owner string, priceNRN uint64) {
 	}
 	or.History = append(or.History, entry)
 	or.CurrentOwner = owner
-}
-
-// ErrorNodeRecord is KNIRVCHAIN's *storage* form of an error node.
-//
-// It is deliberately not the wire type. shared-proto/graph/v1/graph.proto
-// (internal/protocol/proto) is the single canonical definition, shared with
-// KNIRVGRAPH's drq/nrv. This record exists because the chain persists nodes as
-// plain JSON via internal/graph/node_store.go, and two fields genuinely differ
-// from the wire form: Context is a plain `map[string]interface{}` here (JSON
-// object) versus google.protobuf.Struct on the wire, and Status is a string in
-// both. Aliasing the storage type to the wire type would silently change the
-// persisted shape and break every previously stored row.
-//
-// Convert at the boundaries with ToCanonical / ErrorNodeRecordFromCanonical.
-type ErrorNodeRecord struct {
-	ID             string                 `json:"id"`
-	ErrorType      string                 `json:"error_type"`      // classification, generation, reasoning, etc.
-	ErrorSignature string                 `json:"error_signature"` // hash of error pattern
-	ModelOrigin    string                 `json:"model_origin"`    // which LLM produced the error
-	Context        map[string]interface{} `json:"context"`         // execution context
-	FailureCount   uint64                 `json:"failure_count"`   // times this error occurred
-	CreatedAt      int64                  `json:"created_at"`
-	Status         NodeStatus             `json:"status"` // Open, InProgress, Resolved
-}
-
-// NewErrorNode creates a new ErrorNode with validation
-func NewErrorNodeRecord(id, errorType, errorSignature, modelOrigin string, context map[string]interface{}) (*ErrorNodeRecord, error) {
-	if id == "" {
-		return nil, errors.NewValidationError("id cannot be empty")
-	}
-	if errorType == "" {
-		return nil, errors.NewValidationError("error_type cannot be empty")
-	}
-	if errorSignature == "" {
-		return nil, errors.NewValidationError("error_signature cannot be empty")
-	}
-	if modelOrigin == "" {
-		return nil, errors.NewValidationError("model_origin cannot be empty")
-	}
-
-	node := &ErrorNodeRecord{
-		ID:             id,
-		ErrorType:      errorType,
-		ErrorSignature: errorSignature,
-		ModelOrigin:    modelOrigin,
-		Context:        context,
-		FailureCount:   1,
-		CreatedAt:      time.Now().Unix(),
-		Status:         NodeStatusOpen,
-	}
-
-	return node, nil
-}
-
-// IncrementFailureCount increases the failure count
-func (en *ErrorNodeRecord) IncrementFailureCount() {
-	en.FailureCount++
-}
-
-// UpdateStatus updates the node status with validation
-func (en *ErrorNodeRecord) UpdateStatus(status NodeStatus) error {
-	if !IsValidNodeStatus(status) {
-		return errors.NewValidationError("invalid node status")
-	}
-	en.Status = status
-	return nil
-}
-
-// ToCanonical converts a stored record into the canonical wire node.
-func (r *ErrorNodeRecord) ToCanonical() (*proto.ErrorNode, error) {
-	if r == nil {
-		return nil, nil
-	}
-	var context *structpb.Struct
-	if len(r.Context) > 0 {
-		encoded, err := structpb.NewStruct(r.Context)
-		if err != nil {
-			return nil, fmt.Errorf("encode error node context: %w", err)
-		}
-		context = encoded
-	}
-	return &proto.ErrorNode{
-		Id:             r.ID,
-		ErrorType:      r.ErrorType,
-		ErrorSignature: r.ErrorSignature,
-		ModelOrigin:    r.ModelOrigin,
-		Context:        context,
-		FailureCount:   r.FailureCount,
-		CreatedAt:      r.CreatedAt,
-		Status:         string(r.Status),
-	}, nil
-}
-
-// ErrorNodeRecordFromCanonical converts a canonical wire node into the chain's
-// storage form, preserving the persisted JSON shape. An unrecognised status is
-// rejected rather than stored, so a bad wire value cannot corrupt the store.
-func ErrorNodeRecordFromCanonical(node *proto.ErrorNode) (*ErrorNodeRecord, error) {
-	if node == nil {
-		return nil, nil
-	}
-	status := NodeStatus(node.GetStatus())
-	if status == "" {
-		status = NodeStatusOpen
-	}
-	if !IsValidNodeStatus(status) {
-		return nil, errors.NewValidationError("unknown node status: " + node.GetStatus())
-	}
-	return &ErrorNodeRecord{
-		ID:             node.GetId(),
-		ErrorType:      node.GetErrorType(),
-		ErrorSignature: node.GetErrorSignature(),
-		ModelOrigin:    node.GetModelOrigin(),
-		Context:        node.GetContext().AsMap(),
-		FailureCount:   node.GetFailureCount(),
-		CreatedAt:      node.GetCreatedAt(),
-		Status:         status,
-	}, nil
 }
 
 // SkillNode represents a validated solution

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,7 +21,26 @@ import (
 const (
 	LlamaCppRepo   = "https://github.com/ggml-org/llama.cpp.git"
 	LlamaCppCommit = "785322d17f2d51e5185cf996a1f4e46d87640841"
+	// buildRecipe is bumped when the common CMake configuration changes. It
+	// makes an older successful build refresh once, then keeps every following
+	// start on the cached binary.
+	buildRecipe = "v3-no-runtime-ui-or-ccache"
 )
+
+var commonCMakeArgs = []string{
+	"-DCMAKE_BUILD_TYPE=Release",
+	"-DLLAMA_CURL=OFF",
+	"-DLLAMA_BUILD_TESTS=OFF",
+	// The VLM uses only the OpenAI-compatible API over loopback. llama.cpp's
+	// optional Web UI is not served or needed here; its asset provisioning
+	// downloads at build time and has been the reason a valid CUDA build never
+	// reached the cache record.
+	"-DLLAMA_BUILD_UI=OFF",
+	"-DLLAMA_USE_PREBUILT_UI=OFF",
+	// ccache is a build-machine optimization only. Runtime must not install
+	// packages just to satisfy an optional compiler probe.
+	"-DGGML_CCACHE=OFF",
+}
 
 // BuildSpec is one llama-server build, chosen from the host.
 type BuildSpec struct {
@@ -118,6 +138,14 @@ func ChooseBuild(h Host, nvcc string) BuildSpec {
 		}
 		return spec
 	}
+	return ChooseCPU(h)
+}
+
+// ChooseCPU picks a CPU-only build even when a CUDA-capable GPU is present. This is
+// deliberately separate from ChooseBuild: callers use it after a CUDA build fails.
+// Passing an empty nvcc to ChooseBuild does not mean CPU-only, because that function
+// must still be able to reuse a prebuilt CUDA variant on a runtime-only host.
+func ChooseCPU(h Host) BuildSpec {
 	if h.HasAVX2 {
 		return BuildSpec{
 			Variant:   "cpu-native",
@@ -140,6 +168,7 @@ type buildRecord struct {
 	Variant   string   `json:"variant"`
 	Commit    string   `json:"commit"`
 	CMakeArgs []string `json:"cmake_args"`
+	Recipe    string   `json:"recipe"`
 	BuiltAt   string   `json:"built_at"`
 }
 
@@ -162,7 +191,7 @@ func hasBuild(dataDir string, spec BuildSpec) bool {
 	if json.Unmarshal(b, &rec) != nil {
 		return false
 	}
-	return rec.Commit == LlamaCppCommit && rec.Variant == spec.Variant && equalArgs(rec.CMakeArgs, spec.CMakeArgs)
+	return rec.Commit == LlamaCppCommit && rec.Variant == spec.Variant && rec.Recipe == buildRecipe && equalArgs(rec.CMakeArgs, spec.CMakeArgs)
 }
 
 func equalArgs(a, b []string) bool {
@@ -199,13 +228,9 @@ func EnsureBuild(ctx context.Context, dataDir string, spec BuildSpec, logf func(
 	if err := os.RemoveAll(buildDir); err != nil {
 		return "", err
 	}
-	jobs := runtime.NumCPU()
-	if jobs < 1 {
-		jobs = 1
-	}
+	jobs := buildJobs(spec)
 
-	configure := []string{"-S", srcDir, "-B", buildDir,
-		"-DCMAKE_BUILD_TYPE=Release", "-DLLAMA_CURL=OFF", "-DLLAMA_BUILD_TESTS=OFF"}
+	configure := append([]string{"-S", srcDir, "-B", buildDir}, commonCMakeArgs...)
 	configure = append(configure, spec.CMakeArgs...)
 	if spec.CUDA {
 		// Name the compiler and toolkit explicitly, so CMake cannot pick up another nvcc.
@@ -246,13 +271,33 @@ func EnsureBuild(ctx context.Context, dataDir string, spec BuildSpec, logf func(
 			return "", err
 		}
 	}
-	rec := buildRecord{Variant: spec.Variant, Commit: LlamaCppCommit, CMakeArgs: spec.CMakeArgs, BuiltAt: time.Now().UTC().Format(time.RFC3339)}
+	rec := buildRecord{Variant: spec.Variant, Commit: LlamaCppCommit, CMakeArgs: spec.CMakeArgs, Recipe: buildRecipe, BuiltAt: time.Now().UTC().Format(time.RFC3339)}
 	b, _ := json.Marshal(rec)
 	if err := os.WriteFile(filepath.Join(out, "knirv-build.json"), b, 0o644); err != nil {
 		return "", err
 	}
 	logf("[vlm] llama-server built into %s", out)
 	return out, nil
+}
+
+// buildJobs bounds CUDA compilation on desktop hosts. nvcc and the C++ compiler
+// both consume substantial memory; using every logical CPU makes an otherwise valid
+// build fail at the final llama-server target under memory pressure. Operators may
+// override the conservative default with KNIRV_VLM_BUILD_JOBS.
+func buildJobs(spec BuildSpec) int {
+	if raw := strings.TrimSpace(os.Getenv("KNIRV_VLM_BUILD_JOBS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	jobs := runtime.NumCPU()
+	if jobs < 1 {
+		jobs = 1
+	}
+	if spec.CUDA && jobs > 2 {
+		return 2
+	}
+	return jobs
 }
 
 // withEnv sets key=value in env, replacing every existing entry for key. Some runtimes

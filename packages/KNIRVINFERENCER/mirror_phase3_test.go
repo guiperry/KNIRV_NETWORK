@@ -14,8 +14,8 @@ import (
 )
 
 // mirrorFake is a configurable daemon fake for the Phase 3 mirror tests. It records the
-// raw request bodies of the HEAD and HEART generate calls (so FIX 7 can prove the HEAD
-// request never carries a decision envelope while the HEART request does) and serves a
+// raw request bodies of the HEAD and HEART generate calls (so FIX 7 / Q120 can prove that
+// neither generate request carries a decision envelope) and serves a
 // HASHER verdict chosen per test (so FIX 6 can exercise refutation / unverified / clean).
 type mirrorFake struct {
 	mu sync.Mutex
@@ -25,6 +25,9 @@ type mirrorFake struct {
 
 	headDown          bool // HEAD generate returns 503
 	heartDown         bool // HEART generate returns 503
+
+	heartRaw string // when set, HEART generate answers with this raw body (Q216c)
+
 	headVerdict       string
 	heartVerdict      string
 	hasherUnverified  bool
@@ -59,6 +62,10 @@ func (f *mirrorFake) server(t *testing.T) *models.Client {
 		f.mu.Unlock()
 		if f.heartDown {
 			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if f.heartRaw != "" {
+			_, _ = w.Write([]byte(f.heartRaw))
 			return
 		}
 		_, _ = w.Write([]byte(`{"text":"from heart","ready":true,"progress":1}`))
@@ -169,10 +176,11 @@ func TestGenerateMirroredUnverifiedCacheNegative(t *testing.T) {
 	}
 }
 
-// TestGenerateMirroredHeadNeverCarriesDecision (FIX 7): the HEAD request body never
-// contains decision metadata; the HEART request body does, and carries the decision the
-// core produced.
-func TestGenerateMirroredHeadNeverCarriesDecision(t *testing.T) {
+// TestGenerateMirroredBodiesCarryNoDecision (FIX 7, Q120): neither the HEAD nor the HEART
+// generate body carries a decision envelope. HEART's body is the plain prompt. The HEART
+// decision the core produced ("mirror") is still consulted and recorded in the mirror
+// trace, but never sent.
+func TestGenerateMirroredBodiesCarryNoDecision(t *testing.T) {
 	ctx := context.Background()
 	f := &mirrorFake{headVerdict: "supported", heartVerdict: "supported"}
 	f.decideName = "mirror"
@@ -191,16 +199,13 @@ func TestGenerateMirroredHeadNeverCarriesDecision(t *testing.T) {
 	if strings.Contains(strings.ToLower(headBody), "decision") {
 		t.Fatalf("HEAD request must NOT carry a decision envelope: %s", headBody)
 	}
-	if !strings.Contains(heartBody, "decision") {
-		t.Fatalf("HEART request MUST carry the decision envelope: %s", heartBody)
+	if strings.Contains(strings.ToLower(heartBody), "decision") {
+		t.Fatalf("HEART request must NOT carry a decision envelope (Q120 plain generate): %s", heartBody)
 	}
-	// The decision the core produced ("mirror") is reflected in the HEART request and the
-	// mirror trace, but never in HEAD.
-	if !strings.Contains(heartBody, "mirror") {
-		t.Fatalf("HEART request must carry the decision-core output: %s", heartBody)
-	}
-	if strings.Contains(headBody, "mirror") {
-		t.Fatalf("HEAD request must not carry decision content: %s", headBody)
+	// The decision the core produced ("mirror") is recorded in the mirror trace, but is
+	// never sent to HEAD or HEART.
+	if strings.Contains(heartBody, "mirror") || strings.Contains(headBody, "mirror") {
+		t.Fatalf("generate bodies must not carry decision-core output: head=%s heart=%s", headBody, heartBody)
 	}
 	if mr.Trace == nil || mr.Trace.Decision == nil || len(mr.Trace.Decision.Decisions) == 0 {
 		t.Fatalf("mirror trace must include the HEART decision: %+v", mr.Trace)

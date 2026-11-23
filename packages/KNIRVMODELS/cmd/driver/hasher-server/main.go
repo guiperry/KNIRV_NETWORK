@@ -27,12 +27,15 @@ import (
 	"google.golang.org/grpc/status"
 
 	"knirvmodels/internal/driver/device"
+	"knirvmodels/internal/pidstop"
 	pb "knirvmodels/proto/models/v1"
 )
 
 var (
 	port          = flag.Int("port", 8888, "gRPC server port")
 	enableTracing = flag.Bool("trace", true, "enable eBPF tracing")
+	runDir        = flag.String("run-dir", defaultRunDir, "directory for the pid records of processes this server started")
+	stopRecorded  = flag.Bool("stop", false, "stop the hasher-server recorded in -run-dir, then exit")
 	enableTLS     = flag.Bool("tls", false, "enable TLS")
 	certFile      = flag.String("cert", "", "TLS certificate file")
 	keyFile       = flag.String("key", "", "TLS key file")
@@ -96,7 +99,14 @@ func ensureCGMinerRunning() error {
 	}
 
 	// Kill any existing CGMiner processes
-	exec.Command("sh", "-c", "killall cgminer 2>/dev/null").Run()
+	// Stop only a CGMiner this server started (its pid record). A CGMiner it did not
+	// start is never killed by name; if one is still holding the device, the start
+	// below fails and the caller gets that error.
+	if out, err := pidstop.StopNamed(*runDir, cgminerRecord); err != nil {
+		log.Printf("Warning: CGMiner pid record not usable: %v", err)
+	} else if out != pidstop.NotRecorded {
+		log.Printf("Stopped the CGMiner this server started earlier (%v)", out)
+	}
 	time.Sleep(2 * time.Second)
 
 	// Start CGMiner with proper options.
@@ -121,10 +131,22 @@ func ensureCGMinerRunning() error {
 	// responding" even though it never actually crashed. A literal IP on
 	// an unused port fails instantly with connection-refused, no DNS
 	// involved.
-	startCmd := exec.Command("sh", "-c", "cgminer --api-allow W:127.0.0.1 --api-listen --bitmain-options 115200:32:8:16:250:0982 -o http://127.0.0.1:1 -u dummyuser -p dummypass > /tmp/cgminer.log 2>&1 &")
-	if err := startCmd.Run(); err != nil {
+	logFile, err := os.Create("/tmp/cgminer.log")
+	if err != nil {
+		return fmt.Errorf("failed to open CGMiner log: %w", err)
+	}
+	startCmd := exec.Command("cgminer", "--api-allow", "W:127.0.0.1", "--api-listen", "--bitmain-options", "115200:32:8:16:250:0982", "-o", "http://127.0.0.1:1", "-u", "dummyuser", "-p", "dummypass")
+	startCmd.Stdout = logFile
+	startCmd.Stderr = logFile
+	if err := startCmd.Start(); err != nil {
+		_ = logFile.Close()
 		return fmt.Errorf("failed to start CGMiner: %w", err)
 	}
+	_ = logFile.Close() // the child holds its own copy of the descriptor
+	if err := pidstop.RecordCmd(*runDir, cgminerRecord, startCmd); err != nil {
+		log.Printf("Warning: could not record CGMiner pid: %v", err)
+	}
+	go func() { _ = startCmd.Wait() }() // this server owns the child: reap it when it exits
 
 	// Wait for CGMiner to initialize and API to become available
 	for i := 0; i < 10; i++ {
@@ -249,28 +271,6 @@ func reloadKernelModule() error {
 	return fmt.Errorf("failed to reload kernel module: %v (output: %s)", err, string(output))
 }
 
-// killCompetingProcesses kills any processes that might be using the device
-func killCompetingProcesses() {
-	log.Printf("Killing competing processes...")
-
-	processes := []string{"cgminer", "bmminer", "hasher-server", "bitmain-asic"}
-
-	for _, proc := range processes {
-		// Try graceful kill first
-		exec.Command("pkill", "-15", proc).Run()
-	}
-
-	time.Sleep(500 * time.Millisecond)
-
-	for _, proc := range processes {
-		// Force kill if still running
-		exec.Command("pkill", "-9", proc).Run()
-		exec.Command("killall", "-9", proc).Run()
-	}
-
-	log.Printf("Competing processes terminated")
-}
-
 func configureFirewall(port int) error {
 	// Check if iptables is available
 	if _, err := exec.LookPath("iptables"); err != nil {
@@ -306,8 +306,37 @@ func configureFirewall(port int) error {
 	return nil
 }
 
+// Pid record names and the default directory for them on the device.
+const (
+	defaultRunDir = "/var/run/knirv-hasher"
+	cgminerRecord = "cgminer"
+	hasherRecord  = "hasher-server"
+)
+
 func main() {
 	flag.Parse()
+
+	if *stopRecorded {
+		// Used by hasher-host before a redeploy: stop only the instance this binary
+		// recorded when it started. Nothing else is signalled.
+		out, err := pidstop.StopNamed(*runDir, hasherRecord)
+		log.Printf("hasher-server stop: %v (err=%v)", out, err)
+		if err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	// A previous instance recorded by this server is stopped before this one takes the
+	// device. Then this process records itself, so a later -stop can find it.
+	if out, err := pidstop.StopNamed(*runDir, hasherRecord); err != nil {
+		log.Printf("Warning: previous hasher-server record not usable: %v", err)
+	} else if out != pidstop.NotRecorded {
+		log.Printf("Stopped the previous recorded hasher-server (%v)", out)
+	}
+	if err := pidstop.RecordSelf(*runDir, hasherRecord); err != nil {
+		log.Printf("Warning: could not record hasher-server pid: %v", err)
+	}
 
 	log.Printf("Hasher Server starting on port %d...", *port)
 	log.Printf("eBPF tracing: %v", *enableTracing)

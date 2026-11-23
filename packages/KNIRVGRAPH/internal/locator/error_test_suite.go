@@ -1,10 +1,14 @@
 package locator
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -116,8 +120,14 @@ type ErrorTestSuite struct {
 	Status      SuiteStatus     `json:"status"`
 	Version     int             `json:"version"`
 	// SuiteHash is set when the suite seals; it identifies exactly which tests
-	// a credential was earned against.
+	// a credential was earned against: the 8 brackets in position order and,
+	// from version 2, a digest of every test's graded content including its
+	// expected answer. See computeSuiteHash.
 	SuiteHash string `json:"suite_hash,omitempty"`
+	// HashVersion says how SuiteHash was derived. Absent or 0 means version 1
+	// (H of the brackets only, suites sealed before the test digest existed).
+	// New seals are version 2. A verifier must recompute with the stored version.
+	HashVersion int `json:"suite_hash_version,omitempty"`
 	// NRVIDs are the bracket IDs by position, set at sealing (see
 	// ErrorNodeNRVIndex for the sidecar that tracks them while collecting).
 	NRVIDs    []string   `json:"nrv_ids,omitempty"`
@@ -128,6 +138,15 @@ type ErrorTestSuite struct {
 // Sealed reports whether the suite is complete and gradable.
 func (s *ErrorTestSuite) Sealed() bool {
 	return s.Status == SuiteSealed && len(s.Tests) == ErrorTestSuiteSize
+}
+
+// hashVersion is the suite_hash version in force for s. A row with no stored
+// version predates the field and is version 1.
+func (s *ErrorTestSuite) hashVersion() int {
+	if s.HashVersion == 0 {
+		return suiteHashV1
+	}
+	return s.HashVersion
 }
 
 // PublicErrorTestCase is what a test-taker may see: enough to attempt the
@@ -148,6 +167,8 @@ type PublicErrorTestSuite struct {
 	Required    int                   `json:"required"`
 	Version     int                   `json:"version"`
 	SuiteHash   string                `json:"suite_hash,omitempty"`
+	// SuiteHashVersion is set with SuiteHash so a client can recompute it.
+	SuiteHashVersion int `json:"suite_hash_version,omitempty"`
 }
 
 // TestGrade is the verdict for one test. Reason explains a failure without
@@ -161,13 +182,15 @@ type TestGrade struct {
 
 // GradeReport is the verdict for a full set of outputs against a suite.
 type GradeReport struct {
-	ErrorNodeID string      `json:"error_node_id"`
-	SuiteHash   string      `json:"suite_hash"`
-	Version     int         `json:"version"`
-	Results     []TestGrade `json:"results"`
-	Passed      int         `json:"passed"`
-	Total       int         `json:"total"`
-	AllPassed   bool        `json:"all_passed"`
+	ErrorNodeID string `json:"error_node_id"`
+	SuiteHash   string `json:"suite_hash"`
+	// SuiteHashVersion is the derivation of SuiteHash (see ErrorTestSuite).
+	SuiteHashVersion int         `json:"suite_hash_version"`
+	Version          int         `json:"version"`
+	Results          []TestGrade `json:"results"`
+	Passed           int         `json:"passed"`
+	Total            int         `json:"total"`
+	AllPassed        bool        `json:"all_passed"`
 }
 
 // ErrSuiteNotSealed is returned when grading is attempted before the node has
@@ -187,6 +210,9 @@ func (s *ErrorTestSuite) Public() *PublicErrorTestSuite {
 		Version:     s.Version,
 		SuiteHash:   s.SuiteHash,
 	}
+	if s.SuiteHash != "" {
+		out.SuiteHashVersion = s.hashVersion()
+	}
 	for _, tc := range s.Tests {
 		out.Tests = append(out.Tests, PublicErrorTestCase{
 			ID: tc.ID, Name: tc.Name, Description: tc.Description, Input: tc.Input, AuthorID: tc.AuthorID,
@@ -202,11 +228,12 @@ func (s *ErrorTestSuite) GradeOutputs(outputs map[string]string) (*GradeReport, 
 		return nil, ErrSuiteNotSealed
 	}
 	report := &GradeReport{
-		ErrorNodeID: s.ErrorNodeID,
-		SuiteHash:   s.SuiteHash,
-		Version:     s.Version,
-		Results:     make([]TestGrade, 0, len(s.Tests)),
-		Total:       len(s.Tests),
+		ErrorNodeID:      s.ErrorNodeID,
+		SuiteHash:        s.SuiteHash,
+		SuiteHashVersion: s.hashVersion(),
+		Version:          s.Version,
+		Results:          make([]TestGrade, 0, len(s.Tests)),
+		Total:            len(s.Tests),
 	}
 	for _, tc := range s.Tests {
 		grade := TestGrade{TestID: tc.ID, Name: tc.Name}
@@ -274,6 +301,89 @@ func compileAssertion(tc ErrorTestCase) (*regexp.Regexp, error) {
 type KV interface {
 	Put(key, value []byte) error
 	Get(key []byte) ([]byte, error)
+}
+
+// suite_hash versions. See computeSuiteHash.
+const (
+	suiteHashV1 = 1
+	suiteHashV2 = 2
+
+	// currentSuiteHashVersion is the version every new seal gets.
+	currentSuiteHashVersion = suiteHashV2
+
+	// suiteHashV2Domain and suiteTestsDomain separate the v2 hash and the test
+	// digest from any other SHA-256 in the system.
+	suiteHashV2Domain = "knirv.error_test_suite.hash.v2\x00"
+	suiteTestsDomain  = "knirv.error_test_suite.tests.v1\x00"
+)
+
+// computeSuiteHash derives suite_hash for a suite of the given version.
+//
+//   - v1: H(b0 || ... || b7). Brackets carry each test's input and position but
+//     not its expected answer, so v1 cannot tell two suites apart by expected.
+//   - v2: H(domain || b0 || ... || b7 || suiteTestsDigest(tests)). The digest
+//     adds every graded field, including expected, so changing any expected
+//     answer (or assertion, or case sensitivity) changes the hash.
+//
+// Brackets stay in position order, so reordering the tests also changes v2.
+// Any other version fails closed.
+func computeSuiteHash(version int, brackets [][BracketSize]byte, tests []ErrorTestCase) (string, error) {
+	switch version {
+	case suiteHashV1:
+		return suiteHashFromBrackets(brackets), nil
+	case suiteHashV2:
+		h := sha256.New()
+		h.Write([]byte(suiteHashV2Domain))
+		for i := range brackets {
+			h.Write(brackets[i][:])
+		}
+		h.Write(suiteTestsDigest(tests))
+		return hex.EncodeToString(h.Sum(nil)), nil
+	}
+	return "", fmt.Errorf("unsupported suite_hash_version %d", version)
+}
+
+// suiteTestsDigest is SHA-256 over the graded content of every test, in
+// canonical order (sorted by test ID, so the caller's order does not matter).
+// Each field is length-prefixed, so two different test lists cannot share an
+// encoding. The digest covers id, input, expected, assertion (an unset
+// assertion counts as exact, matching normalize) and case_sensitive. Those are
+// what the grader reads. name, description, author_id and contributed_at are
+// left out: they do not change a grade.
+func suiteTestsDigest(tests []ErrorTestCase) []byte {
+	sorted := make([]ErrorTestCase, len(tests))
+	copy(sorted, tests)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
+
+	h := sha256.New()
+	writeDigestField(h, []byte(suiteTestsDomain))
+	var count [8]byte
+	binary.BigEndian.PutUint64(count[:], uint64(len(sorted)))
+	writeDigestField(h, count[:])
+	for _, tc := range sorted {
+		assertion := string(tc.Assertion)
+		if assertion == "" {
+			assertion = string(AssertExact)
+		}
+		caseSensitive := []byte{0}
+		if tc.CaseSensitive {
+			caseSensitive = []byte{1}
+		}
+		writeDigestField(h, []byte(tc.ID))
+		writeDigestField(h, []byte(tc.Input))
+		writeDigestField(h, []byte(tc.Expected))
+		writeDigestField(h, []byte(assertion))
+		writeDigestField(h, caseSensitive)
+	}
+	return h.Sum(nil)
+}
+
+// writeDigestField writes a big-endian uint64 length and then the bytes.
+func writeDigestField(h interface{ Write([]byte) (int, error) }, field []byte) {
+	var n [8]byte
+	binary.BigEndian.PutUint64(n[:], uint64(len(field)))
+	h.Write(n[:])
+	h.Write(field)
 }
 
 // errorTestSuiteKeyPrefix is where test suites are written.
@@ -427,9 +537,14 @@ func (st *ErrorTestSuiteStore) sealLocked(suite *ErrorTestSuite, at time.Time) e
 	if err != nil {
 		return err
 	}
+	hash, err := computeSuiteHash(currentSuiteHashVersion, brackets, suite.Tests)
+	if err != nil {
+		return err
+	}
 	suite.Status = SuiteSealed
 	suite.SealedAt = &at
-	suite.SuiteHash = suiteHashFromBrackets(brackets)
+	suite.HashVersion = currentSuiteHashVersion
+	suite.SuiteHash = hash
 	suite.NRVIDs = ids
 	return nil
 }

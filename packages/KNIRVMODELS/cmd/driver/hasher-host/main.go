@@ -93,6 +93,9 @@ func init() {
 }
 
 // Configuration flags
+// hasherRunDir is the device-side directory where hasher-server keeps its pid record.
+const hasherRunDir = "/var/run/knirv-hasher"
+
 var (
 	// Server configuration
 	port      = flag.Int("port", 0, "HTTP API server port (0 = auto-find open port)")
@@ -1078,16 +1081,24 @@ func (o *Orchestrator) downloadServerLogs() (string, error) {
 	return filepath, nil
 }
 
-// cleanupOldServerProcess kills any old hasher-server processes on the device
+// buildCleanupSSHCommand returns the shell command that runs the device's
+// hasher-server with -stop. The device binary stops only the instance it recorded.
+func buildCleanupSSHCommand(password, deviceIP string) string {
+	return fmt.Sprintf("sshpass -p '%s' ssh -o KexAlgorithms=+diffie-hellman-group14-sha1 -o HostKeyAlgorithms=+ssh-rsa -o StrictHostKeyChecking=no -o ConnectTimeout=10 root@%s "+
+		"\"/tmp/hasher-server -stop -run-dir %s 2>/dev/null; echo 'DONE'\"",
+		password, deviceIP, hasherRunDir)
+}
+
+// cleanupOldServerProcess asks the hasher-server on the device to stop the instance it
+// recorded when it started (its own pid record in hasherRunDir). The device binary
+// checks that identity before it signals anything; no process is matched by name.
 func (o *Orchestrator) cleanupOldServerProcess() error {
-	sshCmd := fmt.Sprintf("sshpass -p '%s' ssh -o KexAlgorithms=+diffie-hellman-group14-sha1 -o HostKeyAlgorithms=+ssh-rsa -o StrictHostKeyChecking=no -o ConnectTimeout=10 root@%s "+
-		"\"pkill -9 hasher-server 2>/dev/null; echo 'DONE'\"",
-		*serverSSHPassword, o.serverDeviceIPAddr)
+	sshCmd := buildCleanupSSHCommand(*serverSSHPassword, o.serverDeviceIPAddr)
 
 	cmd := exec.Command("sh", "-c", sshCmd)
 	output, err := cmd.CombinedOutput()
 	if err != nil && !strings.Contains(string(output), "DONE") {
-		// pkill may fail if process doesn't exist, which is OK
+		// The stop may fail if no hasher-server is recorded on the device, which is OK
 		if !strings.Contains(err.Error(), "exit status 1") {
 			return fmt.Errorf("ssh command failed: %v (output: %s)", err, string(output))
 		}

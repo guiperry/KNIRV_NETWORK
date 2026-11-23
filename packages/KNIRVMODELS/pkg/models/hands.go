@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,12 +27,9 @@ import (
 // "disabled" status and mounts no routes, so the rest of the daemon is
 // unaffected by the migration in progress.
 //
-// The framed handlers (/plan, /act) run the model inside the shared
-// policy-gated tool loop (heartqwen.Engine.Run): the model emits an action
-// envelope, every tool request passes through policy.Gate before anything
-// executes, T2 (mutating) calls are returned as proposals, T3/forbidden calls
-// are denied, and each decision is appended to the audit chain. This is the
-// same loop HEART uses, so HANDS cannot exceed the frame's authority.
+// The gate, audit, executor and frame registry are still injected by the daemon
+// (NewHands/NewHandsWith keep their signatures). No HTTP route runs the
+// policy-gated tool loop any more (/plan and /act were removed, Q169).
 type Hands struct {
 	build func() (generator, error)
 
@@ -171,39 +169,36 @@ func (h *Hands) Status() sdk.ModelStatus {
 	return out
 }
 
-// handleHealth is the cheap readiness/liveness surface required by Phase 1: it
-// never builds the model (Status only reads the cached engine state).
-func (h *Hands) handleHealth(w http.ResponseWriter, r *http.Request) {
-	WriteJSON(w, http.StatusOK, h.Status())
-}
-
 // Mount registers the HANDS routes under prefix. When HANDS is disabled nothing
-// is mounted. Phase 4 mounts status/models/weights/generate/plan/act; the
-// policy-gated tool loop and the .nrv trainer endpoint land with the tool
-// executor and the unified .nrv pipeline (cross-repo handoffs, see migration
-// plan §8).
+// is mounted. The mux carries exactly two routes:
+//
+//   - /generate: bare model completion (503 while untrained).
+//   - /train: operator-only bounded training. It is served only on the daemon's
+//     Unix socket (see socketOnly); on any other listener it answers 404.
+//
+// Every other HANDS route (status, health, models, weights, plan, act) is
+// removed (owner decision Q169). Nothing here opens a listener, and the gateway
+// has no /models/hands/* route (KNIRVGATEWAY registers a 404 for it).
 func (h *Hands) Mount(mux *http.ServeMux, prefix string) {
 	if !HandsEnabled() {
 		return
 	}
-	mux.HandleFunc(prefix+"/status", func(w http.ResponseWriter, r *http.Request) {
-		WriteJSON(w, http.StatusOK, h.statusPayload())
-	})
-	mux.HandleFunc(prefix+"/health", h.handleHealth)
-	mux.HandleFunc(prefix+"/models", h.handleModels)
-	mux.HandleFunc(prefix+"/weights", h.handleWeights)
 	mux.HandleFunc(prefix+"/generate", h.handleGenerate)
-	mux.HandleFunc(prefix+"/plan", h.handlePlan)
-	mux.HandleFunc(prefix+"/act", h.handleAct)
-	mux.HandleFunc(prefix+"/train", h.handleTrain)
+	mux.HandleFunc(prefix+"/train", socketOnly(h.handleTrain))
 }
 
-// statusPayload is sdk.ModelStatus plus the current training job, if any.
-func (h *Hands) statusPayload() any {
-	return struct {
-		sdk.ModelStatus
-		Training *TrainJob `json:"training,omitempty"`
-	}{ModelStatus: h.Status(), Training: h.trainingSnapshot()}
+// socketOnly admits a request only when it arrived on a Unix-domain listener.
+// The daemon serves its mux on a Unix socket; a handler mounted on a TCP
+// listener (or any other non-socket listener) is refused with 404 so training
+// is never reachable over TCP or through a proxy that speaks TCP.
+func socketOnly(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := r.Context().Value(http.LocalAddrContextKey).(*net.UnixAddr); !ok {
+			http.NotFound(w, r)
+			return
+		}
+		next(w, r)
+	}
 }
 
 func (h *Hands) trainingSnapshot() *TrainJob {
@@ -214,34 +209,6 @@ func (h *Hands) trainingSnapshot() *TrainJob {
 	}
 	copy := *h.job
 	return &copy
-}
-
-func (h *Hands) handleModels(w http.ResponseWriter, r *http.Request) {
-	WriteJSON(w, http.StatusOK, map[string]any{
-		"name":         "hands",
-		"role":         sdk.RoleHands,
-		"backend":      "software",
-		"version":      "gorgonite",
-		"capabilities": []string{"generate", "plan", "act", "train"},
-		"endpoints":    []string{"/status", "/health", "/models", "/weights", "/generate", "/plan", "/act", "/train"},
-	})
-}
-
-func (h *Hands) handleWeights(w http.ResponseWriter, r *http.Request) {
-	eng, err := h.engine()
-	if err != nil || eng == nil || !eng.IsReady() {
-		WriteJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"error": "HANDS untrained (set KNIRV_HANDS_ENABLED=1 and provide a checkpoint)",
-		})
-		return
-	}
-	WriteJSON(w, http.StatusOK, map[string]any{
-		"name":       "hands",
-		"version":    "gorgonite",
-		"backend":    "software",
-		"checkpoint": eng.Path(),
-		"progress":   eng.Progress(),
-	})
 }
 
 // decodeHandsBody reads a bounded request body and returns the generation
@@ -299,103 +266,6 @@ func (h *Hands) handleGenerate(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]any{"text": text})
 }
 
-// handlePlan builds the hands.plan frame and runs the HANDS model through the
-// policy-gated tool loop to break a server task into bounded sub-tasks. Untrained
-// HANDS returns 503.
-func (h *Hands) handlePlan(w http.ResponseWriter, r *http.Request) {
-	h.handleFramed(w, r, "hands.plan")
-}
-
-// handleAct builds the hands.assistant frame and runs the HANDS model through the
-// policy-gated tool loop to carry out an operator request about server tasks.
-// Untrained HANDS returns 503.
-func (h *Hands) handleAct(w http.ResponseWriter, r *http.Request) {
-	h.handleFramed(w, r, "hands.assistant")
-}
-
-// handleFramed builds the named HANDS stage frame and runs the model inside the
-// shared policy-gated tool loop. It is gated exactly like /generate: disabled or
-// untrained HANDS returns 503, non-POST returns 405. Every tool request the
-// model emits is checked by policy.Gate; T2 calls become proposals, T3/forbidden
-// calls are denied, and each decision is written to the audit chain.
-func (h *Hands) handleFramed(w http.ResponseWriter, r *http.Request, stage string) {
-	if r.Method != http.MethodPost {
-		WriteJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	prompt, _, _, _, err := decodeHandsBody(r)
-	if err != nil {
-		WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	eng, err := h.engine()
-	if err != nil || eng == nil || !eng.IsReady() {
-		WriteJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"error": "HANDS untrained (set KNIRV_HANDS_ENABLED=1 and provide a checkpoint)",
-		})
-		return
-	}
-
-	if !h.runMu.TryRLock() {
-		WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "HANDS training in progress"})
-		return
-	}
-	defer h.runMu.RUnlock()
-
-	e := hands.NewLoop(eng, h.reg, h.gate, h.exec)
-	in := heartqwen.Input{
-		Stage:     stage,
-		Task:      prompt,
-		Caller:    callerFrom(r),
-		Privilege: privilegeFrom(r),
-		Tenant:    tenantFrom(r),
-	}
-	res, err := e.Run(r.Context(), in)
-	if err != nil {
-		WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
-	}
-	out := map[string]any{
-		"stage":      stage,
-		"frame_hash": res.FrameHash,
-		"trace":      res.Trace,
-		"proposals":  res.Proposals,
-	}
-	if res.Text != "" {
-		out["text"] = res.Text
-	}
-	if res.Output != nil {
-		out["output"] = res.Output
-	}
-	WriteJSON(w, http.StatusOK, out)
-}
-
-// callerFrom/privilegeFrom/tenantFrom lift the authenticated request context
-// into the policy gate. These come from the backend auth layer as headers, never
-// from model output.
-func callerFrom(r *http.Request) string {
-	if c := strings.TrimSpace(r.Header.Get("X-KNIRV-Caller")); c != "" {
-		return c
-	}
-	return "anonymous"
-}
-
-func privilegeFrom(r *http.Request) policy.Privilege {
-	switch strings.ToLower(strings.TrimSpace(r.Header.Get("X-KNIRV-Privilege"))) {
-	case "operator":
-		return policy.Operator
-	case "admin":
-		return policy.Admin
-	default:
-		return policy.User
-	}
-}
-
-func tenantFrom(r *http.Request) string {
-	return strings.TrimSpace(r.Header.Get("X-KNIRV-Tenant"))
-}
-
 // engine builds (once) and returns the HANDS engine, honouring the same
 // failure-remembered-for-retryAfterFailure contract as HEART. It is only called
 // by the generation/weights routes; Status never builds.
@@ -430,9 +300,10 @@ type trainRequest struct {
 
 // handleTrain starts one bounded training pass over a signed .nrv corpus. It is
 // POST-only, returns 202 with a job id, and refuses (409) while a job is already
-// running. The job is visible under /models/hands/status; nothing here opens a
-// new listener, so the route stays reachable only through the daemon's Unix
-// socket and KNIRVGATEWAY.
+// running. The 202 body carries the job id, and there is no HTTP read route for
+// job state. The route is served only on the daemon's Unix socket (socketOnly),
+// never over TCP or through KNIRVGATEWAY. The public HANDS surface is
+// /models/hands/generate alone.
 func (h *Hands) handleTrain(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		WriteJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})

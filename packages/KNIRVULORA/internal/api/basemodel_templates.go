@@ -8,10 +8,10 @@ package api
 // comment beside a value names the file:line it came from. Where a value is not
 // in the repository, the field is left unset and marked TODO rather than guessed.
 // BaseModelSpec.Validate rejects unset architecture dimensions (hidden size,
-// intermediate size, head counts, head dim, layer count) and empty family,
-// attention mechanism and activation function, so a template with those TODOs
-// cannot be used for binding until they are filled in. Validate does not check
-// ParamCount, so a ParamCount TODO is not caught by it.
+// intermediate size, head counts, head dim, layer count), an empty family, an
+// empty attention mechanism or activation function, and an empty, zero or
+// negative param_count. A template with any of those unset cannot be bound until
+// it is filled in: Binder.Bind and the compiler entry points call Validate first.
 //
 // Paths below are relative to KNIRV_NETWORK/packages/KNIRVMODELS, except a cite
 // that names another package (for example KNIRVSERVER/config/...), which is
@@ -55,11 +55,11 @@ var baseModelTemplates = map[string]BaseModelTemplate{
 		Name: BaseModelTemplateHeartDecision,
 		Spec: BaseModelSpec{
 			Family: BaseModelTemplateHeartDecision,
-			// TODO(param_count): unset, pending owner decision. This count is per trained
-			// model, not per template: it is computed by HeadConfig::param_count
+			// Unset, so Validate refuses this template for binding. The count is per
+			// trained model, not per template: it is computed by HeadConfig::param_count
 			// (heart/decision/src/config.rs:186-220) from the promoted head_config.json,
 			// because the decision heads come from the training data. Nothing in the
-			// repo stores a fixed value.
+			// repo stores a fixed value, and a template cannot pick one.
 			ParamCount: "",
 			// d_model (lib.rs:21 -> 128).
 			HiddenSize: 128,
@@ -141,11 +141,17 @@ var baseModelTemplates = map[string]BaseModelTemplate{
 		Name: BaseModelTemplateHandsGPT,
 		Spec: BaseModelSpec{
 			Family: BaseModelTemplateHandsGPT,
-			// TODO(param_count): unset, pending owner decision. pruner.go:333-336 derives a
-			// count from the Config fields, but it omits the attention weights; the
-			// structural count differs. Owner must pick the convention. Like heart-decision,
-			// the count is per trained model (from the checkpoint config), not a fixed value.
-			ParamCount: "",
+			// Structural parameter count of gpt.DefaultConfig (owner decision, Q114):
+			//   2*VocabSize*EmbedDim + NumLayers*(4*EmbedDim^2 + 2*EmbedDim*FFNHiddenDim)
+			//   = 2*100277*768 + 12*(4*768^2 + 2*768*3072)
+			//   = 154025472 + 12*7077888 = 154025472 + 84934656 = 238960128.
+			// It counts the embedding ([VocabSize, EmbedDim]) and output projection
+			// ([EmbedDim, VocabSize]), the per-head Q/K/V, the output projection and both
+			// FFN matrices (gpt.go:73-78 layerParams, :101-102 NewGPT). There are no
+			// biases or norms. pruner.go:333-336 omits the attention weights (it gives
+			// 210648576), so it is not the convention used here.
+			// TestHandsGPTParamCountIsStructuralShape recomputes this from the dims above.
+			ParamCount: "238960128",
 			// EmbedDim (gpt.go:58) = 768.
 			HiddenSize: 768,
 			// FFNHiddenDim (gpt.go:63) = 3072.

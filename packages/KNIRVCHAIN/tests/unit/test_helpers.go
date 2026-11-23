@@ -41,11 +41,6 @@ type Transaction = blockchain.Transaction
 type LevelDB = blockchain.LevelDB
 type MCPProcessor = blockchain.MCPProcessor
 type ChromemSyncManager = blockchain.ChromemSyncManager
-type ConsensusManager = agent.ConsensusManager
-
-// Agent package types for consensus manager
-type AgentBlockchainStruct = agent.BlockchainStruct
-type AgentBlock = agent.Block
 
 // P2P types
 type BootnodeInfo = p2p.BootnodeInfo
@@ -76,7 +71,6 @@ var NewLevelDB = database.NewLevelDB
 var NewMCPProcessor = blockchain.NewMCPProcessor
 var NewChromemSyncManager = blockchain.NewChromemSyncManager
 var NewTransaction = blockchain.NewTransaction
-var NewConsensusManager = agent.NewConsensusManager
 
 // Wallet server functions
 // NewWalletServer removed: internal/wallet/wallet_server.go was deleted.
@@ -236,60 +230,6 @@ func setupTestEnvironment(t *testing.T) (string, *ChromemManager, *wallet.Wallet
 	agentManager := NewAgentManager(agent.NewAgentChromemStore(chromemManager), nil, walletImpl, nil)
 
 	return tempDir, chromemManager, walletImpl, agentManager
-}
-
-// ConvertBlockchainToAgent converts blockchain.BlockchainStruct to agent.BlockchainStruct
-func ConvertBlockchainToAgent(bc *blockchain.BlockchainStruct) *agent.BlockchainStruct {
-	// Convert blocks
-	agentBlocks := make([]*agent.Block, len(bc.Blocks))
-	for i, block := range bc.Blocks {
-		// Convert transactions
-		agentTxns := make([]*agent.Transaction, len(block.Transactions))
-		for j, txn := range block.Transactions {
-			agentTxns[j] = &agent.Transaction{
-				TransactionHash: txn.TransactionHash,
-				From:            txn.From,
-				To:              txn.To,
-				Type:            txn.Type,
-				Data:            txn.Data,
-				Fee:             int64(txn.Fee),
-				Timestamp:       txn.Timestamp,
-			}
-		}
-
-		agentBlocks[i] = &agent.Block{
-			Hash:         block.Hash(), // Call the Hash() method
-			BlockHash:    block.BlockHash,
-			PrevHash:     block.PrevHash,
-			BlockNumber:  int64(block.BlockNumber), // Convert uint64 to int64
-			Timestamp:    block.Timestamp,
-			Nonce:        int64(block.Nonce), // Convert int to int64
-			Data:         []byte{},           // agent.Block has Data field, but blockchain.Block doesn't
-			Transactions: agentTxns,
-		}
-	}
-
-	// Convert transaction pool
-	agentTxnPool := make([]*agent.Transaction, len(bc.TransactionPool))
-	for i, txn := range bc.TransactionPool {
-		agentTxnPool[i] = &agent.Transaction{
-			TransactionHash: txn.TransactionHash,
-			From:            txn.From,
-			To:              txn.To,
-			Type:            txn.Type,
-			Data:            txn.Data,
-			Fee:             int64(txn.Fee),
-			Timestamp:       txn.Timestamp,
-		}
-	}
-
-	return &agent.BlockchainStruct{
-		Blocks:          agentBlocks,
-		TransactionPool: agentTxnPool,
-		PoAuDEnabled:    bc.PoAuDEnabled,
-		ChainAddress:    bc.ChainAddress,
-		Reflections:     bc.Reflections,
-	}
 }
 
 // MockP2PConsensusManager implements p2p.ConsensusManager interface for testing

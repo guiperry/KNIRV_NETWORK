@@ -16,11 +16,7 @@
     { "method": "Head.Embed",                "legacy_path": "",                               "migrated_path": "/models/head/embed",       "status": "added",            "notes": "VLM/multimodal embedding" },
     { "method": "Head.Generate",             "legacy_path": "",                               "migrated_path": "/models/head/generate",    "status": "added",            "notes": "mirrored text generation" },
     { "method": "Heart.Decide",              "legacy_path": "",                               "migrated_path": "/models/heart/decide",    "status": "added",            "notes": "decision-conditioned; replaces head.reason" },
-    { "method": "Heart.GenerateWithDecision","legacy_path": "",                               "migrated_path": "/models/heart/generate",  "status": "added",            "notes": "prompt + DecisionEnvelope" },
     { "method": "Heart.Generate",            "legacy_path": "/models/heart/generate",         "migrated_path": "/models/heart/generate",    "status": "unchanged" },
-    { "method": "Hands.Plan",                "legacy_path": "",                               "migrated_path": "/models/hands/plan",       "status": "added" },
-    { "method": "Hands.Act",                 "legacy_path": "",                               "migrated_path": "/models/hands/act",        "status": "added" },
-    { "method": "Hands.Status",              "legacy_path": "",                               "migrated_path": "/models/hands/status",     "status": "added" },
     { "method": "Head.Manifest",             "legacy_path": "/models/head/models",            "migrated_path": "/models/heart/decide/models","status": "layout-switch",  "notes": "KNIRV_MODEL_LAYOUT=legacy|migrated" },
     { "method": "Head.Weights",              "legacy_path": "/models/head/weights/{ver}",     "migrated_path": "/models/heart/decide/weights/{ver}", "status": "layout-switch" }
   ],

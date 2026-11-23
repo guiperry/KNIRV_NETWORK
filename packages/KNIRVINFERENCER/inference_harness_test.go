@@ -33,10 +33,10 @@ func TestInferenceServiceRoutesThroughHarness(t *testing.T) {
 	// ... the external chain when it is not (and the trace says why).
 	heart.ready = Readiness{Detail: "idle"}
 	got, err = svc.GenerateTextWithContext(ctx, "", "unique prompt two", "")
-	if err != nil || got != "primary-stub-response" {
-		t.Fatalf("%q %v", got, err)
+	if !errors.Is(err, ErrHeartDown) || got != "" {
+		t.Fatalf("HEART not ready must be ErrHeartDown with no external answer: %q %v", got, err)
 	}
-	if tr := h.Traces(1)[0]; tr.Chosen != "external" || tr.Candidates[0].Excluded == "" {
+	if tr := h.Traces(1)[0]; tr.Chosen != "" || tr.Candidates[0].Excluded == "" || !strings.Contains(tr.Error, "idle") {
 		t.Fatalf("%+v", tr)
 	}
 	// The user-facing table does not substitute the small llama for the provider chain.

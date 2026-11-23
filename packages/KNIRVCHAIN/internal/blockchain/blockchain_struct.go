@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"math/big"
 	"net/http"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -19,9 +21,11 @@ import (
 	"KNIRVCHAIN/config"
 	"KNIRVCHAIN/internal/database"
 	agentlog "KNIRVCHAIN/internal/log"
+	"KNIRVCHAIN/internal/netguard"
 	"KNIRVCHAIN/internal/p2p"
 	"KNIRVCHAIN/internal/protocol"
 	pb "KNIRVCHAIN/internal/protocol/proto"
+	"KNIRVCHAIN/internal/safego"
 	"KNIRVCHAIN/internal/tracing"
 	"KNIRVCHAIN/internal/types"
 	"KNIRVCHAIN/internal/uri"
@@ -139,6 +143,39 @@ func (mcp *MCPProcessor) validateMCPTransaction(tx *Transaction) bool {
 // Account is defined later in the file
 
 type ConsensusManager = p2p.ConsensusManager
+
+// MiningConsensus is the narrow view of the consensus manager that the miners
+// use. It holds exactly the methods the mining paths call (GetMiningLockState
+// and GetUpdateRequired, found by grep on the miner and PoAuD code). Every full
+// ConsensusManager satisfies it, so callers pass the real manager unchanged.
+type MiningConsensus interface {
+	GetMiningLockState() bool
+	GetUpdateRequired() bool
+}
+
+// isNilConsensus reports whether v is nil, including a typed nil pointer such
+// as a nil *p2p.P2PConsensusManager stored in an interface. A typed nil is not
+// a usable manager: calling its methods dereferences nil.
+func isNilConsensus(v interface{}) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Ptr, reflect.Interface, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		return rv.IsNil()
+	}
+	return false
+}
+
+// usableMiningConsensus returns the manager the miners should use, or nil when
+// no usable manager is wired (nil interface or typed nil).
+func usableMiningConsensus(cm MiningConsensus) MiningConsensus {
+	if isNilConsensus(cm) {
+		return nil
+	}
+	return cm
+}
 
 // Additional type aliases for blockchain_server.go
 type DiscoveryService = p2p.DiscoveryService
@@ -714,9 +751,10 @@ type BlockchainStruct struct {
 	Blocks               []*Block                 `json:"block_chain"`
 	ChainAddress         string                   `json:"chain_address"`
 	ChainID              string                   `json:"chain_id"` // Unique identifier for this blockchain
-	ConsensusManager     p2p.ConsensusManager     `json:"-"`        // Exclude from JSON serialization
+	ConsensusManager     MiningConsensus          `json:"-"`        // Exclude from JSON serialization (narrow miner view; the production manager is *p2p.P2PConsensusManager)
 	P2PConsensusMgr      *p2p.P2PConsensusManager `json:"-"`        // Local P2P consensus manager
 	Reflections          map[string]bool          `json:"reflections"`
+	reflectionsMu        sync.RWMutex             `json:"-"` // guards Reflections (HTTP add/get vs broadcasts)
 	MiningLocked         bool                     `json:"mining_locked"`
 	OwnerAddress         string                   `json:"owner_address"`
 	WalletAddress        string                   `json:"wallet_address"`
@@ -725,6 +763,9 @@ type BlockchainStruct struct {
 	isActivelyMining     bool                     `json:"-"` // Flag: True when miner is in nonce search loop for a block with txns
 	miningCtx            context.Context          `json:"-"` // Context for mining operations
 	miningCancel         context.CancelFunc       `json:"-"` // Cancel function for mining context
+	miningDone           chan struct{}            `json:"-"` // Closed when the running miner goroutine exits; nil when none runs (guarded by mu)
+	shuttingDown         bool                     `json:"-"` // Set by Shutdown; never cleared. A StartMining that is waiting for a miner must not start a new one (guarded by mu)
+	minerGaveUp          bool                     `json:"-"` // Set when this chain's supervised miner used up its restart budget; never cleared, so StartMining is refused until the process restarts (guarded by mu)
 	mu                   sync.Mutex               `json:"-"` // Exclude from JSON serialization
 	checkpointHookMu     sync.RWMutex             `json:"-"`
 	checkpointHook       func(uint64)             `json:"-"`
@@ -866,9 +907,19 @@ func (bc *BlockchainStruct) SetMCPProcessor(processor *MCPProcessor) {
 	bc.mcpProcessor = processor
 }
 
-// SetP2PConsensusManager sets the internal P2P consensus manager reference
+// SetP2PConsensusManager sets the internal P2P consensus manager reference and
+// wires the same manager into the miners' ConsensusManager. This is the
+// production construction path. A nil pm leaves ConsensusManager as a true nil
+// interface (never a typed nil), so the miners see "absent".
 func (bc *BlockchainStruct) SetP2PConsensusManager(pm *p2p.P2PConsensusManager) {
+	bc.Lock()
+	defer bc.Unlock()
 	bc.P2PConsensusMgr = pm
+	if pm == nil {
+		bc.ConsensusManager = nil
+		return
+	}
+	bc.ConsensusManager = pm
 }
 
 // SetAgentManager sets the agent manager for the blockchain (for testing purposes)
@@ -890,25 +941,170 @@ type Account struct {
 	Balance uint64 `json:"balance"` // NRN token balance
 }
 
+// StartMining starts the miner for the current consensus mode. It is
+// idempotent: while a miner is running and no stop has been requested, a call
+// returns without starting a second one. If a stopped miner is still exiting,
+// the call waits for it to finish first, so at most one miner runs at a time.
 func (bc *BlockchainStruct) StartMining() {
+	_ = bc.startMining()
+}
+
+// errMinerGaveUp is returned by startMining once this chain's miner has used up
+// its restart budget. Only a process restart resumes mining.
+var errMinerGaveUp = errors.New("miner gave up after repeated panics; restart the node process to resume mining")
+
+// startMining is StartMining that reports a refusal. It returns errMinerGaveUp
+// when the miner gave up earlier on this chain. A normal stop then start is not
+// refused.
+func (bc *BlockchainStruct) startMining() error {
 	bc.Lock()
 	defer bc.Unlock()
 
-	if bc.isActivelyMining {
-		return
+	// Wait for a stopped miner to exit. The chain mutex is released while
+	// waiting so the exiting miner can take it.
+	for bc.miningDone != nil && bc.StopMining {
+		done := bc.miningDone
+		bc.Unlock()
+		<-done
+		bc.Lock()
 	}
+	// Shutdown is final: a start that waited for a miner must not override it.
+	if bc.shuttingDown {
+		agentlog.LogInfo("StartMining ignored: blockchain is shutting down")
+		return nil
+	}
+	// The restart budget is spent: a fresh budget here would revive a dead node.
+	if bc.minerGaveUp {
+		agentlog.LogError("StartMining refused: "+errMinerGaveUp.Error(), nil)
+		return errMinerGaveUp
+	}
+	// A miner is running and no stop was requested: nothing to do.
+	if bc.miningDone != nil {
+		return nil
+	}
+	if bc.isActivelyMining {
+		return nil
+	}
+
+	// A new miner starts with stop cleared; the flag is only read and written under bc.mu.
+	bc.StopMining = false
 
 	// Create a new context for mining operations
 	bc.miningCtx, bc.miningCancel = context.WithCancel(context.Background())
+	done := make(chan struct{})
+	bc.miningDone = done
+	ctx := bc.miningCtx
+	wallet := bc.WalletAddress
+	cm := usableMiningConsensus(bc.ConsensusManager)
+	if cm == nil {
+		// No consensus manager is wired: the miner runs with no P2P lock and no
+		// update gate (consLocked/consUpdateRequired treat nil as false).
+		agentlog.LogInfo("No consensus manager wired: mining without P2P lock/update gate")
+	}
 
-	// Start mining based on consensus mechanism
-	if bc.PoAuDEnabled {
+	// Start mining based on consensus mechanism. The miner runs under
+	// safego.Supervise inside this one goroutine: a panic restarts the pass after
+	// a backoff while done is still open, so miningDone stays set and no second
+	// miner can start. A stop or shutdown cancels ctx, which ends supervision.
+	// Exhausting the restart budget marks the process degraded and the miner dead.
+	hybrid := bc.PoAuDEnabled
+	if hybrid {
 		agentlog.LogInfo("Starting Hybrid Mining (PoAu-D with PoW fallback)")
-		go bc.HybridMining(bc.miningCtx, bc.WalletAddress, bc.ConsensusManager)
 	} else {
 		agentlog.LogInfo("Starting Proof-of-Work Mining")
-		go bc.ProofOfWorkMining(bc.miningCtx, bc.WalletAddress, bc.ConsensusManager)
 	}
+	opts := minerSuperviseOpts
+	opts.Ctx = ctx
+	go func() {
+		defer bc.minerExited(done)
+		// lastRunPanicked is true while a pass is running or after one panicked:
+		// it is cleared only when a pass returns normally. Supervise runs fn on
+		// this goroutine, so the variable needs no lock.
+		lastRunPanicked := false
+		safego.Supervise(minerLoopName, func() {
+			lastRunPanicked = true
+			bc.runMinerPass(ctx, wallet, cm, hybrid)
+			lastRunPanicked = false
+		}, opts)
+		// Supervise ends in three ways: a stop or shutdown cancels ctx, a pass
+		// returns normally, or the budget is spent after a panic. Only the last is
+		// a give-up, so record it on this chain.
+		if lastRunPanicked && ctx.Err() == nil {
+			bc.markMinerGaveUp()
+		}
+	}()
+	return nil
+}
+
+// markMinerGaveUp records that this chain's miner used up its restart budget.
+func (bc *BlockchainStruct) markMinerGaveUp() {
+	bc.Lock()
+	bc.minerGaveUp = true
+	bc.Unlock()
+}
+
+// minerLoopName is the name the miner reports under in the degraded state.
+const minerLoopName = "blockchain.miner"
+
+// minerSuperviseOpts is the restart policy for the miner. Zero fields take the
+// safego defaults. Tests set it to shorten the backoff; production leaves it zero.
+var minerSuperviseOpts safego.SuperviseOpts
+
+// runMinerPass runs one pass of the miner. Supervise calls it again after a
+// panic. A pass that starts after a stop was requested returns at once, so a
+// restart never runs a miner the operator has stopped.
+func (bc *BlockchainStruct) runMinerPass(ctx context.Context, wallet string, cm MiningConsensus, hybrid bool) {
+	defer bc.recoverMiner()
+	if bc.stopRequested() {
+		return
+	}
+	if hybrid {
+		bc.HybridMining(ctx, wallet, cm)
+	} else {
+		bc.ProofOfWorkMining(ctx, wallet, cm)
+	}
+}
+
+// recoverMiner is deferred by runMinerPass. It logs a miner panic, marks the
+// miner not-mining, and re-raises the panic so safego.Supervise can decide
+// whether to restart the pass. It must be deferred directly so that recover()
+// sees the panic.
+func (bc *BlockchainStruct) recoverMiner() {
+	r := recover()
+	if r == nil {
+		return
+	}
+	agentlog.LogError(fmt.Sprintf("Miner panic, pass stopped: %v", r), nil)
+	bc.setIsActivelyMining(false)
+	panic(r)
+}
+
+// consLocked reports the P2P mining lock. A nil consensus manager holds no lock.
+func consLocked(cm MiningConsensus) bool {
+	return !isNilConsensus(cm) && cm.GetMiningLockState()
+}
+
+// consUpdateRequired reports the P2P update-required flag. A nil consensus manager requires no update.
+func consUpdateRequired(cm MiningConsensus) bool {
+	return !isNilConsensus(cm) && cm.GetUpdateRequired()
+}
+
+// minerExited clears miningDone (if it still refers to done) and closes done.
+func (bc *BlockchainStruct) minerExited(done chan struct{}) {
+	bc.Lock()
+	if bc.miningDone == done {
+		bc.miningDone = nil
+	}
+	bc.Unlock()
+	close(done)
+}
+
+// stopRequested reports whether StopMining is set. StopMining is written under
+// bc.mu, so the miner loops read it through here.
+func (bc *BlockchainStruct) stopRequested() bool {
+	bc.Lock()
+	defer bc.Unlock()
+	return bc.StopMining
 }
 
 // StopMiningGracefully stops mining by cancelling the mining context
@@ -925,6 +1121,12 @@ func (bc *BlockchainStruct) StopMiningGracefully() {
 // Shutdown gracefully shuts down all blockchain operations
 func (bc *BlockchainStruct) Shutdown() {
 	agentlog.LogInfo("Shutting down blockchain operations...")
+
+	// Mark shutdown before stopping, so a StartMining waiting for the miner
+	// cannot clear the stop and spawn a new one.
+	bc.Lock()
+	bc.shuttingDown = true
+	bc.Unlock()
 
 	// Stop mining gracefully
 	bc.StopMiningGracefully()
@@ -1141,11 +1343,23 @@ func initializeTestAccounts(bc *BlockchainStruct) error {
 		// Add other test accounts as needed
 	}
 
-	for address, amount := range testAccounts {
-		if err := bc.UpdateBalance(address, amount, true); err != nil {
-			return fmt.Errorf("failed to initialize test account %s: %w", address, err)
+	for address, minimumBalance := range testAccounts {
+		currentBalance, err := bc.db.GetBalance(address)
+		if err != nil && !strings.Contains(err.Error(), "not found") {
+			return fmt.Errorf("read test account %s: %w", address, err)
 		}
-		agentlog.LogInfo(fmt.Sprintf("[INFO] Pre-funded test account %s with %d units", address, amount))
+		if currentBalance >= minimumBalance {
+			agentlog.LogInfo(fmt.Sprintf("[INFO] Test account %s already has %d units; minimum %d preserved", address, currentBalance, minimumBalance))
+			continue
+		}
+
+		// Test-account setup is allowed to bootstrap an empty database, but it
+		// must never overwrite an existing balance when a persistent testnet is
+		// restarted. Top up only the difference to the documented minimum.
+		if err := bc.UpdateBalance(address, minimumBalance-currentBalance, false); err != nil {
+			return fmt.Errorf("initialize test account %s: %w", address, err)
+		}
+		agentlog.LogInfo(fmt.Sprintf("[INFO] Topped up test account %s to minimum %d units", address, minimumBalance))
 	}
 
 	return nil
@@ -1331,14 +1545,7 @@ func NewBlockchainFromSync(bc1 *BlockchainStruct, chainAddress string, db *Level
 		bc2.TransactionPool = []*Transaction{}
 	}
 
-	if bc1.Reflections != nil {
-		bc2.Reflections = make(map[string]bool)
-		for k, v := range bc1.Reflections {
-			bc2.Reflections[k] = v
-		}
-	} else {
-		bc2.Reflections = make(map[string]bool)
-	}
+	bc2.Reflections = bc1.reflectionsSnapshot()
 
 	// Initialize PoAu-D fields for synced blockchain
 	bc2.NetworkAuthors = make(map[string]bool)
@@ -1363,8 +1570,8 @@ func NewBlockchainFromSync(bc1 *BlockchainStruct, chainAddress string, db *Level
 }
 
 func (bc *BlockchainStruct) ReflectionsToJson() []byte {
-	bc.Lock()
-	defer bc.Unlock()
+	bc.reflectionsMu.RLock()
+	defer bc.reflectionsMu.RUnlock()
 	nb, _ := json.Marshal(bc.Reflections)
 	return nb
 }
@@ -1387,9 +1594,9 @@ func (bc *BlockchainStruct) verifyBlockContext(b *Block) error {
 
 	agentlog.LogInfo(fmt.Sprintf("Attempting to add block number %d (Hash: %s)", b.BlockNumber, hex.EncodeToString(b.BlockHash)))
 	agentlog.LogInfo(fmt.Sprintf("AddBlock: Current chain length before add: %d", len(bc.Blocks)))
-	// Check DB connection
+	// Check DB connection. The caller (addBlockInternal) releases bc's lock on
+	// every error return, so this helper must not unlock here (F-3).
 	if bc.db == nil {
-		bc.Unlock()
 		return fmt.Errorf("database connection is nil")
 	}
 
@@ -1552,22 +1759,34 @@ func (bc *BlockchainStruct) applyBlockTransactions(b *Block, tempBlockAccounts m
 // addBlockInternal is the real AddBlock implementation
 func (bc *BlockchainStruct) addBlockInternal(b *Block) error {
 	bc.Lock() // Lock for the entire duration of critical state modification
+	// held tracks whether this call still owns bc.mu. Every release in the locked
+	// section goes through unlock(), and the deferred call releases the lock if a
+	// panic unwinds while it is still held. Without it, a panic here leaves bc.mu
+	// locked, so recoverMiner and every later bc.Lock() would hang.
+	held := true
+	unlock := func() {
+		if held {
+			held = false
+			bc.Unlock()
+		}
+	}
+	defer unlock()
 	if err := bc.validateValidationProofMintsInBlock(b); err != nil {
-		bc.Unlock()
+		unlock()
 		return err
 	}
 	if err := bc.validateEventBundleMintsInBlock(b); err != nil {
-		bc.Unlock()
+		unlock()
 		return err
 	}
 	if err := bc.validateBadgeCredentialsInBlock(b); err != nil {
-		bc.Unlock()
+		unlock()
 		return err
 	}
 
 	if err := bc.verifyBlockContext(b); err != nil {
 		agentlog.LogError(fmt.Sprintf("Block %d context verification failed: %v", b.BlockNumber, err), err)
-		bc.Unlock()
+		unlock()
 		return err
 	}
 
@@ -1576,7 +1795,7 @@ func (bc *BlockchainStruct) addBlockInternal(b *Block) error {
 	effects := newBlockStateEffects()
 	mcpContextRecordsForSync, err := bc.applyBlockTransactions(b, tempBlockAccounts, effects)
 	if err != nil {
-		bc.Unlock()
+		unlock()
 		return err
 	}
 
@@ -1607,13 +1826,13 @@ func (bc *BlockchainStruct) addBlockInternal(b *Block) error {
 	// Sequences and capabilities are written with the block, after validation.
 	for addr, sequence := range effects.sequences {
 		if err := bc.db.SaveAccountSequence(addr, sequence); err != nil {
-			bc.Unlock()
+			unlock()
 			return fmt.Errorf("critical error saving account sequence for %s: %w", addr, err)
 		}
 	}
 	for _, capability := range effects.capabilities {
 		if err := bc.db.SaveCapability(capability); err != nil {
-			bc.Unlock()
+			unlock()
 			return fmt.Errorf("critical error saving registered capability: %w", err)
 		}
 	}
@@ -1654,7 +1873,7 @@ func (bc *BlockchainStruct) addBlockInternal(b *Block) error {
 	//blockCount := len(bc.Blocks)
 
 	// Release lock before this final, non-balance critical DB write
-	bc.Unlock()
+	unlock()
 
 	err = bc.db.PutBytes(chainAddr, bcDataToSave)
 	if err != nil {
@@ -1752,21 +1971,21 @@ func (bc *BlockchainStruct) HandleChainReorganization(orphanedBlocks []*Block, n
 	if bc.ChromemSync != nil {
 		// Process orphaned blocks
 		for _, block := range orphanedBlocks {
-			// Run in goroutines with error handling
-			go func(b *Block) {
-				if err := bc.ChromemSync.OnBlockOrphaned(b); err != nil {
-					log.Printf("Error processing orphaned block %d for ChromemDB: %v", b.BlockNumber, err)
+			// Run in goroutines with error handling; panics are recovered (safeGo)
+			safeGo("HandleChainReorganization.OnBlockOrphaned", func() {
+				if err := bc.ChromemSync.OnBlockOrphaned(block); err != nil {
+					log.Printf("Error processing orphaned block %d for ChromemDB: %v", block.BlockNumber, err)
 				}
-			}(block)
+			})
 		}
 
 		// Process new canonical blocks
 		for _, block := range newCanonicalBlocks {
-			go func(b *Block) {
-				if err := bc.ChromemSync.OnNewBlockConfirmed(b); err != nil {
-					log.Printf("Error processing new canonical block %d for ChromemDB: %v", b.BlockNumber, err)
+			safeGo("HandleChainReorganization.OnNewBlockConfirmed", func() {
+				if err := bc.ChromemSync.OnNewBlockConfirmed(block); err != nil {
+					log.Printf("Error processing new canonical block %d for ChromemDB: %v", block.BlockNumber, err)
 				}
-			}(block)
+			})
 		}
 	}
 
@@ -1908,7 +2127,7 @@ func (bc *BlockchainStruct) BroadcastTransaction(transaction *Transaction) {
 		return
 	}
 
-	for reflectionAddr, isActive := range bc.Reflections {
+	for reflectionAddr, isActive := range bc.reflectionsSnapshot() {
 		if !isActive {
 			continue
 		}
@@ -1930,8 +2149,11 @@ func (bc *BlockchainStruct) BroadcastTransaction(transaction *Transaction) {
 		}
 
 		req.Header.Set("Content-Type", "application/json")
+		if tok := configuredInternalAuthToken(); tok != "" {
+			req.Header.Set(peerAuthHeader, peerSignature(tok, txnJSON))
+		}
 
-		client := &http.Client{Timeout: 5 * time.Second}
+		client := netguard.NewReflectionHTTPClient(5 * time.Second)
 		resp, err := client.Do(req)
 		if err != nil {
 			agentlog.LogError(fmt.Sprintf("Failed to send transaction to reflection %s:", reflectionAddr), err)
@@ -2147,7 +2369,7 @@ func (bc *BlockchainStruct) CheckCMUExists(cmu string) bool {
 	return false
 }
 
-func (bc *BlockchainStruct) ProofOfWorkMining(ctx context.Context, minersAddress string, cm ConsensusManager) {
+func (bc *BlockchainStruct) ProofOfWorkMining(ctx context.Context, minersAddress string, cm MiningConsensus) {
 	agentlog.LogInfo("Starting to Mine...")
 	nonce := 0
 	cons := cm
@@ -2189,13 +2411,13 @@ func (bc *BlockchainStruct) ProofOfWorkMining(ctx context.Context, minersAddress
 		// --- End Wait ---
 
 		// 1. Check for stop signal
-		if bc.StopMining {
+		if bc.stopRequested() {
 			agentlog.LogInfo("Mining stopped gracefully")
 			return
 		}
 
 		// 2. Check if mining is locked or an update is required by consensus
-		if cons.GetMiningLockState() || cons.GetUpdateRequired() {
+		if consLocked(cons) || consUpdateRequired(cons) {
 			// agentlog.LogInfo("Mining locked or update required, pausing...")
 			continue // Restart the loop (will enter select again)
 		}
@@ -2259,10 +2481,11 @@ func (bc *BlockchainStruct) ProofOfWorkMining(ctx context.Context, minersAddress
 			}
 
 			// Check lock/stop status frequently within nonce search
-			if bc.StopMining {
+			if bc.stopRequested() {
+				bc.setIsActivelyMining(false)
 				return
 			}
-			if cons.GetMiningLockState() || cons.GetUpdateRequired() {
+			if consLocked(cons) || consUpdateRequired(cons) {
 				agentlog.LogInfo("Mining locked/update needed during nonce search, restarting cycle...")
 				time.Sleep(500 * time.Millisecond) // Small pause before restarting outer loop
 				bc.setIsActivelyMining(false)
@@ -2294,7 +2517,7 @@ func (bc *BlockchainStruct) ProofOfWorkMining(ctx context.Context, minersAddress
 			hashHex := hex.EncodeToString(guessHash)
 			if strings.HasPrefix(hashHex, desiredHashPrefix) {
 				// 10. Found a valid hash! Check lock one last time.
-				if cons.GetMiningLockState() {
+				if consLocked(cons) {
 					agentlog.LogInfo("Found valid hash but mining locked before adding block, restarting cycle...")
 					time.Sleep(500 * time.Millisecond)
 					bc.setIsActivelyMining(false)
@@ -2349,7 +2572,7 @@ func (bc *BlockchainStruct) ProofOfWorkMining(ctx context.Context, minersAddress
 }
 
 // HybridMining implements the PoAu-D consensus with PoW fallback
-func (bc *BlockchainStruct) HybridMining(ctx context.Context, minersAddress string, cm ConsensusManager) {
+func (bc *BlockchainStruct) HybridMining(ctx context.Context, minersAddress string, cm MiningConsensus) {
 	agentlog.LogInfo("Starting Hybrid Mining (PoAu-D with PoW fallback)...")
 
 	// Set mining flag
@@ -2390,13 +2613,13 @@ func (bc *BlockchainStruct) HybridMining(ctx context.Context, minersAddress stri
 		}
 
 		// Check for stop signal
-		if bc.StopMining {
+		if bc.stopRequested() {
 			agentlog.LogInfo("Mining stopped gracefully")
 			return
 		}
 
 		// Check if mining is locked or an update is required by consensus
-		if cm.GetMiningLockState() || cm.GetUpdateRequired() {
+		if consLocked(cm) || consUpdateRequired(cm) {
 			continue
 		}
 
@@ -2729,12 +2952,30 @@ func (bc *BlockchainStruct) GetDifficulty() (int, error) {
 	return utils.MINING_DIFFICULTY, nil
 }
 
-func (bc *BlockchainStruct) DialAndUpdateReflections() {
-	bc.Lock()
-	defer bc.Unlock()
+// maxReflectionChainBodyBytes caps the body of a reflection's GET /blockchain
+// response, which is the whole chain. It equals maxPeerBlockBodyBytes (64 MiB,
+// route_peer_auth.go) so the reflection poll and the peer block gate use one
+// ceiling; a reflection is a peer, and its full chain is read into memory on
+// every poll. TestDecodeReflectionChainCap pins the two equal. A chain larger
+// than this cap is refused as a decode error, and the reflection is marked
+// inactive.
+const maxReflectionChainBodyBytes = 64 << 20
 
-	for reflection := range bc.Reflections {
-		if !bc.Reflections[reflection] {
+// decodeReflectionChain decodes a reflection's /blockchain body into out. The
+// read stops at maxReflectionChainBodyBytes, so an oversized body fails with a
+// decode error and cannot grow memory without limit.
+func decodeReflectionChain(body io.Reader, out *BlockchainStruct) error {
+	return json.NewDecoder(io.LimitReader(body, maxReflectionChainBodyBytes)).Decode(out)
+}
+
+func (bc *BlockchainStruct) DialAndUpdateReflections() {
+	// Take the snapshot under reflectionsMu and hold no chain lock while
+	// dialing: each dial can take up to 5 s, and bc.Lock() across them would
+	// stall every other chain operation for the whole loop. Results are
+	// recorded one at a time through setReflectionActiveLocked.
+	snapshot := bc.reflectionsSnapshot()
+	for reflection := range snapshot {
+		if !snapshot[reflection] {
 			continue
 		}
 
@@ -2749,30 +2990,31 @@ func (bc *BlockchainStruct) DialAndUpdateReflections() {
 			continue
 		}
 
-		client := &http.Client{Timeout: 5 * time.Second}
+		client := netguard.NewReflectionHTTPClient(5 * time.Second)
 		resp, err := client.Do(req)
 		if err != nil {
 			agentlog.LogError(fmt.Sprintf("Failed to dial reflection %s:", reflection), err)
-			bc.Reflections[reflection] = false
+			bc.setReflectionActiveLocked(reflection, false)
 			continue
 		}
 
-		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
 			agentlog.LogError(fmt.Sprintf("Reflection %s returned status %d", reflection, resp.StatusCode), nil)
-			bc.Reflections[reflection] = false
+			bc.setReflectionActiveLocked(reflection, false)
 			continue
 		}
 
 		var blockchain BlockchainStruct
-		err = json.NewDecoder(resp.Body).Decode(&blockchain)
+		err = decodeReflectionChain(resp.Body, &blockchain)
+		resp.Body.Close() // per iteration; a defer here would hold every peer's connection until the loop ends
 		if err != nil {
 			agentlog.LogError(fmt.Sprintf("Failed to decode response from reflection %s:", reflection), err)
-			bc.Reflections[reflection] = false
+			bc.setReflectionActiveLocked(reflection, false)
 			continue
 		}
 
-		bc.Reflections[reflection] = true
+		bc.setReflectionActiveLocked(reflection, true)
 	}
 }
 
@@ -2799,7 +3041,7 @@ func (bc *BlockchainStruct) BroadcastBlock(b *Block) {
 		return
 	}
 
-	for reflectionAddr, isActive := range bc.Reflections {
+	for reflectionAddr, isActive := range bc.reflectionsSnapshot() {
 		if !isActive {
 			continue
 		}
@@ -2821,8 +3063,11 @@ func (bc *BlockchainStruct) BroadcastBlock(b *Block) {
 		}
 
 		req.Header.Set("Content-Type", "application/json")
+		if tok := configuredInternalAuthToken(); tok != "" {
+			req.Header.Set(peerAuthHeader, peerSignature(tok, blockJSON))
+		}
 
-		client := &http.Client{Timeout: 5 * time.Second}
+		client := netguard.NewReflectionHTTPClient(5 * time.Second)
 		resp, err := client.Do(req)
 		if err != nil {
 			agentlog.LogError(fmt.Sprintf("Failed to send block to reflection %s:", reflectionAddr), err)
@@ -2843,7 +3088,14 @@ func (bc *BlockchainStruct) AddReflection(reflection string) {
 		reflection = "http://" + reflection
 	}
 
-	bc.Reflections[reflection] = true
+	// Refuse addresses that fail validateReflectionAddress (no return value, so
+	// the refusal is logged and nothing is stored).
+	if err := validateReflectionAddress(reflection); err != nil {
+		log.Printf("refused reflection address %q: %v", reflection, err)
+		return
+	}
+
+	bc.setReflectionLocked(reflection)
 }
 
 // validateTransaction validates a transaction

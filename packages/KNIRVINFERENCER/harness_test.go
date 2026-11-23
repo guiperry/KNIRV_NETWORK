@@ -108,22 +108,30 @@ func TestFallbackIsRecorded(t *testing.T) {
 	}
 }
 
+// Q122/Q170: a HEART whose readiness probe says not ready is HEART down. The chain
+// stops with ErrHeartDown and the probe reason in the trace; llama and external are
+// never called.
 func TestNotReadyIsSkippedAndSaidSo(t *testing.T) {
 	heart := up("heart")
 	heart.ready = Readiness{Detail: "idle (0% trained)"}
-	h := NewHarness([]HarnessModel{heart, up("llama"), ext()})
-	_, tr, err := h.Do(context.Background(), Task{Kind: KindGenerate, Input: "p"})
-	if err != nil || tr.Chosen != "llama" {
-		t.Fatalf("%+v %v", tr, err)
+	llama, e := up("llama"), ext()
+	h := NewHarness([]HarnessModel{heart, llama, e})
+	res, tr, err := h.Do(context.Background(), Task{Kind: KindGenerate, Input: "p"})
+	if !errors.Is(err, ErrHeartDown) || !errors.Is(err, ErrNoRoute) || res.Text != "" {
+		t.Fatalf("not-ready HEART must be ErrHeartDown: res %+v err %v", res, err)
 	}
-	if heart.Calls() != 0 || !strings.Contains(tr.Candidates[0].Excluded, "idle") {
-		t.Fatalf("heart should be excluded with its reason: %+v", tr.Candidates)
+	if heart.Calls() != 0 || llama.Calls() != 0 || e.Calls() != 0 {
+		t.Fatalf("no model may be called when HEART is down: heart %d llama %d external %d", heart.Calls(), llama.Calls(), e.Calls())
+	}
+	if !strings.Contains(tr.Candidates[0].Excluded, "idle") || !strings.Contains(tr.Error, "idle (0% trained)") || tr.Chosen != "" {
+		t.Fatalf("heart should be excluded with its reason in the trace: %+v", tr)
 	}
 }
 
 func TestPrivacyConstraintsNeverReachExternal(t *testing.T) {
 	heart := up("heart")
-	heart.ready = Readiness{Detail: "down"}
+	// HEART is reachable but errors (not HEART down), so the chain still reaches llama and external.
+	heart.do = func(Task) (Result, error) { return Result{}, errors.New("heart: boom") }
 	llama := up("llama")
 	llama.ready = Readiness{Detail: "down"}
 	e := ext()
@@ -140,9 +148,15 @@ func TestPrivacyConstraintsNeverReachExternal(t *testing.T) {
 	if !errors.Is(err, ErrNoRoute) || e.Calls() != 0 || !strings.Contains(tr.Candidates[0].Excluded, "spend") {
 		t.Fatalf("no-spend task must not use the paid model: %v %+v", err, tr.Candidates)
 	}
-	// Without the constraint the same situation is served externally.
+	// Without the constraint, a HEART error that is not "down" is still served externally.
 	if _, tr, err = h.Do(context.Background(), Task{Kind: KindGenerate, Input: "p"}); err != nil || tr.Chosen != "external" {
 		t.Fatalf("%+v %v", tr, err)
+	}
+	// Q122: HEART down (not ready) stops the chain before external, even unconstrained.
+	heart.do, heart.ready = nil, Readiness{Detail: "down"}
+	before := e.Calls()
+	if _, tr, err = h.Do(context.Background(), Task{Kind: KindGenerate, Input: "p"}); !errors.Is(err, ErrHeartDown) || e.Calls() != before {
+		t.Fatalf("HEART down must not reach external: err=%v external calls %d->%d tr=%+v", err, before, e.Calls(), tr)
 	}
 }
 
@@ -179,9 +193,14 @@ func TestBreakerOpensAndRecovers(t *testing.T) {
 		t.Fatalf("stats %+v", st)
 	}
 	before := flaky.Calls()
-	_, tr, _ := h.Do(ctx, task)
+	llamaBefore := llama.Calls()
+	_, tr, err := h.Do(ctx, task)
 	if flaky.Calls() != before || tr.Candidates[0].Excluded != "circuit open" {
 		t.Fatalf("open circuit must not call the model: %+v", tr.Candidates)
+	}
+	// Q122/Q170: an open HEART circuit is HEART down, not a silent skip to llama.
+	if !errors.Is(err, ErrHeartDown) || !strings.Contains(tr.Error, "heart circuit open") || llama.Calls() != llamaBefore {
+		t.Fatalf("open HEART circuit must return ErrHeartDown with the reason, no llama call: err=%v tr=%+v", err, tr)
 	}
 	clk.add(2 * time.Minute)
 	failing = false
@@ -351,13 +370,16 @@ func TestConcurrentDoIsRaceFree(t *testing.T) {
 		}
 		return Result{Text: "ok"}, nil
 	}
+	// Default breaker: the flaky HEART may trip its circuit under concurrency. An open
+	// HEART circuit is HEART down (Q170), a valid outcome here, so the breaker is exercised
+	// concurrently and the race detector still sees Do, Stats and Traces together.
 	h := NewHarness([]HarnessModel{flaky, up("llama")}, WithChooser(&fakeChooser{c: Choice{Abstain: true}}, 0.5))
 	var wg sync.WaitGroup
 	for i := 0; i < 40; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, _, err := h.Do(context.Background(), Task{Kind: KindGenerate, Input: "p"}); err != nil {
+			if _, _, err := h.Do(context.Background(), Task{Kind: KindGenerate, Input: "p"}); err != nil && !errors.Is(err, ErrHeartDown) {
 				t.Error(err)
 			}
 			_ = h.Stats()

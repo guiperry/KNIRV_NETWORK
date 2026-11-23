@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"KNIRVCHAIN/internal/netguard"
 )
 
 // ReflectionNode represents a network reflection node
@@ -56,17 +58,24 @@ func (rm *NetworkReflectionManager) AddReflection(address string) {
 	rm.reflections = append(rm.reflections, newReflection)
 }
 
+// maxReflectionErrorBodyBytes caps how much of a failed reflection response is
+// read into the error. It matches the 4 MiB cap on other outbound bodies
+// (text_embedder.go), so a hostile peer cannot make us buffer an unbounded body.
+const maxReflectionErrorBodyBytes = 4 << 20
+
 // ReflectionClient handles communication with reflection nodes
 type ReflectionClient struct {
 	ReflectionAddress string
 	httpClient        *http.Client
 }
 
-// NewReflectionClient creates a new client for a reflection node
+// NewReflectionClient creates a new client for a reflection node.
+// The client ignores HTTP(S)_PROXY on purpose: a proxy would resolve and dial the
+// peer outside the netguard dial check.
 func NewReflectionClient(address string) *ReflectionClient {
 	return &ReflectionClient{
 		ReflectionAddress: address,
-		httpClient:        &http.Client{Timeout: 5 * time.Second},
+		httpClient:        netguard.NewReflectionHTTPClient(5 * time.Second),
 	}
 }
 
@@ -95,7 +104,7 @@ func (c *ReflectionClient) BroadcastTransaction(tx interface{}) (bool, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxReflectionErrorBodyBytes))
 		return false, fmt.Errorf("POST request failed: %s. Status Code: %d, Body: %s",
 			url, resp.StatusCode, string(body))
 	}
@@ -118,7 +127,7 @@ func (c *ReflectionClient) BroadcastBlock(block interface{}) (bool, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxReflectionErrorBodyBytes))
 		return false, fmt.Errorf("POST request failed: %s. Status Code: %d, Body: %s",
 			url, resp.StatusCode, string(body))
 	}

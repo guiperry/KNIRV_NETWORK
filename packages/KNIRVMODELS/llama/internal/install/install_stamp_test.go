@@ -219,6 +219,31 @@ func TestStampedCurrentGitBuildNotRebuilt(t *testing.T) {
 	}
 }
 
+// A source checkout can report a local build number (b1) even when it was built
+// from the pinned release. Its install stamp, not that local number, prevents an
+// identical source build on every process restart.
+func TestStampedCurrentGitBuildIgnoresLocalVersionNumber(t *testing.T) {
+	dir := t.TempDir()
+	server := filepath.Join(dir, "bin", "llama-server")
+	writeScript(t, server, "version: 1 (local checkout)\n")
+	if err := writeStamp(server, installStamp{Source: sourceGitBuild, Tag: "b6100"}); err != nil {
+		t.Fatal(err)
+	}
+	i := New()
+	pinUpstream(t, "b6100")
+	i.Output = func(context.Context, string, ...string) (string, error) {
+		t.Fatal("a stamped current source build must not consult --version")
+		return "", nil
+	}
+	i.Run = func(context.Context, string, ...string) error {
+		t.Fatal("a stamped current source build must not rebuild")
+		return nil
+	}
+	if got := i.updateServer(context.Background(), Options{DataDir: dir}, server); got != server {
+		t.Fatalf("server = %s, want %s", got, server)
+	}
+}
+
 // A prebuilt artifact whose ETag is unchanged is not downloaded again.
 func TestPrebuiltUnchangedETagNotRedownloaded(t *testing.T) {
 	dir := t.TempDir()

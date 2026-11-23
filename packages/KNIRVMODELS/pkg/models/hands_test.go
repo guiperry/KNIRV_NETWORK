@@ -1,7 +1,6 @@
 package models
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -42,114 +41,83 @@ func TestHandsDisabledReportsNotReady(t *testing.T) {
 	}
 }
 
-func TestHandsUntrainedReturns503(t *testing.T) {
+func TestHandsUntrainedGenerateReturns503(t *testing.T) {
 	t.Setenv("KNIRV_HANDS_ENABLED", "1")
 	mux := http.NewServeMux()
 	newTestHands().Mount(mux, "/models/hands")
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	// All trained-path routes must 503 before a checkpoint is loaded.
-	for _, path := range []string{
-		"/models/hands/generate",
-		"/models/hands/plan",
-		"/models/hands/act",
-	} {
-		resp, err := http.Post(srv.URL+path, "application/json",
-			strings.NewReader(`{"prompt":"hello"}`))
-		if err != nil {
-			t.Fatalf("%s: %v", path, err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusServiceUnavailable {
-			t.Fatalf("%s status = %d, want 503 (untrained)", path, resp.StatusCode)
-		}
-	}
-
-	// /weights is also gated (GET).
-	resp, err := http.Get(srv.URL + "/models/hands/weights")
+	resp, err := http.Post(srv.URL+"/models/hands/generate", "application/json",
+		strings.NewReader(`{"prompt":"hello"}`))
 	if err != nil {
-		t.Fatalf("weights: %v", err)
+		t.Fatalf("generate: %v", err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("/weights status = %d, want 503 (untrained)", resp.StatusCode)
+		t.Fatalf("/generate status = %d, want 503 (untrained)", resp.StatusCode)
 	}
 }
 
-func TestHandsPlanActRequirePost(t *testing.T) {
+func TestHandsGenerateRequiresPost(t *testing.T) {
 	t.Setenv("KNIRV_HANDS_ENABLED", "1")
 	mux := http.NewServeMux()
 	newTestHands().Mount(mux, "/models/hands")
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	for _, path := range []string{"/models/hands/plan", "/models/hands/act"} {
-		resp, err := http.Get(srv.URL + path)
-		if err != nil {
-			t.Fatalf("%s: %v", path, err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusMethodNotAllowed {
-			t.Fatalf("%s status = %d, want 405 (GET not allowed)", path, resp.StatusCode)
-		}
-	}
-}
-
-func TestHandsModelsEndpoint(t *testing.T) {
-	t.Setenv("KNIRV_HANDS_ENABLED", "1")
-	mux := http.NewServeMux()
-	newTestHands().Mount(mux, "/models/hands")
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-
-	resp, err := http.Get(srv.URL + "/models/hands/models")
+	resp, err := http.Get(srv.URL + "/models/hands/generate")
 	if err != nil {
-		t.Fatalf("get models: %v", err)
+		t.Fatalf("get generate: %v", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("/models status = %d, want 200", resp.StatusCode)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /generate status = %d, want 405", resp.StatusCode)
 	}
 }
 
-func TestHandsHealthEndpoint(t *testing.T) {
+// Q169: status, health, models, weights, plan and act are removed. Each must be
+// a plain mux 404 (not mounted), for GET and POST alike.
+func TestHandsRemovedRoutesAre404(t *testing.T) {
 	t.Setenv("KNIRV_HANDS_ENABLED", "1")
 	mux := http.NewServeMux()
 	newTestHands().Mount(mux, "/models/hands")
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	resp, err := http.Get(srv.URL + "/models/hands/health")
-	if err != nil {
-		t.Fatalf("get health: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("/health status = %d, want 200", resp.StatusCode)
-	}
-	var got map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-		t.Fatalf("decode health: %v", err)
-	}
-	if got["role"] != "server_tasks" {
-		t.Fatalf("/health role = %v, want server_tasks", got["role"])
+	for _, path := range []string{"/status", "/health", "/models", "/weights", "/plan", "/act"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			req, err := http.NewRequest(method, srv.URL+"/models/hands"+path, strings.NewReader(`{}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("%s %s: %v", method, path, err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusNotFound {
+				t.Fatalf("%s /models/hands%s status = %d, want 404 (removed route)", method, path, resp.StatusCode)
+			}
+		}
 	}
 }
 
-func TestHandsHealthNotMountedWhenDisabled(t *testing.T) {
+func TestHandsNothingMountedWhenDisabled(t *testing.T) {
 	t.Setenv("KNIRV_HANDS_ENABLED", "")
 	mux := http.NewServeMux()
 	newTestHands().Mount(mux, "/models/hands")
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	resp, err := http.Get(srv.URL + "/models/hands/health")
-	if err != nil {
-		t.Fatalf("get health: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("/health when disabled status = %d, want 404", resp.StatusCode)
+	for _, path := range []string{"/generate", "/train"} {
+		resp, err := http.Post(srv.URL+"/models/hands"+path, "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s when disabled status = %d, want 404", path, resp.StatusCode)
+		}
 	}
 }

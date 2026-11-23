@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -101,32 +102,22 @@ func TestHeadVLMTemplateValues(t *testing.T) {
 	}
 }
 
-// Templates whose architecture dimensions are fully sourced pass the existing
-// spec validation. Templates with TODO dimensions are rejected by it, so an
-// unresolved template cannot be bound by accident.
-//
-// NOTE: BaseModelSpec.Validate does not check ParamCount. The two templates below
-// pass validation with ParamCount unset. That is a fact about Validate, not a
-// sign that an empty ParamCount is acceptable for binding: ParamCount is the
-// connector cache key, and its value is an open owner decision (hands-gpt count
-// convention; heart-decision count is per trained model). Do not read this test
-// as clearing either template for binding.
+// Templates whose architecture dimensions and param_count are both set pass the
+// full spec validation. heart-decision has every dimension but no param_count, so
+// Validate refuses it: its count belongs to the trained model, not the template.
+// heart-qwen and head-vlm have TODO dimensions and are refused for those.
 func TestBaseModelTemplatesValidation(t *testing.T) {
-	validating := []string{BaseModelTemplateHeartDecision, BaseModelTemplateHandsGPT}
-	for _, name := range validating {
-		tpl, _ := LookupBaseModelTemplate(name)
-		// Dimension-level check only: no architecture dimension may be unset.
-		// The full Validate result is logged, not asserted, so this test does
-		// not pin ParamCount behaviour.
-		err := tpl.Spec.Validate()
-		if err != nil && strings.Contains(err.Error(), "must be positive") {
-			t.Errorf("%s has an unset dimension: %v", name, err)
-		}
-		t.Logf("%s: Validate result: %v", name, err)
-		if tpl.Spec.ParamCount == "" {
-			t.Logf("%s: ParamCount unset pending owner decision; Validate does not enforce it, so this template is not cleared for binding on ParamCount", name)
-		}
+	tpl, _ := LookupBaseModelTemplate(BaseModelTemplateHandsGPT)
+	if err := tpl.Spec.Validate(); err != nil {
+		t.Errorf("hands-gpt must validate: %v", err)
 	}
+
+	heart, _ := LookupBaseModelTemplate(BaseModelTemplateHeartDecision)
+	err := heart.Spec.Validate()
+	if err == nil || !strings.Contains(err.Error(), "param_count") {
+		t.Errorf("heart-decision with unset param_count must be refused on param_count, got: %v", err)
+	}
+
 	unresolved := []string{BaseModelTemplateHeartQwen, BaseModelTemplateHeadVLM}
 	for _, name := range unresolved {
 		tpl, _ := LookupBaseModelTemplate(name)
@@ -138,6 +129,35 @@ func TestBaseModelTemplatesValidation(t *testing.T) {
 		if !strings.Contains(err.Error(), "base_source_model") {
 			t.Errorf("%s: unexpected error shape: %v", name, err)
 		}
+	}
+}
+
+// The hands-gpt count is recomputed from the template dimensions and the
+// vocabulary in gpt.DefaultConfig (pkg/hands/gpt/gpt.go:57, VocabSize 100277).
+// This is arithmetic only: no model is built or loaded. The layout follows
+// gpt.go:73-78 (per-head Q/K/V, output projection, w1, w2) and NewGPT (embeddings,
+// output projection). The result must equal the template's ParamCount.
+func TestHandsGPTParamCountIsStructuralShape(t *testing.T) {
+	tpl, ok := LookupBaseModelTemplate(BaseModelTemplateHandsGPT)
+	if !ok {
+		t.Fatal("hands-gpt missing")
+	}
+	s := tpl.Spec
+	const vocabSize = 100277
+	d, ffn, heads, headDim, layers := s.HiddenSize, s.IntermediateSize, s.NumAttentionHeads, s.HeadDim, s.NumLayers
+
+	embed := vocabSize * d
+	outputProj := d * vocabSize
+	qkv := 3 * heads * (d * headDim)
+	wOutput := d * d
+	ffnMats := d*ffn + ffn*d
+	total := embed + outputProj + layers*(qkv+wOutput+ffnMats)
+
+	if total != 238960128 {
+		t.Fatalf("structural count = %d, want 238960128", total)
+	}
+	if s.ParamCount != strconv.Itoa(total) {
+		t.Fatalf("hands-gpt ParamCount = %q, want %q", s.ParamCount, strconv.Itoa(total))
 	}
 }
 

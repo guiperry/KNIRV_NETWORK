@@ -79,6 +79,9 @@ func (c *Compiler) CompileCluster(clusterID string, datasets []api.DatasetRecord
 	if len(targetModels) == 0 {
 		return nil, fmt.Errorf("at least one target model is required")
 	}
+	if err := validateTargetModels(targetModels); err != nil {
+		return nil, err
+	}
 	if len(datasets) == 0 {
 		return nil, fmt.Errorf("at least one dataset record is required")
 	}
@@ -195,6 +198,9 @@ func (c *Compiler) CompileCluster(clusterID string, datasets []api.DatasetRecord
 func (c *Compiler) Transfer(sourceBundlePath string, targetModels []api.BaseModelSpec) (*api.TransferResponse, error) {
 	if len(targetModels) == 0 {
 		return nil, fmt.Errorf("at least one target model is required")
+	}
+	if err := validateTargetModels(targetModels); err != nil {
+		return nil, err
 	}
 
 	workDir, err := os.MkdirTemp("", "ulora-transfer-*")
@@ -327,6 +333,18 @@ var targetModuleRoles = []string{
 // protocol default ever changes.
 const DefaultCanonicalDim = 1024
 
+// validateTargetModels refuses the whole request if any target is not a valid
+// spec, before any work directory or engine call. Every target is bound or named
+// in a manifest, so an unset param_count would be written into a bundle.
+func validateTargetModels(targetModels []api.BaseModelSpec) error {
+	for i, m := range targetModels {
+		if err := m.Validate(); err != nil {
+			return fmt.Errorf("target model %d (%q): %w", i, m.Family, err)
+		}
+	}
+	return nil
+}
+
 func buildManifest(clusterID string, provenance api.CompileProvenance, sourceModel api.BaseModelSpec, rank int, alpha float64, targets []api.BaseModelSpec, fitKind string) *api.Manifest {
 	return &api.Manifest{
 		Schema:  api.SchemaURL,
@@ -384,6 +402,11 @@ func modelNames(models []api.BaseModelSpec) []string {
 // binder uses, so a connector can never be cached in a form the binder could not
 // parse — the two would otherwise drift and fail only at bind time.
 func (c *Compiler) DeriveConnector(targetModel api.BaseModelSpec, weightMatrix [][]float64, canonicalDim, rank int) (*connector.Connector, error) {
+	// The connector is cached under Family and ParamCount, so the target must
+	// validate before a key is derived from it.
+	if err := targetModel.Validate(); err != nil {
+		return nil, fmt.Errorf("target model %q: %w", targetModel.Family, err)
+	}
 	if canonicalDim <= 0 {
 		canonicalDim = DefaultCanonicalDim
 	}

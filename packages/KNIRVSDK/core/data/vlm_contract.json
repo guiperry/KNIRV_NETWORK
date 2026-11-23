@@ -1,5 +1,5 @@
 {
-  "comment": "Canonical wire contract for the Phase 3 HEAD VLM + mirrored text generator, and the decision-aware HEART generate envelope. The Go (go-package/models/head_vlm.go) and TypeScript (npm-package/src/models) bindings are mirrors of this file; they must not re-implement the contract. The head.mirror.generate frame stage lives alongside this in data/frame_defaults.json.",
+  "comment": "Canonical wire contract for the Phase 3 HEAD VLM + mirrored text generator, and the plain HEART generate envelope {text, ready, progress, error}. The Go (go-package/models/head_vlm.go) and TypeScript (npm-package/src/models) bindings are mirrors of this file; they must not re-implement the contract. The head.mirror.generate frame stage lives alongside this in data/frame_defaults.json.",
   "image_ref": {
     "url": "string (optional)",
     "hash": "string (optional)",
@@ -43,22 +43,13 @@
     "text_mirror": "bool (mirrored text generation)",
     "embed": "bool (produces embeddings)"
   },
-  "heart_decision_envelope": {
-    "decisions": "array<Decision> (optional)",
-    "abstained": "bool (optional)",
-    "reason": "string (optional)"
-  },
   "heart_generate_request": {
-    "prompt": "string",
-    "decision": "heart_decision_envelope (optional; sent only in the HEART mirror candidate)"
+    "prompt": "string"
   },
   "heart_generate_response": {
     "text": "string (optional)",
     "ready": "bool",
     "progress": "float",
-    "decision": "heart_decision_envelope (optional)",
-    "abstained": "bool (optional)",
-    "tokens": "int (optional)",
     "error": "string (optional)"
   },
   "routes": {

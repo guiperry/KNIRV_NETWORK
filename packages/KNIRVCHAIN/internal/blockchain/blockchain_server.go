@@ -20,6 +20,7 @@ import (
 
 	"KNIRVCHAIN/internal/errors"
 	pb "KNIRVCHAIN/internal/protocol/proto"
+	"KNIRVCHAIN/internal/safego"
 	"KNIRVCHAIN/internal/types"
 	"KNIRVCHAIN/internal/uri"
 	"KNIRVCHAIN/internal/utils"
@@ -205,13 +206,17 @@ func (bcs *BlockchainServer) Stop(ctx context.Context) error {
 		httpShutdownDone := make(chan struct{})
 
 		go func() {
+			// Deferred calls also run while a panic unwinds, so the close below
+			// runs even if the body panics and Stop never waits on it. Recover is
+			// deferred first, so it runs last and stops the panic.
+			defer safego.Recover("blockchain.httpShutdown")
+			defer close(httpShutdownDone)
 			if shutdownErr := bcs.server.Shutdown(ctx); shutdownErr != nil {
 				err = fmt.Errorf("HTTP server shutdown error: %w", shutdownErr)
 				log.Printf("Error during HTTP server shutdown: %v", shutdownErr)
 			} else {
 				log.Println("HTTP server shutdown completed successfully")
 			}
-			close(httpShutdownDone)
 		}()
 
 		// Wait for shutdown to complete or context to be canceled
@@ -233,9 +238,12 @@ func (bcs *BlockchainServer) Stop(ctx context.Context) error {
 		discoveryDone := make(chan struct{})
 
 		go func() {
+			// Deferred so a panicking Close still closes discoveryDone; Recover
+			// is deferred first, so it runs after the close.
+			defer safego.Recover("blockchain.discoveryClose")
+			defer close(discoveryDone)
 			// Call Close() directly
 			bcs.discoveryManager.Close()
-			close(discoveryDone)
 		}()
 
 		// Wait for discovery manager to close or context to be canceled
@@ -718,7 +726,7 @@ func (bcs *BlockchainServer) handleGetChain(w http.ResponseWriter, r *http.Reque
 		Blocks:          bcs.BlockchainPtr.Blocks,
 		TransactionPool: bcs.BlockchainPtr.TransactionPool,
 		ChainAddress:    bcs.BlockchainPtr.ChainAddress,
-		Reflections:     bcs.BlockchainPtr.Reflections,
+		Reflections:     bcs.BlockchainPtr.reflectionsSnapshot(),
 		ChainID:         bcs.BlockchainPtr.ChainID,
 	}
 
@@ -736,7 +744,7 @@ func (bcs *BlockchainServer) handleGetReflections(w http.ResponseWriter, r *http
 		return
 	}
 
-	reflections := bcs.BlockchainPtr.Reflections
+	reflections := bcs.BlockchainPtr.reflectionsSnapshot()
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(reflections); err != nil {
 		log.Printf("failed to encode reflections response: %v", err)
@@ -744,6 +752,10 @@ func (bcs *BlockchainServer) handleGetReflections(w http.ResponseWriter, r *http
 		return
 	}
 }
+
+// maxReflectionBodyBytes caps POST /add_reflection bodies. A reflection is a
+// single short address string, so 16 KiB is far above any valid request.
+const maxReflectionBodyBytes int64 = 16 << 10
 
 func (bcs *BlockchainServer) handleAddReflection(w http.ResponseWriter, r *http.Request) {
 	// Check if network is paused and reject transaction if so
@@ -755,14 +767,34 @@ func (bcs *BlockchainServer) handleAddReflection(w http.ResponseWriter, r *http.
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// Peer gate (route_peer_auth.go): when the internal token is configured,
+	// adding a reflection requires X-KNIRV-Internal-Token.
+	warnIfInternalTokenUnset("add_reflection")
+	if tok := configuredInternalAuthToken(); tok != "" && !internalTokenMatches(r, tok) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	body, err := readCappedBody(w, r, maxReflectionBodyBytes)
+	if err != nil {
+		log.Printf("failed to read reflection request body: %v", err)
+		http.Error(w, "invalid request body", bodyReadErrorStatus(err))
+		return
+	}
 	var newReflection string
-	if err := json.NewDecoder(r.Body).Decode(&newReflection); err != nil {
+	if err := decodeJSONFromBytes(body, &newReflection); err != nil {
 		log.Printf("failed to decode reflection request: %v", err)
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	bcs.BlockchainPtr.Reflections[newReflection] = true
+	// Address validation applies whether or not the internal token is set.
+	if err := validateReflectionAddress(newReflection); err != nil {
+		http.Error(w, "invalid reflection address: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	bcs.BlockchainPtr.setReflectionLocked(newReflection)
 	fmt.Fprintf(w, "Reflection %s added successfully\n", newReflection)
 }
 
@@ -777,8 +809,23 @@ func (bcs *BlockchainServer) handleReceiveBlock(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// Peer gate (route_peer_auth.go): read the capped raw body and verify the
+	// HMAC over it before any decoding.
+	warnIfInternalTokenUnset("block")
+	body, err := readCappedBody(w, r, maxPeerBlockBodyBytes)
+	if err != nil {
+		log.Printf("failed to read block request body: %v", err)
+		http.Error(w, "Bad request: unreadable body", bodyReadErrorStatus(err))
+		return
+	}
+	if tok := configuredInternalAuthToken(); tok != "" && !verifyPeerSignature(tok, body, r.Header.Get(peerAuthHeader)) {
+		log.Printf("rejected block request without a valid %s from %s", peerAuthHeader, r.RemoteAddr)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
 	var data map[string]interface{}
-	if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
+	if err := decodeJSONFromBytes(body, &data); err != nil {
 		err = fmt.Errorf("failed to decode block request: %w", err)
 		log.Println(err)
 		http.Error(w, "Bad request: invalid JSON", http.StatusBadRequest)
@@ -819,8 +866,24 @@ func (bcs *BlockchainServer) handleReceiveBlock(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// Add the block to the blockchain using the stored db connection
-	bcs.BlockchainPtr.AddBlock(&block)
+	// Add the block to the blockchain using the stored db connection. A rejected
+	// block must not look accepted to the sender (F6): return the error class.
+	// 409 covers a block that is already present ("already") and a block whose
+	// number is not above the current tip ("is not greater than current last
+	// block number"); other validation failures stay 400.
+	if err := bcs.BlockchainPtr.AddBlock(&block); err != nil {
+		status := http.StatusBadRequest
+		switch {
+		case strings.Contains(err.Error(), "already"),
+			strings.Contains(err.Error(), "is not greater than current last block number"):
+			status = http.StatusConflict
+		case strings.Contains(err.Error(), "database not initialized"):
+			status = http.StatusInternalServerError
+		}
+		log.Printf("rejected block #%d: %v", block.BlockNumber, err)
+		http.Error(w, "Block rejected: "+err.Error(), status)
+		return
+	}
 
 	// Respond with success
 	w.WriteHeader(http.StatusCreated)
@@ -844,8 +907,20 @@ func (bcs *BlockchainServer) HandleReceiveTransaction(w http.ResponseWriter, r *
 		return
 	}
 
+	// Peer gate (route_peer_auth.go): capped raw body, HMAC verified before decode.
+	warnIfInternalTokenUnset("transaction")
+	body, err := readCappedBody(w, r, maxPeerTxBodyBytes)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Invalid transaction payload: %v", err), bodyReadErrorStatus(err))
+		return
+	}
+	if tok := configuredInternalAuthToken(); tok != "" && !verifyPeerSignature(tok, body, r.Header.Get(peerAuthHeader)) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
 	var tx Transaction
-	if err := json.NewDecoder(r.Body).Decode(&tx); err != nil {
+	if err := decodeJSONFromBytes(body, &tx); err != nil {
 		http.Error(w, fmt.Sprintf("Invalid transaction payload: %v", err), http.StatusBadRequest)
 		return
 	}
@@ -1026,9 +1101,17 @@ func (bcs *BlockchainServer) handleHealth(w http.ResponseWriter, r *http.Request
 		status = "ok-no-dht"
 	}
 
-	json.NewEncoder(w).Encode(map[string]string{
-		"status": status,
-		"port":   strconv.Itoa(int(bcs.port)),
+	// degraded and dead_loops report supervised loops that gave up after a panic
+	// (see internal/safego). The existing fields are unchanged.
+	deadLoops := safego.DeadLoops()
+	if deadLoops == nil {
+		deadLoops = []string{}
+	}
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":     status,
+		"port":       strconv.Itoa(int(bcs.port)),
+		"degraded":   safego.Degraded(),
+		"dead_loops": deadLoops,
 	})
 }
 
@@ -1191,6 +1274,7 @@ func (bcs *BlockchainServer) handleURIGenerator(w http.ResponseWriter, r *http.R
 	if bcs.discoveryManager != nil {
 		// Announce the newly minted ID on the DHT
 		go func(idToAnnounce string) { // Announce in background
+			defer safego.Recover("blockchain.announceMintedResource")
 			// Create a context with timeout for the announcement
 			announceCtx, announceCancel := context.WithTimeout(context.Background(), 30*time.Second) // 30-second timeout
 			defer announceCancel()
@@ -1252,7 +1336,7 @@ func (bcs *BlockchainServer) handleServerInfo(w http.ResponseWriter, r *http.Req
 		info.PeerID = bcs.discoveryManager.GetPeerID()
 		info.Multiaddrs = bcs.discoveryManager.GetSelfMultiaddrs()
 		// Count connections (this is a placeholder, implement actual connection counting)
-		info.Connections = len(bcs.BlockchainPtr.Reflections)
+		info.Connections = len(bcs.BlockchainPtr.reflectionsSnapshot())
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -1774,7 +1858,7 @@ func (bcs *BlockchainServer) handleMCPRegisterCapabilityInitiate(w http.Response
 	pendingRegistrations.Unlock()
 
 	// Start cleanup goroutine if not already running
-	go cleanupExpiredRegistrations()
+	safeGo("blockchain.cleanupExpiredRegistrations", cleanupExpiredRegistrations)
 
 	log.Printf("[INFO] Initiated capability registration. Pending hash: %s, Generated ID: %s", pendingTxn.TransactionHash, generatedCapabilityID)
 
@@ -1966,6 +2050,7 @@ func (bcs *BlockchainServer) handleMCPRegisterCapabilityFinalize(w http.Response
 
 	if bcs.discoveryManager != nil {
 		go func(idToAnnounce string, capTypeStr string) { // Announce in background
+			defer safego.Recover("blockchain.announceMCPCapability")
 			announceCtx, announceCancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer announceCancel()
 			// Announce using the lowercase string of the capability type for DHT key consistency
@@ -2202,7 +2287,7 @@ func (bcs *BlockchainServer) handleMCPPrepareCapabilityRegistration(w http.Respo
 	pendingRegistrations.Unlock()
 
 	// Start cleanup goroutine if not already running
-	go cleanupExpiredRegistrations()
+	safeGo("blockchain.cleanupExpiredRegistrations", cleanupExpiredRegistrations)
 
 	log.Printf("[INFO] Prepared capability registration. Pending hash: %s, Generated ID: %s", tempTx.TransactionHash, capabilityID)
 
@@ -2354,6 +2439,7 @@ func (bcs *BlockchainServer) handleMCPRegisterCapability(w http.ResponseWriter, 
 
 	if bcs.discoveryManager != nil {
 		go func(idToAnnounce string, capTypeStr string) { // Announce in background
+			defer safego.Recover("blockchain.announceMCPCapability")
 			announceCtx, announceCancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer announceCancel()
 			// Announce using the lowercase string of the capability type for DHT key consistency
@@ -3464,23 +3550,34 @@ func (bcs *BlockchainServer) EnablePoAuD(w http.ResponseWriter, req *http.Reques
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	bcs.BlockchainPtr.Lock()
-	defer bcs.BlockchainPtr.Unlock()
-
-	bcs.BlockchainPtr.PoAuDEnabled = true
-
-	// Save the setting to LevelDB
-	if bcs.BlockchainPtr.db != nil {
-		if err := bcs.BlockchainPtr.db.PutPoAuDEnabled(true); err != nil {
-			http.Error(w, fmt.Sprintf("Failed to save PoAu-D setting: %v", err), http.StatusInternalServerError)
-			return
-		}
+	// Management gate (route_peer_auth.go): fails closed. 503 when KNIRV_INTERNAL_AUTH_TOKEN is unset, 401 on a missing or wrong token.
+	if internalTokenRequired(w, req, "poaud/enable") {
+		return
 	}
 
-	// Restart mining to use the new consensus mechanism
+	// Lock order: the chain mutex covers only the flag mutation and its
+	// persistence. It is released before StopMiningGracefully/StartMining, which
+	// take the same non-reentrant mutex (holding it across them self-deadlocks).
+	// The flag is set before mining is stopped and restarted, so the restarted
+	// miner reads the new consensus mode.
+	bcs.BlockchainPtr.Lock()
+	bcs.BlockchainPtr.PoAuDEnabled = true
+	var saveErr error
+	if bcs.BlockchainPtr.db != nil {
+		saveErr = bcs.BlockchainPtr.db.PutPoAuDEnabled(true)
+	}
+	bcs.BlockchainPtr.Unlock()
+	if saveErr != nil {
+		http.Error(w, fmt.Sprintf("Failed to save PoAu-D setting: %v", saveErr), http.StatusInternalServerError)
+		return
+	}
+
+	// Restart mining to use the new consensus mechanism (chain mutex not held).
 	bcs.BlockchainPtr.StopMiningGracefully()
-	bcs.BlockchainPtr.StartMining()
+	if err := bcs.BlockchainPtr.startMining(); err != nil {
+		http.Error(w, fmt.Sprintf("PoAu-D setting saved, but mining was not restarted: %v", err), http.StatusConflict)
+		return
+	}
 
 	w.Header().Add("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -3495,23 +3592,31 @@ func (bcs *BlockchainServer) DisablePoAuD(w http.ResponseWriter, req *http.Reque
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	bcs.BlockchainPtr.Lock()
-	defer bcs.BlockchainPtr.Unlock()
-
-	bcs.BlockchainPtr.PoAuDEnabled = false
-
-	// Save the setting to LevelDB
-	if bcs.BlockchainPtr.db != nil {
-		if err := bcs.BlockchainPtr.db.PutPoAuDEnabled(false); err != nil {
-			http.Error(w, fmt.Sprintf("Failed to save PoAu-D setting: %v", err), http.StatusInternalServerError)
-			return
-		}
+	// Management gate (route_peer_auth.go): fails closed. 503 when KNIRV_INTERNAL_AUTH_TOKEN is unset, 401 on a missing or wrong token.
+	if internalTokenRequired(w, req, "poaud/disable") {
+		return
 	}
 
-	// Restart mining to use PoW
+	// Lock order: same as EnablePoAuD. The chain mutex is released before
+	// StopMiningGracefully/StartMining (they take it), and the flag is set first.
+	bcs.BlockchainPtr.Lock()
+	bcs.BlockchainPtr.PoAuDEnabled = false
+	var saveErr error
+	if bcs.BlockchainPtr.db != nil {
+		saveErr = bcs.BlockchainPtr.db.PutPoAuDEnabled(false)
+	}
+	bcs.BlockchainPtr.Unlock()
+	if saveErr != nil {
+		http.Error(w, fmt.Sprintf("Failed to save PoAu-D setting: %v", saveErr), http.StatusInternalServerError)
+		return
+	}
+
+	// Restart mining to use PoW (chain mutex not held).
 	bcs.BlockchainPtr.StopMiningGracefully()
-	bcs.BlockchainPtr.StartMining()
+	if err := bcs.BlockchainPtr.startMining(); err != nil {
+		http.Error(w, fmt.Sprintf("PoAu-D setting saved, but mining was not restarted: %v", err), http.StatusConflict)
+		return
+	}
 
 	w.Header().Add("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -3560,6 +3665,10 @@ func (bcs *BlockchainServer) AddNetworkAuthor(w http.ResponseWriter, req *http.R
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// Management gate (route_peer_auth.go): fails closed. 503 when KNIRV_INTERNAL_AUTH_TOKEN is unset, 401 on a missing or wrong token.
+	if internalTokenRequired(w, req, "poaud/network-authors/add") {
+		return
+	}
 
 	var requestBody struct {
 		Address string `json:"address"`
@@ -3592,6 +3701,10 @@ func (bcs *BlockchainServer) AddNetworkAuthor(w http.ResponseWriter, req *http.R
 func (bcs *BlockchainServer) RemoveNetworkAuthor(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	// Management gate (route_peer_auth.go): fails closed. 503 when KNIRV_INTERNAL_AUTH_TOKEN is unset, 401 on a missing or wrong token.
+	if internalTokenRequired(w, req, "poaud/network-authors/remove") {
 		return
 	}
 

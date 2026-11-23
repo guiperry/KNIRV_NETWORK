@@ -374,6 +374,15 @@ func TestAdapterChangesOutputRevertsAndIsCached(t *testing.T) {
 		t.Fatal("strength=0 did not revert to the base output")
 	}
 
+	// Re-install the non-zero adapter so the clear below removes a real delta,
+	// not a zero one (a no-op clear would otherwise pass against base).
+	if err := svc.SetAdapter(ad); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustReason(t, svc, tokens); !probsEqual(tuned, got) {
+		t.Fatal("re-installed adapter did not restore the tuned output")
+	}
+
 	if err := svc.SetAdapter(nil); err != nil {
 		t.Fatal(err)
 	}

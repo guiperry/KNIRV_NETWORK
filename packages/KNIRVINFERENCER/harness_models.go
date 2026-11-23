@@ -69,10 +69,21 @@ func (c *statusCache) readiness(ctx context.Context, name string) Readiness {
 }
 
 // DaemonModels builds the three models served by the KNIRVMODELS daemon on one client.
-// They share one registry read.
+// They share one registry read. HANDS is built by DaemonModelsAll; this keeps the
+// three-value signature that existing callers use.
 func DaemonModels(c *models.Client) (head *HeadModel, heart *HeartModel, hasher *HasherModel) {
+	head, heart, hasher, _ = DaemonModelsAll(c)
+	return head, heart, hasher
+}
+
+// DaemonModelsAll builds every model the KNIRVMODELS daemon can serve: HEAD, HEART,
+// HASHER and HANDS, on one client and one registry read. HANDS is served only when the
+// daemon runs with KNIRV_HANDS_ENABLED; without it HANDS is not ready and the harness
+// falls through to the next model in the route.
+func DaemonModelsAll(c *models.Client) (head *HeadModel, heart *HeartModel, hasher *HasherModel, hands *HandsModel) {
 	sc := &statusCache{client: c}
-	return &HeadModel{client: c, status: sc}, &HeartModel{client: c, status: sc}, &HasherModel{client: c, status: sc}
+	return &HeadModel{client: c, status: sc}, &HeartModel{client: c, status: sc},
+		&HasherModel{client: c, status: sc}, &HandsModel{client: c, status: sc}
 }
 
 // ---- HEAD -----------------------------------------------------------------
@@ -196,7 +207,12 @@ func (h *HeartModel) Do(ctx context.Context, t Task) (Result, error) {
 	if !ok {
 		return Result{}, fmt.Errorf("heart needs a text prompt, got %T", t.Input)
 	}
-	text, err := h.client.HeartGenerate(ctx, prompt)
+	// The plain prompt goes to HEART (Q120). The decision core is not consulted on this route.
+	var notes []string
+	text, err := heartGeneratePlain(ctx, h.client, prompt)
+	if errors.Is(err, errHeartNoAnswer) {
+		err = nil // blank text: answer with the empty text, as before
+	}
 	if errors.Is(err, models.ErrNotReady) {
 		h.mu.Lock()
 		h.lastCheck = time.Time{} // look again next time
@@ -208,7 +224,7 @@ func (h *HeartModel) Do(ctx context.Context, t Task) (Result, error) {
 	h.mu.Lock()
 	ver := h.ready.Version
 	h.mu.Unlock()
-	return Result{Text: text, Model: "heart", Version: ver}, nil
+	return Result{Text: text, Model: "heart", Version: ver, Notes: notes}, nil
 }
 
 // Choose asks the decision core (now HEART) which eligible model should take the task.
@@ -252,6 +268,58 @@ func (h *HeartModel) Choose(ctx context.Context, t Task, eligible []string) (Cho
 		c.Confidence = *d.Confidence
 	}
 	return c, nil
+}
+
+// ---- HANDS ----------------------------------------------------------------
+
+// HandsModel is HANDS, the server-tasks model the daemon serves at /models/hands. It
+// takes KindServerTask (operational prompts, dream passes) and runs before llama in that
+// route. Only the bare generate route is used: HANDS' plan and act routes run a
+// policy-gated tool loop, which a server task must not start just by being routed.
+// Any HANDS failure (absent, untrained, disabled, transport) is an error, so the harness
+// falls through to llama and records the hop.
+type HandsModel struct {
+	client *models.Client
+	status *statusCache
+}
+
+func (h *HandsModel) Name() string    { return "hands" }
+func (h *HandsModel) Info() ModelInfo { return ModelInfo{} }
+
+// Ready reads the daemon registry. A daemon that does not mount HANDS has no "hands"
+// row, so HANDS is reported not ready and the harness skips it.
+func (h *HandsModel) Ready(ctx context.Context) Readiness {
+	return h.status.readiness(ctx, "hands")
+}
+
+func (h *HandsModel) Do(ctx context.Context, t Task) (Result, error) {
+	if t.Kind != KindServerTask {
+		return Result{}, fmt.Errorf("hands does not take %q tasks", t.Kind)
+	}
+	in, ok := llamaInputOf(t.Input)
+	if !ok {
+		return Result{}, fmt.Errorf("hands needs a prompt, got %T", t.Input)
+	}
+	prompt := in.Prompt
+	if in.System != "" {
+		prompt = "CONTEXT:\n" + in.System + "\n\nTASK:\n" + in.Prompt
+	}
+	req := models.HandsGenerateRequest{Prompt: prompt}
+	if in.MaxTokens > 0 {
+		req.N = in.MaxTokens
+	}
+	out, err := h.client.HandsGenerate(ctx, req)
+	if err != nil {
+		return Result{}, fmt.Errorf("hands: model unavailable: %w", err)
+	}
+	// An empty or whitespace-only 200 is not an answer. It fails the hop the same way an
+	// absent answer does (HEART's abstain-with-no-text is ErrNotReady too), so the harness
+	// falls through to llama and records the hands hop.
+	if strings.TrimSpace(out.Text) == "" {
+		return Result{}, fmt.Errorf("hands: model unavailable: empty answer: %w", models.ErrNotReady)
+	}
+	row, _ := h.status.get(ctx, "hands")
+	return Result{Text: out.Text, Model: "hands", Version: row.Version}, nil
 }
 
 // ---- HASHER ---------------------------------------------------------------

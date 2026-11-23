@@ -22,30 +22,35 @@ func fakeLookup(have map[string]string, asked *[]string) func(string) (string, e
 	}
 }
 
-func TestTrainerLookupPrefersCurrentName(t *testing.T) {
+func TestTrainerLookupResolvesNewName(t *testing.T) {
 	var asked []string
 	lookup := fakeLookup(map[string]string{
 		"heart-decision-trainer": "/bin/heart-decision-trainer",
-		"head-trainer":           "/bin/head-trainer",
 	}, &asked)
 	got, err := trainerBinaryPath(lookup)
 	if err != nil || got != "/bin/heart-decision-trainer" {
-		t.Fatalf("got %q, %v; want the current name", got, err)
+		t.Fatalf("got %q, %v; want the heart-decision-trainer binary", got, err)
 	}
 	if len(asked) != 1 || asked[0] != "heart-decision-trainer" {
-		t.Fatalf("asked %v; the legacy name must not be tried when the current one exists", asked)
+		t.Fatalf("asked %v; want exactly [heart-decision-trainer]", asked)
 	}
 }
 
-func TestTrainerLookupFallsBackToLegacyName(t *testing.T) {
+// TestTrainerLookupDoesNotLookUpLegacyName pins the removal of the fallback: a
+// legacy head-trainer binary present in the embed is ignored, and the only name
+// ever asked for is the current one.
+func TestTrainerLookupDoesNotLookUpLegacyName(t *testing.T) {
 	var asked []string
 	lookup := fakeLookup(map[string]string{"head-trainer": "/bin/head-trainer"}, &asked)
 	got, err := trainerBinaryPath(lookup)
-	if err != nil || got != "/bin/head-trainer" {
-		t.Fatalf("got %q, %v; want the legacy binary", got, err)
+	if err == nil {
+		t.Fatalf("got %q; want an error: the legacy head-trainer must not resolve", got)
 	}
-	if len(asked) != 2 || asked[0] != "heart-decision-trainer" || asked[1] != "head-trainer" {
-		t.Fatalf("asked %v; want current then legacy", asked)
+	if got != "" {
+		t.Fatalf("got path %q with an error; want empty", got)
+	}
+	if len(asked) != 1 || asked[0] != "heart-decision-trainer" {
+		t.Fatalf("asked %v; want exactly [heart-decision-trainer] and never head-trainer", asked)
 	}
 }
 

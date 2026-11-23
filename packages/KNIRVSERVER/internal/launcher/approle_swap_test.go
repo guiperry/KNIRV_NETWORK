@@ -3,7 +3,6 @@ package launcher
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -100,7 +99,6 @@ func TestLauncherSwapChildToActive(t *testing.T) {
 	if fb.authTok != "tok-active" {
 		t.Fatalf("revoke must be authorized by the new active token, got auth=%q", fb.authTok)
 	}
-	fmt.Sprint(fb)
 }
 
 // TestLauncherPromoteChildToActive exercises the spec 8.6 failover/promotion transition

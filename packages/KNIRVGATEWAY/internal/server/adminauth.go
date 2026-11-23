@@ -45,6 +45,11 @@ func adminJWTSecret() string {
 // only ever accepts "admin".
 func requireAdminJWT(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !gatewayAdminMethodAllowed(r.Method) {
+			w.Header().Set("Allow", "GET, HEAD, POST, OPTIONS")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		secret := adminJWTSecret()
 		if secret == "" {
 			http.Error(w, `{"error":"admin auth not configured"}`, http.StatusServiceUnavailable)
@@ -65,13 +70,13 @@ func requireAdminJWT(next http.HandlerFunc) http.HandlerFunc {
 				return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 			}
 			return []byte(secret), nil
-		})
+		}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
 		if err != nil || !token.Valid {
 			http.Error(w, `{"error":"invalid or expired token"}`, http.StatusUnauthorized)
 			return
 		}
 
-		if !strings.EqualFold(claims.Role, "admin") {
+		if claims.Role != "admin" {
 			http.Error(w, `{"error":"admin role required"}`, http.StatusForbidden)
 			return
 		}

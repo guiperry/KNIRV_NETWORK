@@ -55,6 +55,10 @@ type Oracle struct {
 	state          *ledger.State
 	stateRoot      string
 	ledgerDegraded bool
+	// ledgerBroken is set when the separate leaf-hash list disagrees with the
+	// state log at startup, or the log has failed a write. It is reported in
+	// /oracle/v3/status and is never repaired automatically.
+	ledgerBroken bool
 
 	// Replication source: head production and the ranges standbys pull.
 	replication *ReplicationSource
@@ -428,6 +432,14 @@ func NewOracle(config *OracleConfig, logger *zap.Logger) (*Oracle, error) {
 		return nil, fmt.Errorf("failed to load checkpoint state: %w", err)
 	}
 	oracle.checkpoint = cs
+	// The Oracle is instantiated only by a root-key-bearing KNIRVSERVER. Seed
+	// that trusted identity as the root authority operator before any local
+	// authority chain can register. This is the server-side half of the root's
+	// zero-bond exemption; untrusted registration requests cannot choose Kind.
+	if err := bootstrapRootAuthorityOperator(cs.registry, config.OwnerPrivateKey); err != nil {
+		cancel()
+		return nil, fmt.Errorf("bootstrap root authority operator: %w", err)
+	}
 	// checkpoint_store.go's mmr_leaf_log.json (loaded into cs.mmr above) is the
 	// single persisted copy of the audit MMR — the consensus app's AppHash is
 	// just a view over this same object from here on (see SetAuditMMR and
@@ -514,6 +526,24 @@ func NewOracle(config *OracleConfig, logger *zap.Logger) (*Oracle, error) {
 	)
 
 	return oracle, nil
+}
+
+func bootstrapRootAuthorityOperator(reg *registry.Registry, privateKeyHex string) error {
+	if strings.TrimSpace(privateKeyHex) == "" {
+		return nil
+	}
+	key, err := hex.DecodeString(strip0x(privateKeyHex))
+	if err != nil {
+		return fmt.Errorf("decode owner private key: %w", err)
+	}
+	signer, err := knirvsigning.NewLocalSigner(key)
+	if err != nil {
+		return fmt.Errorf("root signer: %w", err)
+	}
+	address := signer.Address()
+	return reg.SetOperator(registry.OperatorEntry{
+		Address: address, Kind: "root", LongTermPub: signer.PublicKey(), Scopes: []string{address},
+	})
 }
 
 // SubmitRollup admits a rollup batch. The submitting chain must be
@@ -1124,6 +1154,14 @@ func (o *Oracle) initLedger() error {
 	if err != nil {
 		return err
 	}
+	// The separate leaf-hash list must match the state log. A mismatch marks the
+	// ledger broken and degraded; it does not stop the node and is not repaired.
+	if err := lg.VerifyLeafList(); err != nil {
+		o.ledgerBroken = true
+		o.ledgerDegraded = true
+		o.logger.Warn("Ledger leaf-hash list disagrees with the state log; ledger marked broken",
+			zap.Error(err))
+	}
 
 	if lg.Len() == 0 {
 		genesis := ledger.Genesis{
@@ -1322,10 +1360,13 @@ func (o *Oracle) GetStatus() map[string]interface{} {
 			replicaStatus.HeadSeq = head.Head.Seq
 		}
 	}
+	// A broken state log is always degraded (PI R2 fix 1): the node reports both flags.
+	ledgerBroken := o.ledgerBroken || (o.ledger != nil && o.ledger.Broken())
 	return map[string]interface{}{
 		"state_log_size":  logSize,
 		"state_root":      o.stateRoot,
-		"ledger_degraded": o.ledgerDegraded,
+		"ledger_degraded": o.ledgerDegraded || ledgerBroken,
+		"ledger_broken":   ledgerBroken,
 		"chain_id":        o.config.ChainID,
 		"network_id":      o.config.NetworkID,
 		"mode":            o.Mode(),

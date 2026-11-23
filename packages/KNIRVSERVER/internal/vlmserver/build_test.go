@@ -40,7 +40,7 @@ func TestEnsureBuildReusesPrebuiltCUDAWithoutNVCC(t *testing.T) {
 	out := BinDirFor(dir, spec)
 	os.MkdirAll(out, 0o755)
 	os.WriteFile(filepath.Join(out, "llama-server"), []byte("x"), 0o755)
-	rec := `{"variant":"cuda-sm86","commit":"` + LlamaCppCommit + `","cmake_args":["-DGGML_CUDA=ON","-DCMAKE_CUDA_ARCHITECTURES=86"]}`
+	rec := `{"variant":"cuda-sm86","commit":"` + LlamaCppCommit + `","cmake_args":["-DGGML_CUDA=ON","-DCMAKE_CUDA_ARCHITECTURES=86"],"recipe":"` + buildRecipe + `"}`
 	os.WriteFile(filepath.Join(out, "knirv-build.json"), []byte(rec), 0o644)
 	got, err := EnsureBuild(context.Background(), dir, spec, nil)
 	if err != nil || got != out {
@@ -61,6 +61,28 @@ func TestChooseBuildWithoutComputeCapIsCPU(t *testing.T) {
 	h := Host{GPUName: "old driver", VRAMTotal: 4096 * mib}
 	if spec := ChooseBuild(h, "/usr/local/cuda/bin/nvcc"); spec.CUDA {
 		t.Fatal("a GPU whose compute capability is unknown must not get a CUDA build")
+	}
+}
+
+func TestChooseCPUDoesNotRetryCUDAAfterCUDAFailure(t *testing.T) {
+	h := Host{GPUName: "NVIDIA GeForce RTX 3060", GPUComputeCap: "8.6", VRAMTotal: 12288 * mib, HasAVX2: true}
+	spec := ChooseCPU(h)
+	if spec.CUDA || spec.Variant != "cpu-native" {
+		t.Fatalf("CPU fallback = %+v, want cpu-native without CUDA", spec)
+	}
+}
+
+func TestBuildJobsAllowsOperatorOverride(t *testing.T) {
+	t.Setenv("KNIRV_VLM_BUILD_JOBS", "1")
+	if got := buildJobs(BuildSpec{CUDA: true}); got != 1 {
+		t.Fatalf("override jobs=%d, want 1", got)
+	}
+}
+
+func TestCommonCMakeArgsDisableUnusedRuntimeUI(t *testing.T) {
+	args := strings.Join(commonCMakeArgs, " ")
+	if !strings.Contains(args, "-DLLAMA_BUILD_UI=OFF") || !strings.Contains(args, "-DLLAMA_USE_PREBUILT_UI=OFF") || !strings.Contains(args, "-DGGML_CCACHE=OFF") {
+		t.Fatalf("VLM CMake arguments must disable runtime UI provisioning and ccache probing: %q", args)
 	}
 }
 
@@ -87,7 +109,7 @@ func TestHasBuildReusesOnlyAMatchingRecord(t *testing.T) {
 		t.Fatal("no binary yet: must not be reused")
 	}
 	os.WriteFile(filepath.Join(out, "llama-server"), []byte("x"), 0o755)
-	rec := `{"variant":"cpu-native","commit":"` + LlamaCppCommit + `","cmake_args":["-DGGML_NATIVE=ON"]}`
+	rec := `{"variant":"cpu-native","commit":"` + LlamaCppCommit + `","cmake_args":["-DGGML_NATIVE=ON"],"recipe":"` + buildRecipe + `"}`
 	os.WriteFile(filepath.Join(out, "knirv-build.json"), []byte(rec), 0o644)
 	if !hasBuild(dir, spec) {
 		t.Fatal("matching build must be reused")
@@ -96,6 +118,12 @@ func TestHasBuildReusesOnlyAMatchingRecord(t *testing.T) {
 	os.WriteFile(filepath.Join(out, "knirv-build.json"), []byte(stale), 0o644)
 	if hasBuild(dir, spec) {
 		t.Fatal("a build from another commit must not be reused")
+	}
+	os.WriteFile(filepath.Join(out, "knirv-build.json"), []byte(rec), 0o644)
+	staleRecipe := strings.Replace(rec, buildRecipe, "v1", 1)
+	os.WriteFile(filepath.Join(out, "knirv-build.json"), []byte(staleRecipe), 0o644)
+	if hasBuild(dir, spec) {
+		t.Fatal("a build from an older recipe must not be reused")
 	}
 }
 

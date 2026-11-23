@@ -64,7 +64,29 @@ type QuarantineReport struct {
 	DuplicatesByHash map[string]int `json:"duplicates_by_hash"`
 }
 
-var secretPatterns = []*regexp.Regexp{regexp.MustCompile(`AKIA[0-9A-Z]{16}`), regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{36}`), regexp.MustCompile(`github_pat_[A-Za-z0-9_]{82}`), regexp.MustCompile(`(?i)-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----`), regexp.MustCompile(`(?i)(?:password|passwd|token|secret|api[_-]?key)\s*[=:]\s*[^\s]{8,}`), regexp.MustCompile(`(?i)(?:postgres|mysql|mongodb|redis)://[^\s]{10,}`)}
+// keywordBreak matches the break inside a keyword: one or more newlines or tabs,
+// with optional spaces around them ("pass\n\nword", "pass\tword", "pass \n word").
+// A plain space on its own is not a break (owner decision Q139), so "api key:"
+// with a single space is not matched. The whole break is optional, so an
+// unbroken keyword ("password", "apikey") still matches.
+const keywordBreak = `(?:[ \t\r\n]*[\r\n\t][ \t\r\n]*)?`
+
+// spacedWord matches word with a keyword break allowed between its letters.
+func spacedWord(word string) string {
+	letters := make([]string, 0, len(word))
+	for _, r := range word {
+		letters = append(letters, regexp.QuoteMeta(string(r)))
+	}
+	return strings.Join(letters, keywordBreak)
+}
+
+// keywordValuePattern matches a secret keyword, a separator and an 8+ character
+// value. The keyword may be broken by a newline or tab, and "api" and "key" may
+// also be joined by "_" or "-". Bare values with no keyword are not matched here:
+// that is a known gap, decided by the owner (Q117).
+var keywordValuePattern = `(?i)(?:` + spacedWord("password") + `|` + spacedWord("passwd") + `|` + spacedWord("token") + `|` + spacedWord("secret") + `|` + spacedWord("api") + keywordBreak + `[_-]?` + keywordBreak + spacedWord("key") + `)\s*[=:]\s*[^\s]{8,}`
+
+var secretPatterns = []*regexp.Regexp{regexp.MustCompile(`AKIA[0-9A-Z]{16}`), regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{36}`), regexp.MustCompile(`github_pat_[A-Za-z0-9_]{82}`), regexp.MustCompile(`(?i)-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----`), regexp.MustCompile(keywordValuePattern), regexp.MustCompile(`(?i)(?:postgres|mysql|mongodb|redis)://[^\s]{10,}`)}
 
 func redactString(s string) string {
 	for _, p := range secretPatterns {

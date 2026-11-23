@@ -413,6 +413,27 @@ func (s *NRVStorage) GetReader(collection string) (*NRVReader, error) {
 	return s.getOrCreateReader(collection)
 }
 
+// AppendFrameWithPayload writes one signed frame with a payload section to the
+// collection through its NRVWriter (see NRVWriter.AppendFrameWithPayload). It
+// shares the writer the frame ticker uses, so both write in order.
+func (s *NRVStorage) AppendFrameWithPayload(
+	collection string,
+	frameID string,
+	bracketBuf []byte,
+	payload nrv.FramePayload,
+	bracketIndex []nrv.BracketMeta,
+	thermo nrv.ThermoAtmosphere,
+	ling nrv.LinguisticMapping,
+) error {
+	s.mu.Lock()
+	w, err := s.getOrCreateWriterLocked(collection)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return w.AppendFrameWithPayload(frameID, bracketBuf, payload, bracketIndex, thermo, ling)
+}
+
 func (s *NRVStorage) Put(ctx context.Context, key string, value []byte) error {
 	return s.fileStore.Put(ctx, key, value)
 }

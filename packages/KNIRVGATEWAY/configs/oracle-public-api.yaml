@@ -406,7 +406,9 @@ paths:
       tags:
         - mcp
       summary: Prepare capability registration
-      description: Prepare data for MCP capability registration
+      description: Prepare data for MCP capability registration. Requires admin JWT (no token returns 401, non-admin returns 403).
+      security:
+        - adminBearer: []
       responses:
         '200':
           description: Registration prepared
@@ -416,7 +418,9 @@ paths:
       tags:
         - mcp
       summary: Invoke capability
-      description: Invoke an existing MCP capability
+      description: Invoke an existing MCP capability. Requires admin JWT (no token returns 401, non-admin returns 403).
+      security:
+        - adminBearer: []
       responses:
         '202':
           description: Capability invocation accepted
@@ -594,6 +598,12 @@ paths:
           description: Platform health
 
 components:
+  securitySchemes:
+    adminBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Admin role required. Issued by the gateway or backend login. No token returns 401; a non-admin token returns 403.
   schemas:
     NetworkConfig:
       type: object

@@ -45,6 +45,35 @@ pub const PURPOSE_BOND_RELEASE: &str = "bond-release";
 pub const AUTHORITY_DOMAIN: &str = "knirv.authority";
 pub const PURPOSE_BOOTNODE_ENROLL: &str = "bootnode-enroll";
 
+/// Chain domain and purposes (U12). Checkpoints and service messages from the
+/// KNIRVCHAIN validation chain, and block-proposer signatures. Reserved here so
+/// every Go and TypeScript signer uses the same spelling.
+pub const CHAIN_DOMAIN: &str = "knirv.chain";
+pub const PURPOSE_CHAIN_CHECKPOINT: &str = "chain-checkpoint";
+pub const PURPOSE_SERVICE_MESSAGE: &str = "service-message";
+pub const PURPOSE_BLOCK_PROPOSER: &str = "block-proposer";
+/// Live on the KNIRV CLI bond enrollment path (`chain-registration` under CHAIN_DOMAIN).
+pub const PURPOSE_CHAIN_REGISTRATION: &str = "chain-registration";
+
+/// Oracle domain and purposes (U12). NRN mint authorisations signed by the oracle.
+pub const ORACLE_DOMAIN: &str = "knirv.oracle";
+pub const PURPOSE_ORACLE_MINT: &str = "oracle-mint";
+/// Live purposes under ORACLE_DOMAIN in the CLI, the wallet extension and backend_server.
+pub const PURPOSE_ORACLE_TRANSFER: &str = "oracle-transfer";
+pub const PURPOSE_ORACLE_BURN: &str = "oracle-burn";
+pub const PURPOSE_WALLET_REGISTRATION: &str = "wallet-registration";
+pub const PURPOSE_VERIFIER_ATTESTATION: &str = "verifier-attestation";
+
+/// Every reserved (domain, purposes) pair. The Go and TypeScript tables mirror it.
+pub const RESERVED_DOMAIN_PURPOSES: &[(&str, &[&str])] = &[
+    (CONTROLLER_DOMAIN, &["relay-request", "relay-response", "wasm-publication", "wasm-assignment", "wasm-download-grant"]),
+    (SCENES_DOMAIN, &[PURPOSE_SCENE_MANIFEST]),
+    (REGISTRY_DOMAIN, &[PURPOSE_ROOT_TX_CHAIN_RECORD, PURPOSE_BOND_HOLD, PURPOSE_BOND_RELEASE]),
+    (AUTHORITY_DOMAIN, &[PURPOSE_BOOTNODE_ENROLL]),
+    (CHAIN_DOMAIN, &[PURPOSE_CHAIN_CHECKPOINT, PURPOSE_SERVICE_MESSAGE, PURPOSE_BLOCK_PROPOSER, PURPOSE_CHAIN_REGISTRATION]),
+    (ORACLE_DOMAIN, &[PURPOSE_ORACLE_MINT, PURPOSE_ORACLE_TRANSFER, PURPOSE_ORACLE_BURN, PURPOSE_WALLET_REGISTRATION, PURPOSE_VERIFIER_ATTESTATION]),
+];
+
 /// Maximum allowed lifetime of a published root tx-chain registry record. Records
 /// whose `expires_at_unix - issued_at_unix` exceeds this are rejected by the core
 /// verifier, bounding how long a compromised/stale root record can be served.
@@ -837,6 +866,18 @@ pub fn sign_message_envelope(
         address: knirv_address(public)?,
     })
 }
+/// Generate a fresh secp256k1 private key from the thread RNG (the same entropy
+/// source `crypto.rs` uses). The scalar is non-zero and below the group order.
+/// Returns the 32-byte big-endian scalar in a zeroize-on-drop buffer (the `zeroize`
+/// crate is reached through the `k256` re-export, so no new dependency is added).
+pub fn generate_secp256k1_private_key() -> k256::elliptic_curve::zeroize::Zeroizing<[u8; 32]> {
+    use k256::elliptic_curve::zeroize::Zeroizing;
+    let key = SigningKey::random(&mut rand::thread_rng());
+    let mut out = Zeroizing::new([0u8; 32]);
+    out.copy_from_slice(&key.to_bytes());
+    out
+}
+
 /// Why a signed message failed `check_message`. `verify_message` reports these as
 /// `Error::Validation`; the boot-node enrollment verifier maps them to its own stable
 /// failure codes. Both run the same checks in the same order.
@@ -2004,6 +2045,12 @@ fn verify_digest(public_key: &[u8], signature: &[u8], digest: &[u8]) -> Result<(
     .map_err(|e| Error::Crypto(e.to_string()))?;
     let sig = k256::ecdsa::Signature::from_bytes(signature.into())
         .map_err(|e| Error::Crypto(e.to_string()))?;
+    // Low-S only (U12): a high-S twin (s' = n - s) is a second valid encoding of the
+    // same signature. Reject it explicitly instead of relying on the verifier's own
+    // behaviour. `normalize_s` returns Some exactly when s > n/2.
+    if sig.normalize_s().is_some() {
+        return Err(Error::Validation("signature s must be low-S (s <= n/2)".into()));
+    }
     verifying_key
         .verify_prehash(digest, &sig)
         .map_err(|_| Error::Validation("signature verification failed".into()))?;
@@ -2459,6 +2506,102 @@ mod tests {
         assert_eq!(parsed.expires_at_unix, 2000);
         assert_eq!(parsed.payload, vec![1, 2, 3]);
     }
+
+    /// The reserved table is the single list the Go and TS mirrors must match.
+    #[test]
+    fn reserved_domains_table_pins_u12_additions() {
+        let lookup = |domain: &str| {
+            RESERVED_DOMAIN_PURPOSES
+                .iter()
+                .find(|(d, _)| *d == domain)
+                .map(|(_, p)| p.to_vec())
+        };
+        assert_eq!(CHAIN_DOMAIN, "knirv.chain");
+        assert_eq!(ORACLE_DOMAIN, "knirv.oracle");
+        assert_eq!(
+            lookup("knirv.chain").unwrap(),
+            vec!["chain-checkpoint", "service-message", "block-proposer", "chain-registration"]
+        );
+        assert_eq!(
+            lookup("knirv.oracle").unwrap(),
+            vec!["oracle-mint", "oracle-transfer", "oracle-burn", "wallet-registration", "verifier-attestation"]
+        );
+        // Existing reservations are unchanged.
+        assert_eq!(lookup("knirv.registry").unwrap().len(), 3);
+        assert_eq!(RESERVED_DOMAIN_PURPOSES.len(), 6);
+    }
+
+    /// Build the high-S twin (s' = n - s) of a signature and check the verifier
+    /// rejects it while the low-S original verifies.
+    #[test]
+    fn high_s_twin_is_rejected_and_low_s_verifies() {
+        use k256::ecdsa::Signature;
+        let key = test_key();
+        let env = MessageEnvelope {
+            schema_version: Some(MESSAGE_SCHEMA_VERSION.into()),
+            domain: "knirv.chain".into(),
+            purpose: "block-proposer".into(),
+            chain_id: "knirvchain".into(),
+            nonce: "lows-test".into(),
+            issued_at_unix: 1000,
+            expires_at_unix: 2000,
+            payload: Some(vec![7u8; 32]),
+        };
+        let low = sign_message_envelope(&key, &env).unwrap();
+        let low_sig = Signature::from_slice(&BASE64.decode(&low.signature).unwrap()).unwrap();
+        assert!(low_sig.normalize_s().is_none(), "signer output must be low-S");
+
+        let (r, s) = low_sig.split_scalars();
+        let high = Signature::from_scalars(r, -*s.as_ref()).unwrap();
+        assert!(high.normalize_s().is_some(), "twin must be high-S");
+
+        let mut high_signed = low.clone();
+        high_signed.signature = BASE64.encode(high.to_bytes());
+        let err = verify_message(&high_signed, "knirv.chain", "block-proposer", "knirvchain", "lows-test", 1500)
+            .unwrap_err();
+        assert!(err.to_string().contains("signature"), "got: {err}");
+        assert!(verify_message(&low, "knirv.chain", "block-proposer", "knirvchain", "lows-test", 1500).is_ok());
+    }
+
+    /// Keys from the generator are valid, distinct, and round-trip through signing.
+    #[test]
+    fn generated_key_is_valid_and_signs() {
+        let a = generate_secp256k1_private_key();
+        let b = generate_secp256k1_private_key();
+        assert_ne!(*a, *b);
+        assert_ne!(*a, [0u8; 32]);
+        let env = MessageEnvelope {
+            schema_version: Some(MESSAGE_SCHEMA_VERSION.into()),
+            domain: "knirv.oracle".into(),
+            purpose: "oracle-mint".into(),
+            chain_id: "knirvchain".into(),
+            nonce: "keygen-test".into(),
+            issued_at_unix: 1000,
+            expires_at_unix: 2000,
+            payload: None,
+        };
+        let signed = sign_message_envelope(&a, &env).unwrap();
+        verify_message(&signed, "knirv.oracle", "oracle-mint", "knirvchain", "keygen-test", 1500).unwrap();
+    }
+    /// The `keys.generate_secp256k1` dispatch line returns a 32-byte scalar that
+    /// `signing.public_key` turns into a 33-byte compressed public key.
+    #[test]
+    fn keys_generate_op_is_wired() {
+        let out = crate::bindings::local_operation("keys.generate_secp256k1", &json!({}))
+            .expect("keys.generate_secp256k1 is dispatched")
+            .expect("keys.generate_secp256k1 succeeds");
+        let secret_b64 = out["private_key_base64"].as_str().expect("private_key_base64").to_string();
+        assert_eq!(BASE64.decode(&secret_b64).unwrap().len(), 32);
+        let public = crate::bindings::local_operation(
+            "signing.public_key",
+            &json!({ "private_key_base64": secret_b64 }),
+        )
+        .expect("signing.public_key is dispatched")
+        .expect("signing.public_key succeeds");
+        let pk = BASE64.decode(public["public_key_base64"].as_str().unwrap()).unwrap();
+        assert_eq!(pk.len(), 33);
+    }
+
     #[test]
     fn relay_envelope_round_trip() {
         let env = RelayEnvelope {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -115,6 +116,10 @@ type segMeta struct {
 	Tiers   map[Tier]int `json:"tiers"`
 	Root    string       `json:"merkle_root"`
 	Created string       `json:"created"`
+	// MergedFrom names every segment directory (seg-N) this merged segment replaced,
+	// including the sources of its own sources. It is the only record that a merge
+	// happened: Open drops a segment only when a loaded segment names it here.
+	MergedFrom []string `json:"merged_from,omitempty"`
 }
 
 func (m segMeta) roots() []string {
@@ -153,6 +158,13 @@ type Index struct {
 	witnessDone   chan struct{}
 
 	searches, withHits atomic.Uint64
+
+	// tornTails counts unfinished final appends that Open cut from docs.jsonl.
+	tornTails int
+
+	// segHigh is the highest seg-N number on disk, complete or not, or one this process
+	// has issued. New segments are numbered above it (nextSegName).
+	segHigh int
 }
 
 // Open opens or creates an index. embedderID is pinned in a new index's header; an
@@ -167,7 +179,9 @@ func Open(dir, embedderID string) (*Index, error) {
 		return nil, err
 	}
 	ix := &Index{dir: dir, store: st, seen: map[string]bool{}, ontVer: map[string]string{}, leafIdx: map[string]leafRef{}}
-	ix.loadOntologyVersions()
+	if err := ix.loadOntologyVersions(); err != nil {
+		return nil, err
+	}
 	// Prefer the disk-backed span-to-batch map; fall back to re-parsing every
 	// batch file for older indexes that predate it.
 	if !ix.loadLeafIndex() {
@@ -191,7 +205,7 @@ func Open(dir, embedderID string) (*Index, error) {
 		ix.header = Header{KeyVersion: KeyVersion, EmbedderID: embedderID, ChunkWords: DefaultChunkWords,
 			ChunkOverlap: DefaultChunkOverlap, Created: time.Now().UTC().Format(time.RFC3339)}
 		b, _ := json.MarshalIndent(ix.header, "", " ")
-		if err := writeFileSync(hp, b); err != nil {
+		if err := writeFileAtomic(hp, b); err != nil {
 			return nil, err
 		}
 	} else {
@@ -199,28 +213,93 @@ func Open(dir, embedderID string) (*Index, error) {
 	}
 	names, _ := filepath.Glob(filepath.Join(dir, "segments", "seg-*"))
 	sort.Strings(names)
+	// Numbers come from every directory on disk, not only the loadable ones, so the name
+	// of a skipped or torn directory is never handed out again.
+	ix.segHigh = maxSegNumber(names)
+	var loaded []*segment
+	var metas []segMeta
 	for _, n := range names {
 		s, err := openSegment(n)
 		if err != nil {
-			continue // half-written build: ignored
+			log.Printf("evidence: ignored segment %s: it did not open (half-written build?): %v", filepath.Base(n), err)
+			continue
 		}
-		ix.segs = append(ix.segs, s)
+		loaded = append(loaded, s)
 		var m segMeta
 		if b, err := os.ReadFile(filepath.Join(n, "meta.json")); err == nil {
 			_ = json.Unmarshal(b, &m)
 		}
-		ix.metas = append(ix.metas, m)
+		metas = append(metas, m)
 	}
-	err = readLines(filepath.Join(dir, "docs.jsonl"), func(b []byte) error {
+	// A compaction that crashed after its merged segment was durable, but before the
+	// sources were retired, leaves both on disk. A source is dropped from memory only
+	// when a loaded segment names it in merged_from. Its directory is kept, not deleted,
+	// and every drop is logged once per Open.
+	loadedNames := make([]string, len(loaded))
+	mergedFrom := make([][]string, len(loaded))
+	for i, s := range loaded {
+		loadedNames[i] = s.name
+		mergedFrom[i] = metas[i].MergedFrom
+	}
+	dropped := mergedIntoBy(loadedNames, mergedFrom)
+	for i, s := range loaded {
+		if into, ok := dropped[s.name]; ok {
+			log.Printf("evidence: dropped segment %s from memory: merged into %s by an earlier compaction; directory kept on disk", s.name, into)
+			s.close()
+			continue
+		}
+		ix.segs = append(ix.segs, s)
+		ix.metas = append(ix.metas, metas[i])
+	}
+	// Upgrade rule. A merged segment written before merged_from existed has no record,
+	// so its sources are not dropped and are counted twice if a crash left them behind.
+	// Such pairs are not hidden: each kept segment whose roots are a proper subset of
+	// another kept segment's roots is logged here, for an operator to check and repair.
+	kept := make([][]string, len(ix.metas))
+	for i, m := range ix.metas {
+		kept[i] = m.roots()
+	}
+	for i, cand := range supersededSegments(kept) {
+		if cand {
+			log.Printf("evidence: segment %s has roots that are a proper subset of another loaded segment's roots and no merged_from record; it is loaded and counted, not dropped (check for duplicate documents)", ix.segs[i].name)
+		}
+	}
+	// docs.jsonl fails closed: a bad line that is not the final unfinished append is
+	// corruption, and dropping it silently would let a document be ingested twice.
+	docsPath := filepath.Join(dir, "docs.jsonl")
+	tornDocs := false
+	err = readLinesStrict(docsPath, func(b []byte, terminated bool) error {
 		var r struct {
 			Key string `json:"key"`
 		}
-		if json.Unmarshal(b, &r) == nil {
-			ix.seen[r.Key] = true
+		if jerr := json.Unmarshal(b, &r); jerr != nil || r.Key == "" {
+			if !terminated {
+				tornDocs = true // a torn final append: cut below and counted
+				return nil
+			}
+			return errors.New("not a registry record")
 		}
+		ix.seen[r.Key] = true
 		return nil
 	})
-	return ix, err
+	if err != nil {
+		return nil, fmt.Errorf("evidence: cannot open %s: %w", docsPath, err)
+	}
+	if tornDocs {
+		df, err := os.OpenFile(docsPath, os.O_RDWR, 0)
+		if err != nil {
+			return nil, fmt.Errorf("evidence: cannot repair torn tail of %s: %w", docsPath, err)
+		}
+		cut, err := cutTornTail(df)
+		df.Close()
+		if err != nil {
+			return nil, fmt.Errorf("evidence: cannot repair torn tail of %s: %w", docsPath, err)
+		}
+		if cut {
+			ix.tornTails++
+		}
+	}
+	return ix, nil
 }
 
 // Close stops the witness scheduler (if running) and releases the segment files.
@@ -277,6 +356,7 @@ func (ix *Index) Ingest(b Batch) (BatchResult, error) {
 	var ledgerDocs []map[string]any
 	df := map[string]int{}
 	newSeen := map[string]bool{}
+	snapDirs := map[string]bool{}
 
 	for _, d := range b.Docs {
 		if len(d.Text) > MaxDocBytes {
@@ -290,7 +370,7 @@ func (ix *Index) Ingest(b Batch) (BatchResult, error) {
 		}
 		var units []unit
 		if norm != "" {
-			snap, err := ix.store.Put([]byte(norm))
+			snap, err := ix.store.putDeferred([]byte(norm), snapDirs)
 			if err != nil {
 				return res, err
 			}
@@ -302,7 +382,7 @@ func (ix *Index) Ingest(b Batch) (BatchResult, error) {
 				continue
 			}
 			ft := NormalizeText(f.Subject + " — " + f.Property + ": " + f.Value)
-			snap, err := ix.store.Put([]byte(ft))
+			snap, err := ix.store.putDeferred([]byte(ft), snapDirs)
 			if err != nil {
 				return res, err
 			}
@@ -343,6 +423,11 @@ func (ix *Index) Ingest(b Batch) (BatchResult, error) {
 			}
 		}
 	}
+	// Group commit for the snapshots written in the loop above: each directory they landed
+	// in is made durable once, here, before any segment or ledger line below can cite them.
+	if err := syncDirs(snapDirs); err != nil {
+		return res, err
+	}
 	if len(spans) == 0 {
 		res.IndexVer = ix.versionLocked()
 		return res, nil
@@ -380,12 +465,12 @@ func (ix *Index) Ingest(b Batch) (BatchResult, error) {
 	batchID := batchIDOf(ids)
 	segName := ix.nextSegName()
 	segDir := filepath.Join(ix.dir, "segments", segName)
-	if err := os.MkdirAll(segDir, 0o750); err != nil {
+	if err := prepareSegDir(segDir); err != nil {
 		return res, err
 	}
 	meta := segMeta{Roots: []string{root.String()}, BatchID: batchID, Spans: len(recs), Tiers: tiers, Root: root.String(), Created: time.Now().UTC().Format(time.RFC3339)}
 	mb, _ := json.Marshal(meta)
-	if err := writeFileSync(filepath.Join(segDir, "meta.json"), mb); err != nil {
+	if err := writeFileAtomic(filepath.Join(segDir, "meta.json"), mb); err != nil {
 		return res, err
 	}
 	leaves := make([]string, len(ids))
@@ -433,18 +518,21 @@ func batchIDOf(ids []Digest) string {
 }
 
 func (ix *Index) appendRegistry(keys map[string]bool) error {
-	f, err := os.OpenFile(filepath.Join(ix.dir, "docs.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640)
+	f, err := os.OpenFile(filepath.Join(ix.dir, "docs.jsonl"), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o640)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	for k := range keys {
 		line, _ := json.Marshal(map[string]string{"key": k})
-		if _, err := f.Write(append(line, '\n')); err != nil {
+		if err := appendLineTo(f, line); err != nil {
 			return err
 		}
 	}
-	return f.Sync()
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	return syncDir(ix.dir) // a newly created docs.jsonl needs its entry durable too
 }
 
 func appendJSONL(path string, v any) error {
@@ -452,15 +540,18 @@ func appendJSONL(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o640)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if _, err := f.Write(append(b, '\n')); err != nil {
+	if err := appendLineTo(f, b); err != nil {
 		return err
 	}
-	return f.Sync()
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path)) // a newly created ledger needs its entry durable too
 }
 
 // versionLocked names the index by what it contains: the sorted Merkle roots of its
@@ -555,6 +646,7 @@ func (ix *Index) Search(c Claim, o Options) (Result, error) {
 		return res, nil
 	}
 	scores := map[[2]uint64]*cand{}
+	seenHit := map[hitKey]bool{}
 	for _, wk := range ClaimKeys(c) {
 		var counts []int
 		var lists [][]uint32
@@ -626,6 +718,9 @@ func (ix *Index) Search(c Claim, o Options) (Result, error) {
 		if rec.Tier == TierOntology && rec.Revision != ix.ontVer[rec.Tenant] {
 			continue // a superseded (or never-activated) ontology version
 		}
+		if !firstInTier(seenHit, rec.Tier, rec.ID) {
+			continue // same span already a hit in this tier; do not spend a rerank slot on it
+		}
 		snap, err := ParseDigest(rec.Snapshot)
 		if err != nil {
 			return res, err
@@ -675,6 +770,8 @@ type Status struct {
 	StaleSeconds int64 `json:"stale_seconds,omitempty"`
 	// Witness summarises the provenance witness queue/scheduler (Task 3.9).
 	Witness *WitnessStatus `json:"witness,omitempty"`
+	// TornTails counts unfinished final appends cut from the registry at Open.
+	TornTails int `json:"torn_tails,omitempty"`
 }
 
 // Status reports the index without reading any postings.
@@ -682,7 +779,7 @@ func (ix *Index) Status() Status {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 	st := Status{Version: ix.versionLocked(), KeyVersion: ix.header.KeyVersion, Retrieval: "lexical", Segments: len(ix.segs),
-		Tiers: map[Tier]int{}, ChunkWords: ix.header.ChunkWords, EmbedderIDs: []string{}}
+		Tiers: map[Tier]int{}, ChunkWords: ix.header.ChunkWords, EmbedderIDs: []string{}, TornTails: ix.tornTails}
 	if ix.header.EmbedderID != "" {
 		// Pinned for when vector search lands; until then every query is lexical.
 		st.EmbedderIDs = []string{ix.header.EmbedderID}
@@ -740,16 +837,11 @@ func parallel(n int, f func(i int)) {
 	wg.Wait()
 }
 
-// nextSegName is one past the highest existing number. Compaction leaves gaps, so
-// counting segments would eventually reuse a live name.
+// nextSegName issues the next segment name: one past the highest number seen on disk
+// (segHigh), including directories Open skipped. Compaction leaves gaps, so counting
+// segments would eventually reuse a live name, and a skipped directory's name must not
+// be reissued either.
 func (ix *Index) nextSegName() string {
-	max := 0
-	for _, s := range ix.segs {
-		var n int
-		fmt.Sscanf(s.name, "seg-%d", &n)
-		if n > max {
-			max = n
-		}
-	}
-	return fmt.Sprintf("seg-%06d", max+1)
+	ix.segHigh++
+	return segDirName(ix.segHigh)
 }

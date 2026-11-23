@@ -12,9 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	gproto "google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // EmbeddingProvider generates vector embeddings for text.
@@ -28,7 +25,9 @@ type LocatorSystem struct {
 	localPeerID     string
 	vectors         map[string]*ResolutionLocator
 	errorNodes      map[string]*ErrorNode
-	errorStore      ErrorNodeKV // nil: error nodes are memory-only
+	errorStore      ErrorNodeKV                  // nil: error nodes are memory-only
+	errorDedup      map[string]*errorDedupRecord // per-node originator and sightings (D5a)
+	nearMatch       NearMatchFunc                // nil until the DRQ similarity config exists
 	skillNodes      map[string]*SkillNode
 	contextNodes    map[string]*ContextNode
 	ideaNodes       map[string]*IdeaNode
@@ -166,64 +165,22 @@ func (nrv *LocatorSystem) ResolveTarget(targetHash string) ([]*ResolutionLocator
 	return localVectors, nil
 }
 
-// CreateErrorNode creates a new error node. source records where the error was
-// observed; it may be nil. A non-nil source is validated (pointers and digests
-// only) and stored on the node. The caller's value is cloned, not kept.
+// CreateErrorNode records one sighting of a failure with no DVE submitter. It
+// is SubmitErrorNode without attribution: a repeat of the same signature raises
+// failure_count, and the node is returned. source records where the error was
+// observed; it may be nil.
 func (nrv *LocatorSystem) CreateErrorNode(errorType, description string, context map[string]interface{}, severity int, source *SourceRef) (*ErrorNode, error) {
-	if err := ValidateSourceRef(source); err != nil {
-		return nil, fmt.Errorf("invalid source ref: %w", err)
-	}
-	errorID := nrv.generateErrorID(errorType, description)
-
-	errorContext, err := NewErrorContextStruct(context)
-	if err != nil {
-		return nil, fmt.Errorf("encode error context for %s: %w", errorID, err)
-	}
-
-	errorNode := &ErrorNode{
-		Id:          errorID,
+	res, err := nrv.SubmitErrorNode(ErrorSubmission{
 		ErrorType:   errorType,
 		Description: description,
-		Context:     errorContext,
-		Severity:    int32(severity),
-		Timestamp:   timestamppb.New(time.Now()),
-	}
-	if source != nil {
-		errorNode.Source = gproto.Clone(source).(*SourceRef)
-	}
-
-	// Attempt to find resolution path
-	resolutionPath, err := nrv.findResolutionPath(errorNode)
+		Context:     context,
+		Severity:    severity,
+		Source:      source,
+	})
 	if err != nil {
-		log.Printf("Warning: Could not find resolution path for error %s: %v", errorID, err)
-	} else {
-		errorNode.Resolution = resolutionPath
+		return nil, err
 	}
-
-	// Store error node, durably first when a store is set: a node that is
-	// not persisted would vanish on restart while its test suite survived.
-	nrv.errorsMutex.Lock()
-	if err := nrv.persistErrorNodeLocked(errorNode); err != nil {
-		nrv.errorsMutex.Unlock()
-		return nil, fmt.Errorf("persist error node %s: %w", errorID, err)
-	}
-	nrv.errorNodes[errorID] = errorNode
-	nrv.errorsMutex.Unlock()
-
-	// Create NRV for error resolution
-	coordinates := nrv.calculateErrorCoordinates(errorNode)
-	metadata := map[string]interface{}{
-		"node_type": "error",
-		"error_id":  errorID,
-		"severity":  severity,
-	}
-
-	_, err = nrv.CreateVector(errorID, coordinates, metadata)
-	if err != nil {
-		log.Printf("Warning: Failed to create NRV for error node: %v", err)
-	}
-
-	return errorNode, nil
+	return res.Node, nil
 }
 
 // CreateSkillNode creates a new skill node
@@ -494,10 +451,10 @@ func (nrv *LocatorSystem) generateVectorID(targetHash string, coordinates []floa
 	return hex.EncodeToString(hash[:])
 }
 
+// generateErrorID derives the ErrorNode ID from the error signature. It reads
+// no clock, so the same failure gets the same ID on every run (plan D5a.2).
 func (nrv *LocatorSystem) generateErrorID(errorType, description string) string {
-	data := fmt.Sprintf("error:%s:%s:%d", errorType, description, time.Now().UnixNano())
-	hash := sha256.Sum256([]byte(data))
-	return hex.EncodeToString(hash[:])
+	return errorNodeIDForSignature(ErrorSignature(errorType, description))
 }
 
 func (nrv *LocatorSystem) generateSkillID(skillType string, capabilities []string) string {

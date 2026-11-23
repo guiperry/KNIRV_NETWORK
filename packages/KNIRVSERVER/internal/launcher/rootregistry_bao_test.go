@@ -102,7 +102,7 @@ func rootKeyPair() (legacy *fakeRootSigner, remote *fakeRootSigner) {
 // matching root-owner key, the record is signed via the remote signer and the local
 // key is not used. Logs no WARN.
 func TestRootRegistrySigner_BaoUp_UsesRemoteSigner(t *testing.T) {
-	t.Setenv("KNIRV_BAO_TOKEN", "test-token-not-real")
+	setBaoAdminTokenForTest(t, "test-token-not-real")
 	legacy, remote := rootKeyPair()
 	calls := stubBaoSignerSeam(t, func(_ context.Context, socket, token string) (knirvsigning.RemoteSigner, error) {
 		if socket != "/nonexistent/bao.sock" || token != "test-token-not-real" {
@@ -140,7 +140,7 @@ func TestRootRegistrySigner_BaoUp_UsesRemoteSigner(t *testing.T) {
 // legacy-local signer is used, the remote constructor is never reached, and a WARN
 // names the fallback. The legacy signer is the one that signs.
 func TestRootRegistrySigner_BaoDown_FallsBackWithWarn(t *testing.T) {
-	t.Setenv("KNIRV_BAO_TOKEN", "test-token-not-real")
+	setBaoAdminTokenForTest(t, "test-token-not-real")
 	legacy, remote := rootKeyPair()
 	calls := stubBaoSignerSeam(t, func(context.Context, string, string) (knirvsigning.RemoteSigner, error) {
 		return remote, nil
@@ -177,7 +177,7 @@ func TestRootRegistrySigner_BaoDown_FallsBackWithWarn(t *testing.T) {
 // TestRootRegistrySigner_BaoDown_NoToken: OpenBao ready but the launcher holds no
 // token must fall back with a WARN and never call the remote constructor.
 func TestRootRegistrySigner_BaoDown_NoToken(t *testing.T) {
-	t.Setenv("KNIRV_BAO_TOKEN", "")
+	setBaoAdminTokenForTest(t, "")
 	legacy, _ := rootKeyPair()
 	calls := stubBaoSignerSeam(t, func(context.Context, string, string) (knirvsigning.RemoteSigner, error) {
 		t.Error("remote constructor must not run without a token")
@@ -200,7 +200,7 @@ func TestRootRegistrySigner_BaoDown_NoToken(t *testing.T) {
 // TestRootRegistrySigner_BaoUnavailableError: Bao reports ready but the root-owner
 // signer cannot be resolved. The error is logged and the legacy signer is used.
 func TestRootRegistrySigner_BaoUnavailableError(t *testing.T) {
-	t.Setenv("KNIRV_BAO_TOKEN", "test-token-not-real")
+	setBaoAdminTokenForTest(t, "test-token-not-real")
 	legacy, _ := rootKeyPair()
 	stubBaoSignerSeam(t, func(context.Context, string, string) (knirvsigning.RemoteSigner, error) {
 		return nil, errors.New("root-owner not provisioned")
@@ -220,7 +220,7 @@ func TestRootRegistrySigner_BaoUnavailableError(t *testing.T) {
 // TestRootRegistrySigner_BaoKeyMismatch: a root-owner key from OpenBao that differs
 // from root.key must never be used. Falls back with a WARN.
 func TestRootRegistrySigner_BaoKeyMismatch(t *testing.T) {
-	t.Setenv("KNIRV_BAO_TOKEN", "test-token-not-real")
+	setBaoAdminTokenForTest(t, "test-token-not-real")
 	legacy, _ := rootKeyPair()
 	other := &fakeRootSigner{name: "bao-other", pub: []byte("a-different-public-key")}
 	stubBaoSignerSeam(t, func(context.Context, string, string) (knirvsigning.RemoteSigner, error) {

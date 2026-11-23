@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGATEWAY/internal/pidstop"
 	"io"
 	"net"
 	"net/http"
@@ -35,17 +36,18 @@ func getGatewayAppDataDir() string {
 // processes whose executable matches the given binary name. This prevents
 // port-conflict crashes when the parent process was previously killed
 // without triggering the normal Stop() path.
-func killStaleGateway(binaryPath string) {
-	if binaryPath == "" {
-		return
+// gatewayRecord is the pidstop record name of the KNIRVGATEWAY child this manager started.
+const gatewayRecord = "knirvgateway"
+
+// killStaleGateway stops the KNIRVGATEWAY recorded in runDir by an earlier supervisor
+// that died without stopping it. Only that recorded pid is signalled, and only while it
+// is still the process the record names. No process is matched by name.
+func killStaleGateway(runDir string) error {
+	if runDir == "" {
+		return nil
 	}
-	binaryName := filepath.Base(binaryPath)
-	// SIGTERM first
-	if cmd := exec.Command("pkill", "-TERM", "-x", binaryName); cmd.Run() == nil {
-		time.Sleep(1 * time.Second)
-	}
-	// SIGKILL any survivors
-	exec.Command("pkill", "-KILL", "-x", binaryName).Run() //nolint:errcheck
+	_, err := pidstop.StopNamed(runDir, gatewayRecord)
+	return err
 }
 
 // waitForPortFree blocks until the given TCP port is no longer occupied or
@@ -70,34 +72,11 @@ func releaseTCPPort(port int, logger *zap.Logger) {
 	if port <= 0 || waitForPortFree(port, 200*time.Millisecond) {
 		return
 	}
-
-	target := fmt.Sprintf("%d/tcp", port)
-	if fuserPath, err := exec.LookPath("fuser"); err == nil {
-		logger.Warn("Releasing occupied KNIRVGATEWAY port", zap.Int("port", port))
-		_ = exec.Command(fuserPath, "-k", "-TERM", target).Run()
-		if waitForPortFree(port, 2*time.Second) {
-			return
-		}
-		_ = exec.Command(fuserPath, "-k", "-KILL", target).Run()
-		_ = waitForPortFree(port, 2*time.Second)
-		return
-	}
-
-	if lsofPath, err := exec.LookPath("lsof"); err == nil {
-		out, err := exec.Command(lsofPath, "-tiTCP:"+fmt.Sprint(port), "-sTCP:LISTEN").Output()
-		if err == nil {
-			pids := strings.Fields(string(out))
-			if len(pids) > 0 {
-				logger.Warn("Releasing occupied KNIRVGATEWAY port", zap.Int("port", port), zap.Strings("pids", pids))
-				_ = exec.Command("kill", append([]string{"-TERM"}, pids...)...).Run()
-				if waitForPortFree(port, 2*time.Second) {
-					return
-				}
-				_ = exec.Command("kill", append([]string{"-KILL"}, pids...)...).Run()
-				_ = waitForPortFree(port, 2*time.Second)
-			}
-		}
-	}
+	// A listener on this port is not a child this supervisor started, so it is never
+	// signalled (the former fuser/lsof kill by port is removed). The start continues,
+	// and the child's bind failure is reported by the health check.
+	logger.Warn("KNIRVGATEWAY port is held by a process this supervisor did not start; not signalled",
+		zap.Int("port", port))
 }
 
 // withEnvOverrides returns a child environment with each override replacing
@@ -321,7 +300,9 @@ func (m *Manager) Start(ctx context.Context) error {
 	// Always kill any stale instance and spawn fresh so the new process reflects
 	// this run's environment exactly.
 	m.logger.Info("Killing any stale KNIRVGATEWAY processes", zap.String("binary", m.config.BinaryPath))
-	killStaleGateway(m.config.BinaryPath)
+	if err := killStaleGateway(filepath.Join(getGatewayAppDataDir(), "run")); err != nil {
+		m.logger.Warn("stale KNIRVGATEWAY pid record not usable", zap.Error(err))
+	}
 
 	gatewayPort := m.config.Port
 	if gatewayPort <= 0 {
@@ -403,6 +384,9 @@ func (m *Manager) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to start KNIRVGATEWAY: %w", err)
 	}
 
+	if err := pidstop.RecordCmd(filepath.Join(getGatewayAppDataDir(), "run"), gatewayRecord, m.cmd); err != nil {
+		m.logger.Warn("could not record the KNIRVGATEWAY pid", zap.Error(err))
+	}
 	m.logger.Info("KNIRVGATEWAY subprocess started",
 		zap.Int("pid", m.cmd.Process.Pid))
 

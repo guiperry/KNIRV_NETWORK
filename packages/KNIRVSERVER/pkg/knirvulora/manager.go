@@ -3,6 +3,7 @@ package knirvulora
 import (
 	"context"
 	"fmt"
+	"knirvulora/internal/pidstop"
 	"log"
 	"net"
 	"os"
@@ -56,17 +57,18 @@ func NewManager(cfg ManagerConfig) *Manager {
 	return &Manager{cfg: cfg}
 }
 
-// killStale ends an ulorad left behind by a previous server that was killed
-// uncleanly, so the new one can bind its socket.
-func killStale(binaryPath string) {
-	if binaryPath == "" {
-		return
+// ulorRecord is the pidstop record name of the ulorad child this manager started.
+const ulorRecord = "ulorad"
+
+// killStale ends the ulorad recorded in runDir by an earlier server that was killed
+// uncleanly, so the new one can bind its socket. Only the recorded pid is signalled,
+// and only while it is still that process (pidstop identity check).
+func killStale(runDir string) error {
+	if runDir == "" {
+		return nil
 	}
-	name := filepath.Base(binaryPath)
-	if exec.Command("pkill", "-TERM", "-x", name).Run() == nil {
-		time.Sleep(500 * time.Millisecond)
-	}
-	_ = exec.Command("pkill", "-KILL", "-x", name).Run()
+	_, err := pidstop.StopNamed(runDir, ulorRecord)
+	return err
 }
 
 // Start launches ulorad in its own process group and returns once its socket
@@ -86,7 +88,9 @@ func (m *Manager) Start(ctx context.Context) error {
 	if m.cfg.SocketPath == "" || m.cfg.DataDir == "" {
 		return fmt.Errorf("ulorad needs a socket path and a data directory")
 	}
-	killStale(m.cfg.BinaryPath)
+	if err := killStale(filepath.Join(m.cfg.DataDir, "run")); err != nil {
+		log.Printf("ulorad: stale pid record not usable: %v", err)
+	}
 	if err := os.MkdirAll(filepath.Dir(m.cfg.SocketPath), 0755); err != nil {
 		return err
 	}
@@ -121,6 +125,9 @@ func (m *Manager) Start(ctx context.Context) error {
 		close(done)
 	}()
 	m.cmd, m.done = cmd, done
+	if err := pidstop.RecordCmd(filepath.Join(m.cfg.DataDir, "run"), ulorRecord, cmd); err != nil {
+		log.Printf("ulorad: could not record pid: %v", err)
+	}
 	log.Printf("ulorad started (PID: %d)", cmd.Process.Pid)
 
 	if err := m.waitForSocket(ctx, done); err != nil {

@@ -144,7 +144,14 @@ func (r *Registry) MinAuthorityBond() uint64 {
 
 // checkAuthorityBond is called by Register for a chain that is not yet known.
 func (r *Registry) checkAuthorityBond(chainID string, bond uint64) error {
-	if _, ok := AuthorityOperator(chainID); !ok {
+	operator, ok := AuthorityOperator(chainID)
+	if !ok {
+		return nil
+	}
+	// The configured root authority is infrastructure, not a D14 enrollee.
+	// Its operator entry is installed from the trusted root-key registration
+	// path, so this exemption cannot be selected by an untrusted request.
+	if root, ok := r.Operator(operator); ok && root.Kind == "root" {
 		return nil
 	}
 	if min := r.MinAuthorityBond(); bond < min {

@@ -1,7 +1,6 @@
 package evidence
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
@@ -87,7 +86,11 @@ func writeSegment(dir string, spans []SpanRec, keys [][]WeightedKey) error {
 		}
 	}
 	// The marker is written last: a segment without it is a half-written build and is ignored.
-	return writeFileSync(filepath.Join(dir, "COMPLETE"), []byte("fs1\n"))
+	// Its directory entry is made durable too, or a power cut could drop the segment.
+	if err := writeFileSync(filepath.Join(dir, "COMPLETE"), []byte("fs1\n")); err != nil {
+		return err
+	}
+	return syncDir(dir)
 }
 
 func writeFileSync(path string, data []byte) error {
@@ -241,25 +244,8 @@ func (s *segment) span(ord uint32) (SpanRec, error) {
 	return sp, json.Unmarshal(bytes.TrimSpace(buf), &sp)
 }
 
-// readLines is a helper for the line-oriented registries.
+// readLines is a helper for the line-oriented registries. It reads through readLinesStrict
+// and returns every read error; a torn final line is passed through with terminated=false.
 func readLines(path string, f func([]byte) error) error {
-	fh, err := os.Open(path)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer fh.Close()
-	sc := bufio.NewScanner(fh)
-	sc.Buffer(make([]byte, 1<<20), 16<<20)
-	for sc.Scan() {
-		if len(bytes.TrimSpace(sc.Bytes())) == 0 {
-			continue
-		}
-		if err := f(sc.Bytes()); err != nil {
-			return err
-		}
-	}
-	return sc.Err()
+	return readLinesStrict(path, func(line []byte, _ bool) error { return f(line) })
 }

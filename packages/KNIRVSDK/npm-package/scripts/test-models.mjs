@@ -123,30 +123,21 @@ test("hands binding constants mirror the Go SDK (RoleHands / HandsPrefix)", asyn
   assert.equal(RoleHands, "server_tasks");
 });
 
-test("hands binding mirrors the Go facade routes and readiness", async () => {
+test("hands binding exposes only the generate route (Q169)", async () => {
   const ok = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
   const seen = [];
   const c = new ModelsClient("http://x", async (url, init) => {
     seen.push({ url, method: init?.method ?? "GET" });
-    if (url.endsWith("/models/hands/status")) return ok({ name: "hands", role: "server_tasks", ready: false, loaded: false, backend: "software" });
-    if (url.endsWith("/models/hands/health")) return ok({ name: "hands", role: "server_tasks", ready: true, loaded: true, backend: "software" });
-    if (url.endsWith("/models/hands/models")) return ok({ name: "hands", role: "server_tasks", backend: "software", version: "gorgonite", capabilities: ["generate"], endpoints: ["/status", "/health", "/models", "/weights", "/generate", "/plan", "/act"] });
-    if (url.endsWith("/models/hands/weights")) return ok({ error: "HANDS untrained" }, 503);
     if (url.endsWith("/models/hands/generate")) return ok({ text: "did the thing" });
-    if (url.endsWith("/models/hands/plan")) return ok({ stage: "hands.plan", frame_hash: "abc", text: "plan" });
-    if (url.endsWith("/models/hands/act")) return ok({ stage: "hands.assistant", frame_hash: "def", text: "act" });
     return ok({}, 404);
   });
-  const st = await c.handsStatus();
-  assert.equal(st.role, "server_tasks");
-  assert.equal((await c.handsHealth()).loaded, true);
-  assert.deepEqual((await c.handsModels()).endpoints, ["/status", "/health", "/models", "/weights", "/generate", "/plan", "/act"]);
-  await assert.rejects(() => c.handsWeights(), NotReadyError);
   assert.equal((await c.handsGenerate("do")).text, "did the thing");
-  assert.equal((await c.handsPlan("p")).stage, "hands.plan");
-  assert.equal((await c.handsAct("a")).stage, "hands.assistant");
-  // The HANDS client must reach only the /models/hands namespace, never the legacy head/llama paths.
-  for (const s of seen) assert.ok(s.url.startsWith("http://x/models/hands/"), s.url);
+  // Removed routes have no client method at all.
+  for (const m of ["handsStatus", "handsHealth", "handsModels", "handsWeights", "handsPlan", "handsAct"]) {
+    assert.equal(typeof c[m], "undefined", m);
+  }
+  // The HANDS client must reach only /models/hands/generate, never other namespaces.
+  for (const s of seen) assert.equal(s.url, "http://x/models/hands/generate");
   assert.ok(!seen.some((s) => s.url.includes("/models/head") || s.url.includes("/models/llama")));
 });
 
@@ -178,6 +169,72 @@ test("ontology fixtures use the typed routes and authority headers", async () =>
   assert.equal(calls[2].init.method, "DELETE");
   assert.equal(calls[2].init.headers["X-KNIRV-Privilege"], "operator");
   assert.ok(!JSON.stringify(calls[1].init.body).includes("tenant"));
+});
+
+test("ontology responses match the fixture bodies in full (sync, check, remove)", async () => {
+  const sync = await vec("ontology_sync.json");
+  const check = await vec("ontology_check.json");
+  const ok = (body, status = 200) => ({ ok: status < 400, status, json: async () => structuredClone(body) });
+  // The tenant comes from the fixture (the check fixture has no tenant field; remove_response carries it).
+  const tenant = check.remove_response.tenant;
+  assert.ok(typeof tenant === "string" && tenant.length > 0, "fixture tenant is a non-empty string");
+  // Names the block (sync/check/remove) when the fake fetch rejects a wrong method or route.
+  // Takes a thunk so a synchronous throw from the client method gets the same block prefix as a rejection.
+  const named = async (block, fn) => { try { return await fn(); } catch (e) { throw new Error(`ontology ${block} block: ${e.message}`, { cause: e }); } };
+  const calls = [];
+  // Routes by method and pathname; the query string is not part of the route. Any URL the
+  // fake does not answer throws with its method and URL, so a wrong route is diagnosable.
+  const c = new ModelsClient("http://x", async (url, init) => {
+    const method = init?.method ?? "GET";
+    const path = new URL(String(url)).pathname;
+    calls.push({ method, url: String(url), init });
+    if (method === "POST" && path === "/models/hasher/ontology/sync") return ok(sync.response);
+    if (method === "POST" && path === "/models/hasher/ontology/check") return ok(check.response);
+    if (method === "DELETE" && path === "/models/hasher/ontology") return ok(check.remove_response);
+    throw new Error(`unexpected fetch ${method} ${url}`);
+  });
+
+  // sync: named fields first, the whole body last
+  const syncOut = await named("sync", () => c.hasherOntologySync(sync.request));
+  assert.equal(calls[0].url, "http://x/models/hasher/ontology/sync", "sync URL");
+  assert.equal(calls[0].init.headers["X-KNIRV-Privilege"], "operator", "sync sends X-KNIRV-Privilege: operator");
+  assert.equal(JSON.parse(calls[0].init.body).organization_id, sync.request.organization_id, "sync request body carries fixture organization_id");
+  assert.equal(syncOut.ontology_version, "ont1:fixture", "sync ontology_version literal guard");
+  assert.ok(sync.response.not_indexed.length > 0, "fixture lists not_indexed entries");
+  assert.deepStrictEqual(syncOut.not_indexed, sync.response.not_indexed, "sync not_indexed equals fixture");
+  for (const k of sync.response.not_indexed) {
+    assert.ok(Object.hasOwn(sync.request.ontology, k), `sync not_indexed entry ${k} is an ontology key of the request`);
+  }
+  assert.equal(syncOut.passages, sync.response.passages, "sync passages equals fixture");
+  assert.equal(syncOut.facts, sync.response.facts, "sync facts equals fixture");
+  assert.equal(syncOut.segment, sync.response.segment, "sync segment equals fixture");
+  assert.equal(syncOut.tenant, sync.response.tenant, "sync tenant equals fixture");
+  assert.deepStrictEqual(syncOut, sync.response, "sync body equals fixture response");
+
+  // check: named fields first (outcome, reason, ontology_values, hit count, every hit field), whole body last
+  const hit = await named("check", () => c.hasherOntologyCheck({ ...check.request, tenant }));
+  assert.equal(calls[1].init.headers["X-KNIRV-Tenant"], tenant, "check sends X-KNIRV-Tenant equal to the tenant passed in");
+  assert.equal(hit.outcome, check.response.outcome, "check outcome equals fixture");
+  assert.equal(hit.reason, check.response.reason, "check reason equals fixture");
+  assert.deepStrictEqual(hit.ontology_values, check.response.ontology_values, "check ontology_values equals fixture");
+  assert.equal(hit.hits.length, check.response.hits.length, "check hit count equals fixture");
+  check.response.hits.forEach((want, i) => {
+    for (const [field, value] of Object.entries(want)) {
+      assert.deepStrictEqual(hit.hits[i][field], value, `check hits[${i}].${field} equals fixture`);
+    }
+  });
+  assert.deepStrictEqual(hit, check.response, "check body equals fixture response");
+
+  // remove: the URL first (tenant in the query, no body), then the named tenant, whole body last
+  const rm = await named("remove", () => c.hasherOntologyRemove(tenant));
+  assert.equal(calls[2].method, "DELETE", "remove method");
+  // models/index.js hasherOntologyRemove sends X-KNIRV-Privilege: operator (no tenant header); pinned here.
+  assert.equal(calls[2].init.headers["X-KNIRV-Privilege"], "operator", "remove sends X-KNIRV-Privilege: operator");
+  assert.ok(!Object.keys(calls[2].init.headers).some((k) => k.toLowerCase() === "x-knirv-tenant"), "remove sends no tenant header");
+  assert.equal(calls[2].url, `http://x/models/hasher/ontology?tenant=${encodeURIComponent(check.remove_response.tenant)}`, "remove URL carries tenant query param");
+  assert.equal(calls[2].init.body, undefined, "remove sends no JSON body; tenant travels in the query");
+  assert.equal(rm.tenant, check.remove_response.tenant, "remove tenant equals fixture");
+  assert.deepStrictEqual(rm, check.remove_response, "remove body equals fixture response");
 });
 
 test("platform status role lines match the shared vectors (same file as the Go twin)", async () => {
@@ -278,15 +335,13 @@ test("hasherVerify sends the tenant as a header and not in the body, and rejects
   await assert.rejects(down.hasherVerify({ text: "x" }), NotReadyError);
 });
 
-// heartGenerateWithDecision must send `with_decision` on the wire (matching the Rust
-// core / Go server contract) and reach decision resolution — not silently degrade to
-// plain generation. This is the TS twin of the Go httptest binding check and the Rust
-// core round-trip; all three consume the same shared heart_generate.json vector.
-test("heartGenerateWithDecision sends with_decision and resolves a decision", async () => {
+// heartGenerate is plain generation: it must POST only {prompt} to /models/heart/generate
+// (no with_decision or decision field) and return the text. The shared
+// heart_generate.json vector pins the same contract for the Rust core and the Go binding.
+test("heartGenerate posts a plain prompt and returns text", async () => {
   const v = await vec("heart_generate.json");
-  // The shared vector request uses the snake_case wire field.
-  assert.equal(v.request.with_decision, true);
   assert.equal(v.request.prompt, "restart the failing service");
+  assert.ok(!("with_decision" in v.request), "vector request must carry no with_decision");
 
   const ok = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
   let seen;
@@ -295,21 +350,9 @@ test("heartGenerateWithDecision sends with_decision and resolves a decision", as
     if (url.endsWith("/models/heart/generate")) return ok(v.response);
     return ok({}, 404);
   });
-  const out = await c.heartGenerateWithDecision("restart the failing service", true);
-  assert.equal(seen.body.with_decision, true, "wire body must carry with_decision");
-  assert.ok(!("withDecision" in seen.body), "camelCase alias must not be sent");
-  assert.equal(out.text, "restarting service");
-  assert.ok(out.decision && Array.isArray(out.decision.decisions), "decision resolved and returned");
-  assert.equal(out.abstained, false);
-
-  // Plain generation (resolve=false) must not send with_decision.
-  let plain;
-  const cp = new ModelsClient("http://x", async (url, init) => {
-    plain = JSON.parse(init.body);
-    return ok({ text: "ok", ready: true, progress: 1 });
-  });
-  await cp.heartGenerateWithDecision("hi", false);
-  assert.ok(!("with_decision" in plain), "plain generation must omit with_decision");
+  const text = await c.heartGenerate("restart the failing service");
+  assert.deepEqual(seen.body, { prompt: "restart the failing service" }, "wire body must be the plain prompt only");
+  assert.equal(text, "restarting service");
 });
 
 // reasonSets is the TS twin of the Go SDK DecideSets / Rust reason_sets path. It
@@ -367,4 +410,33 @@ test("errorDetail surfaces a non-JSON (plain-text) error body", async () => {
   const c = new ModelsClient("http://x", async (url) =>
     url.endsWith("/models/heart/decide/sets") ? err("plain text failure reason") : err("plain text failure reason"));
   await assert.rejects(() => c.reasonSets([{ name: "x", choices: [] }]), /plain text failure reason/);
+});
+
+test("index search client matches the fixture", async () => {
+  const fx = await vec("index_search.json");
+  const { tenant, ...wantBody } = fx.request;
+  const calls = [];
+  const c = new ModelsClient("http://x", async (url, init) => {
+    calls.push({ url: String(url), init });
+    return new Response(JSON.stringify(fx.response), { status: 200 });
+  });
+  const out = await c.hasherIndexSearch(fx.request);
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(new URL(calls[0].url).pathname, "/models/hasher/index/search");
+  assert.deepEqual(JSON.parse(calls[0].init.body), wantBody);
+  assert.equal(calls[0].init.headers["X-KNIRV-Tenant"], tenant);
+  assert.deepEqual(out, fx.response);
+
+  await c.hasherIndexSearch(wantBody);
+  assert.equal(calls[1].init.method, "POST");
+  assert.equal(new URL(calls[1].url).pathname, "/models/hasher/index/search");
+  assert.deepEqual(JSON.parse(calls[1].init.body), wantBody);
+  assert.ok(!Object.keys(calls[1].init.headers).some((k) => k.toLowerCase() === "x-knirv-tenant"), "no tenant header without a tenant");
+
+  const notReady = new ModelsClient("http://x", async () => new Response("{}", { status: 503 }));
+  await assert.rejects(() => notReady.hasherIndexSearch(fx.request), NotReadyError);
+  const notReadyText = new ModelsClient("http://x", async () => new Response("upstream not ready", { status: 503, headers: { "Content-Type": "text/plain" } }));
+  await assert.rejects(() => notReadyText.hasherIndexSearch(fx.request), NotReadyError);
+  const broken = new ModelsClient("http://x", async () => new Response(JSON.stringify({ error: "index segment unreadable" }), { status: 500 }));
+  await assert.rejects(() => broken.hasherIndexSearch(fx.request), /index segment unreadable/);
 });

@@ -110,7 +110,7 @@ func degraded(models.VerifyRequest) (int, any) {
 
 func hasherHarness(t *testing.T, d *verifyDaemon, opts ...HarnessOption) (*Harness, *HasherModel, *HeartModel) {
 	t.Helper()
-	_, heart, hasher := DaemonModels(d.client(t))
+	_, heart, hasher, _ := DaemonModelsAll(d.client(t))
 	return NewHarness([]HarnessModel{heart, hasher}, opts...), hasher, heart
 }
 
@@ -331,7 +331,7 @@ func TestVerifyAcceptsATextPointerAndPlainText(t *testing.T) {
 func TestPlatformStatusCarriesTheManifestAndLlamaCounters(t *testing.T) {
 	d := &verifyDaemon{verify: truthful}
 	client := d.client(t)
-	_, _, hasher := DaemonModels(client)
+	_, _, hasher, _ := DaemonModelsAll(client)
 	fl := &fakeLlama{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"status":"ok"}`)) })

@@ -80,30 +80,7 @@ export interface HasherStatus {
 
 export interface HandsRequest { n?: number; temperature?: number; topK?: number }
 
-/** HANDS status (GET /models/hands/{status,health}). `role` is RoleHands ("server_tasks"). */
-export interface HandsStatus {
-  name: string;
-  role: string;
-  ready: boolean;
-  loaded: boolean;
-  version?: string;
-  trained?: boolean;
-  backend: string;
-  since?: string;
-  error?: string;
-}
-/** HANDS capabilities (GET /models/hands/models). */
-export interface HandsModels {
-  name: string;
-  role: string;
-  backend: string;
-  version: string;
-  capabilities: string[];
-  endpoints: string[];
-}
-/** HANDS checkpoint info (GET /models/hands/weights); 503 until trained. */
-export interface HandsWeights { name: string; version: string; backend: string; checkpoint: string; progress: number }
-/** HANDS generation (POST /models/hands/{generate,plan,act}). */
+/** HANDS generation (POST /models/hands/generate). */
 export interface HandsGenerateResponse { text: string; stage?: string; frame_hash?: string }
 
 // ---- HEAD VLM + mirrored text generator ---------------------------------------
@@ -218,31 +195,17 @@ export interface SetQuestion {
   choices?: { id: string; text: string }[];
 }
 
-/** Decision envelope: the output of the decision core, or a caller-supplied decision. */
-export interface DecisionEnvelope {
-  decisions: Decision[];
-  abstained?: boolean;
-  reason?: string;
-}
-
-/** Decision-aware HEART generate request. Plain generation (no decision and
- *  with_decision false) never consults the decision core, so legacy clients keep
- *  working when the core is unavailable. The wire field is `with_decision` to
- *  match the Rust core / Go server contract. */
+/** HEART generate request: plain text generation. The prompt is the only input;
+ *  HEART never consults the decision core on this route. */
 export interface HeartGenerateRequest {
   prompt: string;
-  decision?: DecisionEnvelope;
-  with_decision?: boolean;
 }
 
-/** Decision-aware HEART generate response; always carries the (possibly absent
- *  or abstaining) decision metadata alongside the text. */
+/** HEART generate response. */
 export interface HeartGenerateResponse {
   text?: string;
   ready: boolean;
   progress: number;
-  decision?: DecisionEnvelope;
-  abstained?: boolean;
   error?: string;
 }
 
@@ -372,19 +335,8 @@ export class ModelsClient {
   // KNIRVMODELS HANDS facade (pkg/models/hands.go). Untrained HANDS returns 503
   // (NotReadyError) for generate/plan/act/weights; status/health/models stay 200.
 
-  handsStatus(): Promise<HandsStatus> { return this.json<HandsStatus>(`${HandsPrefix}/status`); }
-  handsHealth(): Promise<HandsStatus> { return this.json<HandsStatus>(`${HandsPrefix}/health`); }
-  handsModels(): Promise<HandsModels> { return this.json<HandsModels>(`${HandsPrefix}/models`); }
-  /** 503 -> NotReadyError until HANDS has a checkpoint. */
-  handsWeights(): Promise<HandsWeights> { return this.requestWithHeaders<HandsWeights>(`${HandsPrefix}/weights`, "GET", undefined, {}); }
   handsGenerate(prompt: string, opts: HandsRequest = {}): Promise<HandsGenerateResponse> {
     return this.post<HandsGenerateResponse>(`${HandsPrefix}/generate`, { prompt, ...opts });
-  }
-  handsPlan(prompt: string, opts: HandsRequest = {}): Promise<HandsGenerateResponse> {
-    return this.post<HandsGenerateResponse>(`${HandsPrefix}/plan`, { prompt, ...opts });
-  }
-  handsAct(prompt: string, opts: HandsRequest = {}): Promise<HandsGenerateResponse> {
-    return this.post<HandsGenerateResponse>(`${HandsPrefix}/act`, { prompt, ...opts });
   }
 
   // ---- HEAD VLM (vision / multimodal) ----------------------------------------
@@ -422,17 +374,6 @@ export class ModelsClient {
     return out.text ?? "";
   }
 
-  /** Decision-aware HEART generate. When resolve is true HEART consults the
-   *  decision core; otherwise it degrades to plain generation and never fails
-   *  just because the core is unavailable. Returns the full response. */
-  async heartGenerateWithDecision(prompt: string, resolve: boolean, decision?: DecisionEnvelope): Promise<HeartGenerateResponse> {
-    const body: HeartGenerateRequest = { prompt };
-    if (resolve) body.with_decision = true;
-    if (decision) body.decision = decision;
-    const out = await this.post<HeartGenerateResponse>(`${HEART_PREFIX}/generate`, body);
-    if (out.error) throw new Error(`heart: ${out.error}`);
-    return out;
-  }
   hasherValidate(req: HasherValidateRequest): Promise<HasherValidateResult> { return this.post(`${HASHER_PREFIX}/validate`, req); }
   hasherInfer(text: string): Promise<HasherInferResult> { return this.post(`${HASHER_PREFIX}/infer`, { text }); }
   hasherIndexSearch(req: IndexSearchRequest): Promise<IndexSearchResult> {

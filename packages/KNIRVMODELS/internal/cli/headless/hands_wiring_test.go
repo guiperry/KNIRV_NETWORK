@@ -153,11 +153,17 @@ func TestHandsNoCheckpointReturns503(t *testing.T) {
 
 	mux := http.NewServeMux()
 	h.Mount(mux, sdk.HandsPrefix)
-	for _, p := range []string{sdk.HandsPrefix + "/generate", sdk.HandsPrefix + "/plan", sdk.HandsPrefix + "/act"} {
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, sdk.HandsPrefix+"/generate", strings.NewReader(`{"prompt":"hi"}`)))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("/generate: got %d, want 503 (untrained, no checkpoint)", rec.Code)
+	}
+	// /plan and /act were removed (Q169): plain mux 404.
+	for _, p := range []string{sdk.HandsPrefix + "/plan", sdk.HandsPrefix + "/act"} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, p, strings.NewReader(`{"prompt":"hi"}`)))
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Fatalf("%s: got %d, want 503 (untrained, no checkpoint)", p, rec.Code)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s: got %d, want 404 (route removed)", p, rec.Code)
 		}
 	}
 
@@ -235,66 +241,6 @@ func TestLoadHandsEngine(t *testing.T) {
 			t.Fatal("corrupt checkpoint should be a load error")
 		}
 	})
-}
-
-// TestHandsActRecordsAuditEntry drives a REAL core-authorized T0 tool call (manifest.get)
-// through the headless /models/hands/act path using a scripted generator, and proves
-// the decision is written to the audit chain: policy.VerifyChain returns >=1 entry
-// naming the tool and the execute decision. This is the headless-level counterpart of
-// the pkg/models unit test, exercising the daemon's actual gate + audit + tool wiring
-// (not a vacuous empty-chain check).
-func TestHandsActRecordsAuditEntry(t *testing.T) {
-	withHandsEnv(t, true)
-	s := NewServer(t.TempDir()+"/h.sock", 0o660)
-
-	reg := models.NewRegistry()
-	hasher := models.NewHasher(nil)
-	fin := transformer.NewWASMFinisher(heartConfigFromEnv())
-
-	// Scripted generator: first emit a T0 tool call (manifest.get), then finish.
-	gen := &scriptedHandsGen{
-		ready: true,
-		outputs: []string{
-			`{"action":"tool","tool":"manifest.get","args":{}}`,
-			`{"action":"final","output":"done"}`,
-		},
-	}
-	h := s.buildHandsWith(reg, hasher, fin, func() (models.Generator, error) { return gen, nil })
-	if h == nil {
-		t.Fatal("buildHandsWith returned nil")
-	}
-	reg.Register(h)
-
-	mux := http.NewServeMux()
-	h.Mount(mux, sdk.HandsPrefix)
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-
-	rec := httptest.NewRecorder()
-	srv.Config.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, sdk.HandsPrefix+"/act", strings.NewReader(`{"prompt":"show manifest"}`)))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("/models/hands/act: got %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-
-	// The gated decision must be recorded in the audit chain.
-	auditPath := filepath.Join(auditDir(), "hands_tool_audit.jsonl")
-	n, _, err := policy.VerifyChain(auditPath)
-	if err != nil {
-		t.Fatalf("audit chain invalid: %v", err)
-	}
-	if n < 1 {
-		t.Fatalf("expected >=1 audit entry from the T0 tool call, got %d", n)
-	}
-	data, err := os.ReadFile(auditPath)
-	if err != nil {
-		t.Fatalf("read audit: %v", err)
-	}
-	if !strings.Contains(string(data), `"tool":"manifest.get"`) {
-		t.Fatalf("audit entry does not name the tool manifest.get: %s", data)
-	}
-	if !strings.Contains(string(data), `"outcome":"execute"`) {
-		t.Fatalf("audit entry does not record the execute decision: %s", data)
-	}
 }
 
 // TestRegisterModelsHandsDisabled pins the models.HandsEnabled() == false branch of

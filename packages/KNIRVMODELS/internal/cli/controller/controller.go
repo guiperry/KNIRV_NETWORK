@@ -718,6 +718,9 @@ batchLoop:
 				)
 			}
 
+			// Children resolve the same pid record path as this CLI (see embedded.RecordPipelineStart).
+			cmd.Env = embedded.WithAppDataDir(cmd.Env)
+
 			stdout, err := cmd.StdoutPipe()
 			if err != nil {
 				return fmt.Errorf("failed to create stdout pipe: %w", err)
@@ -732,6 +735,10 @@ batchLoop:
 				return fmt.Errorf("failed to start %s: %w", stage.Name, err)
 			}
 
+			// Record the pid we started so a later stop signals only this process.
+			// A missing record means a later stop signals nothing, so the error is not fatal.
+			_ = embedded.RecordPipelineStart(stage.BinName, cmd)
+
 			c.pipelineState.Mu.Lock()
 			c.pipelineState.Cmd = cmd
 			c.pipelineState.Running = true
@@ -740,6 +747,7 @@ batchLoop:
 			go c.streamPipelineOutput(cmd, stdout, stderr, i, stage)
 
 			err = cmd.Wait()
+			embedded.ForgetPipelineStart(stage.BinName, cmd.Process.Pid)
 			c.pipelineState.Mu.Lock()
 			c.pipelineState.Running = false
 			stopRequested = c.pipelineState.StopRequested

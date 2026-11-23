@@ -443,7 +443,6 @@ mod tests {
         for key in [
             "vision_request",
             "head_generate_request",
-            "heart_decision_envelope",
             "heart_generate_request",
         ] {
             assert!(v.get(key).is_some(), "vlm_contract.json missing {key}");

@@ -2,9 +2,13 @@ package knirvagent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVAGENT/internal/pidstop"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -22,18 +26,22 @@ import (
 // Utility helpers (preserved from original)
 // ──────────────────────────────────────────────
 
-// killStaleAgent sends SIGTERM (then SIGKILL after 2 s) to any running
-// processes whose command line includes the given socket path.
-// This narrows cleanup to the DVE being started instead of killing every
-// knirvagent instance on the host.
-func killStaleAgent(socketPath string) {
-	if socketPath == "" {
-		return
+// agentRecordName names the pid record of the KNIRVAGENT started for one socket. The
+// socket path is hashed so the record name is a plain file name.
+func agentRecordName(socketPath string) string {
+	sum := sha256.Sum256([]byte(socketPath))
+	return "knirvagent-" + hex.EncodeToString(sum[:8])
+}
+
+// killStaleAgent stops the KNIRVAGENT recorded in runDir for socketPath, if that pid is
+// still the process it started. A stale or foreign record signals nothing. No process
+// is matched by its command line.
+func killStaleAgent(runDir, socketPath string) error {
+	if socketPath == "" || runDir == "" {
+		return nil
 	}
-	if cmd := exec.Command("pkill", "-TERM", "-f", socketPath); cmd.Run() == nil {
-		time.Sleep(1 * time.Second)
-	}
-	exec.Command("pkill", "-KILL", "-f", socketPath).Run() //nolint:errcheck
+	_, err := pidstop.StopNamed(runDir, agentRecordName(socketPath))
+	return err
 }
 
 func getAgentAppDataDir() string {
@@ -288,7 +296,9 @@ func (am *AgentManager) StartAgent(ctx context.Context, dveID string, startTimeo
 	am.mu.Unlock()
 
 	// Kill any stale instance for this DVE only. Do not touch other agents.
-	killStaleAgent(socketPath)
+	if err := killStaleAgent(filepath.Join(getAgentAppDataDir(), "run"), socketPath); err != nil {
+		log.Printf("KNIRVAGENT: stale pid record not usable: %v", err)
+	}
 	os.Remove(socketPath)
 
 	am.logger.Info("Starting KNIRVAGENT for DVE",
@@ -336,6 +346,9 @@ func (am *AgentManager) StartAgent(ctx context.Context, dveID string, startTimeo
 		return nil, fmt.Errorf("failed to start KNIRVAGENT for DVE %s: %w", dveID, err)
 	}
 
+	if err := pidstop.RecordCmd(filepath.Join(getAgentAppDataDir(), "run"), agentRecordName(socketPath), cmd); err != nil {
+		log.Printf("KNIRVAGENT: could not record pid for %s: %v", socketPath, err)
+	}
 	pid := cmd.Process.Pid
 
 	ap := &AgentProcess{

@@ -3,6 +3,7 @@ package inferencer
 import (
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 
 	models "github.com/guiperry/knirv-sdk-go/models"
@@ -24,6 +25,12 @@ var initVerifyCoreOnce sync.Once
 func EnsureVerifyCoreWarmed() {
 	initVerifyCoreOnce.Do(func() {
 		if err := (models.VerifyResponse{}).Check(); err != nil {
+			// The empty fixture is deliberately invalid. Its gate-level mismatch
+			// proves the core was loaded and reached validation; it is not a
+			// startup failure and should not be reported as one.
+			if strings.Contains(err.Error(), "does not match gate_level") {
+				return
+			}
 			fmt.Fprintf(os.Stderr, "InitVerifyCore (warmup) returned: %v\n", err)
 		}
 	})

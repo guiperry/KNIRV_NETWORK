@@ -48,7 +48,7 @@ const errorNodeNRVIndexKeyPrefix = "graph:error_nrv_index:"
 //   - Status collecting: fewer than ErrorTestSuiteSize tests; SuiteHash is empty
 //     and NRVIDs/TestDigests are filled for the positions contributed so far.
 //   - Status sealed: all ErrorTestSuiteSize positions are filled and SuiteHash
-//     is H(the 8 brackets in position order).
+//     is the suite_hash of the version the suite carries (see computeSuiteHash).
 //
 // TestDigests are content hashes of the full private test case. They are never
 // returned by a public view.
@@ -146,8 +146,8 @@ func (s *ErrorNodeNRVIndexStore) Get(errorNodeID string) (*ErrorNodeNRVIndex, er
 	return &idx, nil
 }
 
-// suiteHashFromBrackets is H(b0 || b1 || ... || b7), taken in position order.
-// Changing the order of the brackets changes the hash.
+// suiteHashFromBrackets is the version-1 suite_hash: H(b0 || b1 || ... || b7),
+// in position order. Version 2 is computed by computeSuiteHash.
 func suiteHashFromBrackets(brackets [][BracketSize]byte) string {
 	h := sha256.New()
 	for i := range brackets {
@@ -215,8 +215,12 @@ func buildNRVIndex(enc BracketEncoder, suite *ErrorTestSuite) (*ErrorNodeNRVInde
 		idx.TestDigests[i] = digest
 	}
 	if suite.Sealed() {
-		if want := suiteHashFromBrackets(brackets); suite.SuiteHash != want {
-			return nil, fmt.Errorf("suite_hash %s does not match its brackets (%s); the encoder or the tests changed", suite.SuiteHash, want)
+		want, err := computeSuiteHash(suite.hashVersion(), brackets, suite.Tests)
+		if err != nil {
+			return nil, err
+		}
+		if suite.SuiteHash != want {
+			return nil, fmt.Errorf("suite_hash %s does not match its suite (version %d, %s); the encoder or the tests changed", suite.SuiteHash, suite.hashVersion(), want)
 		}
 		idx.Status = SuiteSealed
 		idx.SuiteHash = suite.SuiteHash

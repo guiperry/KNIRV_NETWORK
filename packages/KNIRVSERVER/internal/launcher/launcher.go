@@ -16,6 +16,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -34,6 +35,7 @@ import (
 	"syscall"
 	"time"
 
+	knirvgraph "KNIRVGRAPH"
 	knirvagent "github.com/KNIRV/KNIRV_NETWORK/KNIRVAGENT"
 	knirvoracle "github.com/KNIRV/KNIRV_NETWORK/KNIRVORACLE"
 	"github.com/gin-gonic/gin"
@@ -48,15 +50,16 @@ import (
 	"knirv-server/internal/knirvbao"
 	"knirv-server/internal/knirvproof"
 	"knirv-server/internal/monitor"
+	"knirv-server/internal/pidstop"
 	"knirv-server/internal/progress"
 	"knirv-server/internal/proofledger"
 	"knirv-server/internal/tlsprovider"
 	"knirv-server/internal/updater"
 	"knirv-server/internal/vlmserver"
 	"knirv-server/pkg/embedded"
+	embeddedbao "knirv-server/pkg/embedded/knirvbao"
 	"knirv-server/pkg/embedded/validationchain"
 	"knirv-server/pkg/embedded/validationchain/checkpoint"
-	knirvgraph "KNIRVGRAPH"
 	"knirvulora"
 )
 
@@ -365,7 +368,7 @@ type ServerApp struct {
 	backendPath              string
 	uloraManager             *knirvulora.Manager
 	knirvGraphManager        *knirvgraph.Manager
-	tempDir                 string
+	tempDir                  string
 	upd                      *updater.Updater
 	monitor                  *monitor.Service
 	bao                      baoManager
@@ -399,10 +402,10 @@ func (app *ServerApp) startIPFS(ctx context.Context) error {
 	if ipfsPath == "" {
 		ipfsPath = filepath.Join(appDataDir, "ipfs")
 	}
-	env := setChildEnv(os.Environ(), "IPFS_PATH", ipfsPath)
+	env := ipfsChildEnv(ipfsPath)
 	run := func(args ...string) error {
-		cmd := exec.CommandContext(ctx, binary, args...)
-		cmd.Env, cmd.Stdout, cmd.Stderr = env, os.Stdout, os.Stderr
+		cmd := newChildCmd(ctx, env, binary, args...)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("ipfs %s: %w", strings.Join(args, " "), err)
 		}
@@ -418,8 +421,8 @@ func (app *ServerApp) startIPFS(ctx context.Context) error {
 			return err
 		}
 	}
-	cmd := exec.CommandContext(ctx, binary, "daemon", "--migrate=true")
-	cmd.Env, cmd.Stdout, cmd.Stderr = env, os.Stdout, os.Stderr
+	cmd := newChildCmd(ctx, env, binary, "daemon", "--migrate=true")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start IPFS daemon: %w", err)
@@ -468,7 +471,7 @@ func (app *ServerApp) startXion(ctx context.Context) error {
 	configDir := filepath.Join(home, "config")
 	genesisPath := filepath.Join(configDir, "genesis.json")
 	if _, err := os.Stat(configDir); os.IsNotExist(err) {
-		initCmd := exec.CommandContext(ctx, binary, "init", "knirvserver", "--home", home, "--chain-id", chainID)
+		initCmd := newChildCmd(ctx, xionChildEnv(), binary, "init", "knirvserver", "--home", home, "--chain-id", chainID)
 		initCmd.Stdout, initCmd.Stderr = os.Stdout, os.Stderr
 		initCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		if err := initCmd.Run(); err != nil {
@@ -500,7 +503,7 @@ func (app *ServerApp) startXion(ctx context.Context) error {
 	if err := ensureXionKeyPermissions(home); err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, binary, "start", "--home", home,
+	cmd := newChildCmd(ctx, xionChildEnv(), binary, "start", "--home", home,
 		"--chain-id", chainID, "--rpc.laddr", "tcp://127.0.0.1:26657",
 		"--grpc.address", "127.0.0.1:9091", "--api.address", "tcp://127.0.0.1:1317")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
@@ -635,8 +638,7 @@ func (app *ServerApp) startTextEmbedder(ctx context.Context) error {
 	if binary == "" {
 		return fmt.Errorf("text-embedder binary not found (set TEXT_EMBEDDER_BINARY_PATH)")
 	}
-	cmd := exec.CommandContext(ctx, binary)
-	cmd.Env = setChildEnv(os.Environ(), "PORT", "8089")
+	cmd := newChildCmd(ctx, textEmbedderChildEnv(), binary)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
@@ -1272,27 +1274,32 @@ type monitorJWTClaims struct {
 	jwt.RegisteredClaims
 }
 
-// jwtSigningSecret resolves the shared JWT secret backend_server's
-// AuthMiddleware signs tokens with: KNIRV_JWT_SECRET env override, else
-// security.jwt_secret, else auth.jwt_secret from the loaded config YAML
-// (testnet.yaml sets both to the same value). This must stay in sync with
-// whatever backend_server actually uses, or every admin-gated monitor
-// request will be rejected even for real admins.
+// launcherCORSAllowList returns the exact-match origin allowlist for launcher
+// CORS. KNIRV_LAUNCHER_CORS_ORIGINS takes precedence over the
+// server.cors_allowed_origins config key. Unset means an empty allowlist.
+func launcherCORSAllowList() []string {
+	raw := os.Getenv("KNIRV_LAUNCHER_CORS_ORIGINS")
+	if strings.TrimSpace(raw) == "" {
+		raw = viper.GetString("server.cors_allowed_origins")
+	}
+	return parseLauncherCORSOrigins(raw)
+}
+
+// jwtSigningSecret resolves the launcher JWT secret: KNIRV_JWT_SECRET, else
+// security.jwt_secret, else auth.jwt_secret from the loaded config. There is
+// no built-in fallback. When no secret of 32+ bytes is configured, it returns
+// "" and the launcher admin gate rejects every request.
 func jwtSigningSecret() string {
-	if secret := strings.TrimSpace(os.Getenv("KNIRV_JWT_SECRET")); secret != "" {
-		return secret
+	cfgSecret := strings.TrimSpace(viper.GetString("security.jwt_secret"))
+	if cfgSecret == "" {
+		cfgSecret = strings.TrimSpace(viper.GetString("auth.jwt_secret"))
 	}
-	// startBackend supplies this same testnet default to backend_server. The
-	// wrapper does not mutate its own environment when it starts that child,
-	// so relying on testnet.yaml's differently named legacy secret here rejects
-	// otherwise-valid dashboard JWTs with 403 before the gateway can proxy.
-	if strings.EqualFold(strings.TrimSpace(viper.GetString("environment")), "testnet") {
-		return "testnet-jwt-secret-change-this-in-production"
+	secret, err := resolveLauncherJWTSecret(os.Getenv("KNIRV_JWT_SECRET"), cfgSecret)
+	if err != nil {
+		logLauncherAdminGateDisabled(err)
+		return ""
 	}
-	if secret := strings.TrimSpace(viper.GetString("security.jwt_secret")); secret != "" {
-		return secret
-	}
-	return strings.TrimSpace(viper.GetString("auth.jwt_secret"))
+	return secret
 }
 
 // isAdminRequest validates the request's bearer token against the shared
@@ -1568,7 +1575,7 @@ func NewServerApp(config *Config) (*ServerApp, error) {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
-	internalAuthToken, err := randomInternalToken()
+	internalAuthToken, err := internalAuthTokenForLaunch()
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize internal authorization: %w", err)
 	}
@@ -1590,30 +1597,31 @@ func NewServerApp(config *Config) (*ServerApp, error) {
 	// CORS middleware
 	app.router.Use(func(c *gin.Context) {
 		origin := c.GetHeader("Origin")
-		if origin != "" {
-			c.Header("Access-Control-Allow-Origin", origin)
-			c.Header("Access-Control-Allow-Credentials", "true")
-		} else {
-			c.Header("Access-Control-Allow-Origin", "*")
-		}
-
-		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-
-		reqHeaders := c.GetHeader("Access-Control-Request-Headers")
-		if reqHeaders != "" {
-			c.Header("Access-Control-Allow-Headers", reqHeaders)
-		} else {
-			c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Auth-Token, X-CSRF-Token")
-		}
-
-		c.Header("Access-Control-Expose-Headers", "X-Request-ID, Content-Length, Content-Range")
-		c.Header("Access-Control-Max-Age", "86400")
-
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(200)
+		allowed := launcherCORSOriginAllowed(origin, launcherCORSAllowList())
+		if origin != "" && !allowed && c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusForbidden)
 			return
 		}
+		if allowed {
+			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Access-Control-Allow-Credentials", "true")
+			c.Header("Vary", "Origin")
+			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 
+			reqHeaders := c.GetHeader("Access-Control-Request-Headers")
+			if reqHeaders != "" {
+				c.Header("Access-Control-Allow-Headers", reqHeaders)
+			} else {
+				c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Auth-Token, X-CSRF-Token")
+			}
+
+			c.Header("Access-Control-Expose-Headers", "X-Request-ID, Content-Length, Content-Range")
+			c.Header("Access-Control-Max-Age", "86400")
+		}
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusOK)
+			return
+		}
 		c.Next()
 	})
 
@@ -2038,6 +2046,10 @@ func (app *ServerApp) setupRoutes() error {
 					c.Status(http.StatusOK)
 					return
 				}
+				if err := verifyLauncherAdminToken(c.GetHeader("Authorization"), jwtSigningSecret()); err != nil {
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+					return
+				}
 				if c.Request.Method != http.MethodGet {
 					c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "method not allowed"})
 					return
@@ -2072,8 +2084,17 @@ func (app *ServerApp) setupRoutes() error {
 					c.Status(http.StatusOK)
 					return
 				}
+				if err := verifyLauncherAdminToken(c.GetHeader("Authorization"), jwtSigningSecret()); err != nil {
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+					return
+				}
 				if c.Request.Method != http.MethodPost {
 					c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "method not allowed"})
+					return
+				}
+				mediaType, _, mtErr := mime.ParseMediaType(c.GetHeader("Content-Type"))
+				if mtErr != nil || mediaType != "application/json" {
+					c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": "content type must be application/json"})
 					return
 				}
 				if app.upd == nil {
@@ -2094,7 +2115,15 @@ func (app *ServerApp) setupRoutes() error {
 			// System-info endpoint — served locally with real /proc metrics.
 			// Must come before the backend proxy fall-through so the richer
 			// local response supersedes whatever the backend binary returns.
-			if c.Request.URL.Path == "/api/v1/system/info" && c.Request.Method == http.MethodGet {
+			if c.Request.URL.Path == "/api/v1/system/info" && adminGateRequiredForMethod(c.Request.Method) {
+				if err := verifyLauncherAdminToken(c.GetHeader("Authorization"), jwtSigningSecret()); err != nil {
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+					return
+				}
+				if c.Request.Method != http.MethodGet {
+					c.JSON(http.StatusMethodNotAllowed, gin.H{"error": "method not allowed"})
+					return
+				}
 				c.JSON(http.StatusOK, collectSysInfo())
 				return
 			}
@@ -2850,17 +2879,72 @@ func collectSysInfo() sysInfoPayload {
 	}
 }
 
-// killStaleBackend sends SIGTERM then SIGKILL to any running backend_server processes
-// so port 4001 (P2P/libp2p) and other ports are free before a new instance starts.
-func killStaleBackend(binaryPath string) {
-	binaryName := filepath.Base(binaryPath)
-	if binaryName == "" || binaryName == "." {
-		binaryName = "backend_server"
+// backendRecord is the pidstop record name of the backend_server child this launcher started.
+const backendRecord = "backend_server"
+
+// launcherRunDir is where the launcher records the children it starts (pidstop):
+// <app data dir>/run. It returns an error when the app data dir is unavailable. It never
+// falls back to the world-writable os.TempDir() (mustAppDataDir does, for other callers).
+func launcherRunDir() (string, error) {
+	return launcherRunDirFrom(getAppDataDir)
+}
+
+// runDirFn is the run dir source startBackend uses. It is a var so the tests can stub
+// the refusal path. Production always uses launcherRunDir.
+var runDirFn = launcherRunDir
+
+// launcherRunDirFrom is launcherRunDir with the app data dir source passed in, so tests
+// can exercise the failure path.
+func launcherRunDirFrom(appDir func() (string, error)) (string, error) {
+	dir, err := appDir()
+	if err != nil {
+		return "", fmt.Errorf("launcher run dir unavailable (no app data dir; not falling back to the temp dir): %w", err)
 	}
-	if cmd := exec.Command("pkill", "-TERM", "-x", binaryName); cmd.Run() == nil {
-		time.Sleep(2 * time.Second)
+	abs, err := filepath.Abs(dir)
+	if err != nil || dir == "" {
+		return "", fmt.Errorf("launcher run dir unavailable: app data dir %q is not usable", dir)
 	}
-	exec.Command("pkill", "-KILL", "-x", binaryName).Run() //nolint:errcheck
+	return filepath.Join(abs, "run"), nil
+}
+
+// startBackendChild starts the backend_server command and records its pid under runDir,
+// so a later launcher that finds this one dead can stop the child. Only the recorded pid
+// is ever signalled. It fails closed: an empty runDir (no usable run dir) returns an error
+// before anything is started, and a child that cannot be recorded (for example an untrusted
+// run dir that pidstop refuses) is stopped again and the error returned. A child is never
+// left running unrecorded.
+func startBackendChild(runDir string, cmd *exec.Cmd) error {
+	if runDir == "" {
+		log.Printf("ERROR: backend_server not started: no usable run dir (a later launcher could not stop this child)")
+		return errors.New("backend_server not started: no usable run dir")
+	}
+	// Refuse an untrusted run dir before the child exists. A missing dir is allowed here:
+	// RecordCmd creates it (0700) and checks it again once the child has started.
+	if err := pidstop.CheckRunDir(runDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("ERROR: backend_server not started: run dir %s is not trusted: %v", runDir, err)
+		return fmt.Errorf("backend_server not started: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	pid := cmd.Process.Pid
+	if err := pidstop.RecordCmd(runDir, backendRecord, cmd); err != nil {
+		log.Printf("ERROR: could not record backend_server pid %d in run dir %s: %v; stopping the child (fail closed)", pid, runDir, err)
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return fmt.Errorf("backend_server pid %d not recorded, stopped: %w", pid, err)
+	}
+	return nil
+}
+
+// killStaleBackend stops the backend_server recorded in runDir by an earlier launcher that
+// died without stopping it, so port 4001 (P2P/libp2p) and other ports are free before a new
+// instance starts. Only that recorded pid is signalled, and only while it is still the process
+// the record names. No process is matched by name.
+func killStaleBackend(runDir string) {
+	if _, err := pidstop.StopNamed(runDir, backendRecord); err != nil {
+		log.Printf("stale backend_server record in %s not usable: %v", runDir, err)
+	}
 }
 
 // waitForPortFreeMain blocks until the given TCP port is no longer occupied or the deadline.
@@ -2877,68 +2961,16 @@ func waitForPortFreeMain(port int, deadline time.Duration) bool {
 	return false
 }
 
-// killTCPPortListenersMain aggressively terminates anything listening on the given TCP port.
-// This is intentionally best-effort and non-interactive so startup can self-heal stale runs.
+// killTCPPortListenersMain does not signal anything listening on the given TCP port. A
+// listener this launcher did not start is not ours to stop (Q152), so the port is left as
+// it is: the holder is reported, and the caller decides whether the port is still usable.
 func killTCPPortListenersMain(port int) {
-	portSpec := fmt.Sprintf("%d/tcp", port)
-
-	// Prefer fuser when available because it directly targets the socket and does not
-	// require us to infer PIDs from tool output.
-	if _, err := exec.LookPath("fuser"); err == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-
-		if out, err := exec.CommandContext(ctx, "fuser", "-k", "-TERM", portSpec).CombinedOutput(); err == nil {
-			if len(strings.TrimSpace(string(out))) > 0 {
-				log.Printf("fuser terminated listeners on port %d: %s", port, strings.TrimSpace(string(out)))
-			} else {
-				log.Printf("fuser terminated listeners on port %d", port)
-			}
-		}
-
-		// Give listeners a moment to exit, then escalate if needed.
-		time.Sleep(1 * time.Second)
-		if waitForPortFreeMain(port, 500*time.Millisecond) {
-			return
-		}
-
-		_, _ = exec.CommandContext(ctx, "fuser", "-k", "-KILL", portSpec).CombinedOutput()
-		time.Sleep(500 * time.Millisecond)
-		if waitForPortFreeMain(port, 500*time.Millisecond) {
-			return
-		}
-	}
-
 	pids := listenerPIDsOnTCPPortMain(port)
 	if len(pids) == 0 {
-		log.Printf("No listener PIDs found for port %d", port)
+		log.Printf("Port %d is held by a process this launcher did not start; not signalled", port)
 		return
 	}
-
-	log.Printf("Port %d is in use by PID(s): %v", port, pids)
-	for _, pid := range pids {
-		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
-			log.Printf("Failed to SIGTERM PID %d on port %d: %v", pid, port, err)
-		}
-	}
-
-	time.Sleep(1 * time.Second)
-
-	stillAlive := make([]int, 0, len(pids))
-	for _, pid := range pids {
-		if err := syscall.Kill(pid, 0); err == nil {
-			stillAlive = append(stillAlive, pid)
-		}
-	}
-
-	if len(stillAlive) > 0 {
-		log.Printf("Escalating to SIGKILL for PID(s): %v", stillAlive)
-		for _, pid := range stillAlive {
-			if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
-				log.Printf("Failed to SIGKILL PID %d on port %d: %v", pid, port, err)
-			}
-		}
-	}
+	log.Printf("Port %d is held by PID(s) %v, which this launcher did not start; not signalled", port, pids)
 }
 
 func listenerPIDsOnTCPPortMain(port int) []int {
@@ -2954,7 +2986,7 @@ func listenerPIDsViaLsofMain(port int) []int {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	out, err := exec.CommandContext(ctx, "lsof", "-nP", "-t", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN").Output()
+	out, err := newChildCmd(ctx, nil, "lsof", "-nP", "-t", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN").Output()
 	if err != nil && len(out) == 0 {
 		return nil
 	}
@@ -2966,7 +2998,7 @@ func listenerPIDsViaSSMain(port int) []int {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	out, err := exec.CommandContext(ctx, "ss", "-H", "-ltnp").Output()
+	out, err := newChildCmd(ctx, nil, "ss", "-H", "-ltnp").Output()
 	if err != nil && len(out) == 0 {
 		return nil
 	}
@@ -3082,13 +3114,14 @@ func appendValidationServiceChildEnv(cfg *Config, env []string) []string {
 	return env
 }
 
-// ensureMainHTTPPortFree kills any existing listeners on the main HTTP port before startup.
+// ensureMainHTTPPortFree waits for the main HTTP port to be free before startup. Listeners
+// are reported, never signalled: the launcher stops only the children it recorded.
 func ensureMainHTTPPortFree(port int) error {
 	if waitForPortFreeMain(port, 250*time.Millisecond) {
 		return nil
 	}
 
-	log.Printf("Port %d is already in use; attempting automatic cleanup...", port)
+	log.Printf("Port %d is already in use; listeners this launcher did not start are not signalled", port)
 	killTCPPortListenersMain(port)
 
 	deadline := 10 * time.Second
@@ -3097,7 +3130,7 @@ func ensureMainHTTPPortFree(port int) error {
 		return nil
 	}
 
-	return fmt.Errorf("port %d is still in use after automatic cleanup", port)
+	return fmt.Errorf("port %d is still in use; it is held by a process this launcher did not start", port)
 }
 
 // validationChainSocketPath and transactionChainSocketPath resolve the Unix
@@ -3173,7 +3206,7 @@ func (app *ServerApp) startValidationChain(ctx context.Context) error {
 	// boot.key in startBackend) and never hand the child a broad Bao token.
 	if app.bao != nil {
 		if st := app.bao.Health(); st.State == knirvbao.Ready {
-			if adminToken := strings.TrimSpace(os.Getenv("KNIRV_BAO_TOKEN")); adminToken != "" {
+			if adminToken := strings.TrimSpace(baoAdminToken()); adminToken != "" {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
 				if wrap, err := MintRoleSecretID(ctx, app.bao.Socket(), adminToken, BaoRoleValidation, 60*time.Second); err == nil {
@@ -3204,6 +3237,13 @@ func (app *ServerApp) startValidationChain(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("load Validation Chain service key for legacy child handoff: %w", err)
 	}
+	// Record the validation-chain child under the launcher run dir (pidstop), so a later launcher
+	// stops it before starting its own. An empty run dir makes the chain refuse to start.
+	chainRunDir, chainRunDirErr := runDirFn()
+	if chainRunDirErr != nil {
+		log.Printf("Warning: validation chain run dir unavailable, chain will not start: %v", chainRunDirErr)
+	}
+	validationchain.Get().SetRunDir(chainRunDir)
 	if err := embedded.GetManager().StartValidationChain(ctx, socketPath, servicePrivateKey); err != nil {
 		return fmt.Errorf("start Validation Chain: %w", err)
 	}
@@ -3238,8 +3278,15 @@ func (app *ServerApp) startValidationChain(ctx context.Context) error {
 // Embedded graph and chain metrics are scraped over their private Unix sockets.
 // Explicit monitor URL overrides take precedence.
 func (app *ServerApp) startMonitor(ctx context.Context) error {
+	// Fail closed: with no usable launcher JWT secret (unset or shorter than the
+	// minimum) the monitor/gateway admin path is not started. The reason is logged
+	// by the caller; no secret value is logged.
+	gatewayJWTSecret := jwtSigningSecret()
+	if !monitorSecretConfigured(gatewayJWTSecret) {
+		return errors.New("launcher JWT secret is not usable: unset or shorter than the required minimum")
+	}
 	cfg := &monitor.Config{
-		GatewayJWTSecret: jwtSigningSecret(),
+		GatewayJWTSecret: gatewayJWTSecret,
 		ProbeSockets: map[string]string{
 			"knirvgraph": filepath.Join(mustAppDataDir(), "sockets", "graph.sock"),
 			"knirvchain": filepath.Join(mustAppDataDir(), "sockets", "chain.sock"),
@@ -3533,8 +3580,19 @@ func (app *ServerApp) startBackend() error {
 	// Kill any stale backend_server processes from previous runs so they do not
 	// hold the P2P port (4001) or other resources that would cause the new
 	// instance to crash on startup.
-	log.Println("Killing any stale backend_server processes...")
-	killStaleBackend(app.backendPath)
+	// Fail closed: without a run dir the launcher can neither stop a stale child nor record
+	// the new one, so backend_server is not started at all.
+	runDir, err := runDirFn()
+	if err != nil {
+		log.Printf("ERROR: backend_server not started: cannot resolve the launcher run dir: %v", err)
+		return fmt.Errorf("backend_server not started: %w", err)
+	}
+	if runDir == "" {
+		log.Printf("ERROR: backend_server not started: the launcher run dir is empty")
+		return errors.New("backend_server not started: empty launcher run dir")
+	}
+	log.Println("Stopping any stale backend_server recorded by an earlier launcher...")
+	killStaleBackend(runDir)
 	if !waitForPortFreeMain(4001, 8*time.Second) {
 		log.Println("Warning: P2P port 4001 still occupied after kill — proceeding anyway")
 	}
@@ -3559,7 +3617,7 @@ func (app *ServerApp) startBackend() error {
 	if app.config.AutoStartDirect {
 		log.Println("Direct ASIC mode requested; forwarding -direct to backend")
 	}
-	app.backendCmd = exec.Command(app.backendPath, backendArgs...)
+	app.backendCmd = newChildCmd(context.Background(), nil, app.backendPath, backendArgs...)
 
 	// Resolve the browser-facing origin before spawning backend_server. The
 	// backend passes this same value to KNIRVGATEWAY, whose cloudflared tunnel
@@ -3612,7 +3670,7 @@ func (app *ServerApp) startBackend() error {
 	baoBackendHandedOff := false
 	if app.bao != nil {
 		if st := app.bao.Health(); st.State == knirvbao.Ready {
-			if adminToken := strings.TrimSpace(os.Getenv("KNIRV_BAO_TOKEN")); adminToken != "" {
+			if adminToken := strings.TrimSpace(baoAdminToken()); adminToken != "" {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
 				if wrap, err := MintRoleSecretID(ctx, app.bao.Socket(), adminToken, BaoRoleBackend, 60*time.Second); err == nil {
@@ -3894,11 +3952,13 @@ func (app *ServerApp) startBackend() error {
 	}
 
 	env = factualityEmbeddingEnv(env, viper.GetViper())
-	app.backendCmd.Env = env
+	// Strip KNIRV_BAO_TOKEN from the final backend env (Q87); buildBackendEnv already
+	// strips the base, this covers anything appended after it.
+	app.backendCmd.Env = childEnv(env)
 	app.backendCmd.Stdout = os.Stdout
 	app.backendCmd.Stderr = os.Stderr
 
-	if err := app.backendCmd.Start(); err != nil {
+	if err := startBackendChild(runDir, app.backendCmd); err != nil {
 		return fmt.Errorf("failed to start unified backend: %w", err)
 	}
 
@@ -3924,11 +3984,12 @@ func (app *ServerApp) startBackend() error {
 	// and KNIRVGATEWAY's own health wait budgets up to StartTimeout (30s, see
 	// pkg/knirvgateway/manager.go) before giving up and letting backend_server
 	// continue. So backend_server's own /health endpoint can legitimately take
-	// well over 30s to come up — a 30s budget here fired spuriously even on runs
-	// that succeeded a bit over a minute later. 150s covers gateway's worst case
-	// (stale-process/port cleanup + its own 30s health timeout) plus the graph,
-	// chain, models, arena, and inference-provider setup that follows it.
-	const backendHealthTimeout = 150 * time.Second
+	// well over 30s to come up. On a cold root-node launch the serial chain,
+	// gateway, arena, and provider health waits can take more than five minutes;
+	// the former 150s deadline exited the launcher while the backend continued
+	// correctly booting in the background. The default leaves headroom for that
+	// valid first-run path and can be adjusted by an operator when needed.
+	backendHealthTimeout := configuredBackendHealthTimeout()
 	deadline := time.Now().Add(backendHealthTimeout)
 	started := time.Now()
 	lastStageLog := time.Time{}
@@ -3959,6 +4020,24 @@ func (app *ServerApp) startBackend() error {
 		time.Sleep(500 * time.Millisecond)
 	}
 	return fmt.Errorf("unified backend did not become healthy within %s", backendHealthTimeout)
+}
+
+const defaultBackendHealthTimeout = 8 * time.Minute
+
+// configuredBackendHealthTimeout reads KNIRV_BACKEND_HEALTH_TIMEOUT. Values below
+// 30 seconds or above 30 minutes are rejected so a typo cannot make startup fail
+// immediately or wait indefinitely.
+func configuredBackendHealthTimeout() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("KNIRV_BACKEND_HEALTH_TIMEOUT"))
+	if raw == "" {
+		return defaultBackendHealthTimeout
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < 30*time.Second || d > 30*time.Minute {
+		log.Printf("Invalid KNIRV_BACKEND_HEALTH_TIMEOUT=%q; using %s", raw, defaultBackendHealthTimeout)
+		return defaultBackendHealthTimeout
+	}
+	return d
 }
 
 func ollamaHarnessEnv() []string {
@@ -4044,6 +4123,9 @@ func (app *ServerApp) stopBackend() {
 	if app.backendCmd != nil && app.backendCmd.Process != nil {
 		pid := app.backendCmd.Process.Pid
 		log.Printf("Stopping unified backend (PID: %d)", pid)
+		if runDir, err := runDirFn(); err == nil {
+			defer pidstop.ForgetNamed(runDir, backendRecord, pid)
+		}
 
 		// Send SIGTERM for graceful shutdown
 		if err := app.backendCmd.Process.Signal(syscall.SIGTERM); err != nil {
@@ -4203,7 +4285,15 @@ func validateProductionCredentials() error {
 }
 
 // Start starts the KNIRV-SERVER application
-func (app *ServerApp) Start() error {
+func (app *ServerApp) Start() (err error) {
+	// Any failure below stops whatever already started, through the same ordered path as a
+	// normal exit (Stop), before the error reaches main. Nothing is stopped on success.
+	defer func() {
+		if err != nil {
+			app.stopAfterFailedStart(err)
+		}
+	}()
+
 	if err := ensureMainHTTPPortFree(app.config.Port); err != nil {
 		return err
 	}
@@ -4253,14 +4343,6 @@ func (app *ServerApp) Start() error {
 		log.Printf("WARN: OpenBao was not started: %v", err)
 	}
 	baoCancel()
-	started := false
-	defer func() {
-		if !started {
-			if err := app.stopOpenBao(); err != nil {
-				log.Printf("WARN: OpenBao shutdown after startup failure: %v", err)
-			}
-		}
-	}()
 
 	production := strings.EqualFold(strings.TrimSpace(app.config.NetworkMode), "production")
 	requiredServices := []struct {
@@ -4335,9 +4417,14 @@ func (app *ServerApp) Start() error {
 		go app.maybePublishRootRegistry(context.Background(), app.rootPrivateKeyHex)
 	}
 
-	// pi_2d2_bond_server: publish this node's Transaction Chain address to the
-	// network registry (and keep it fresh). Non-blocking and never fatal.
-	go app.startNodeRegistry(context.Background())
+	// KNIRVGATEWAY owns bootnode discovery registration.  It advertises the
+	// externally reachable P2P endpoint (resolved public IP, P2P port, and
+	// public tunnel hostname).  Do not also register from the launcher: this
+	// process only owns the internal HTTP listener (usually 0.0.0.0:8090),
+	// which is neither a public node address nor a P2P endpoint.  A second
+	// registration here overwrote/competed with the gateway record and, behind
+	// Cloudflare Tunnel, was rejected because the bind address is private.
+	log.Printf("Network discovery registration is managed by KNIRVGATEWAY")
 
 	// Create HTTP server
 	// WriteTimeout is 0 (disabled) so SSE and long-lived streaming responses are
@@ -4375,8 +4462,20 @@ func (app *ServerApp) Start() error {
 	// llama.cpp only after a Colibri failure. The MiniCPM server starts once that has
 	// settled (see local_inference.go). Its failure is isolated from KNIRVSERVER.
 
-	started = true
 	return nil
+}
+
+// stopAfterFailedStart stops everything a failed Start already began. It runs Stop, the
+// same ordered shutdown a normal exit uses, once. Stop bounds its orderly steps with their
+// own timeouts (for example the backend gets 30s of SIGTERM before SIGKILL, OpenBao 10s,
+// KNIRVMONITOR 15s, agent control 30s), then reaps leftover descendants for 5s. Every step
+// is nil-safe, so a failure before anything started stops nothing. The caller still returns
+// the original startup error.
+func (app *ServerApp) stopAfterFailedStart(cause error) {
+	log.Printf("Startup failed (%v); stopping the services already started", cause)
+	if err := app.Stop(); err != nil {
+		log.Printf("WARN: shutdown after failed startup: %v", err)
+	}
 }
 
 // Stop stops the KNIRV-SERVER application
@@ -4438,13 +4537,36 @@ func (app *ServerApp) Stop() error {
 	return nil
 }
 
+// loadSharedEnv loads the shared .env file from the working directory into the process
+// environment, then scrubs KNIRV_BAO_TOKEN again (Q87 fix3). gotenv.Load re-adds any
+// KNIRV_BAO_TOKEN found in .env after the init scrub has run, so the scrub runs after the
+// load and removes it. Precedence matches the base code: an ambient token captured at
+// process start (init) wins over a .env value, and .env supplies the token only when the
+// ambient one was absent or blank. Every env-file loader in the launcher graph must go
+// through this helper.
+func loadSharedEnv() {
+	ambient := baoAdminToken()
+	// A blank ambient KNIRV_INTERNAL_AUTH_TOKEN (set but empty or whitespace) must not
+	// shadow a real value in .env: gotenv.Load never overrides a variable that is present.
+	// Remove only that blank entry before the load; a non-blank ambient value still wins.
+	if raw, ok := os.LookupEnv(internalAuthTokenEnv); ok && strings.TrimSpace(raw) == "" {
+		_ = os.Unsetenv(internalAuthTokenEnv)
+	}
+	_ = gotenv.Load()
+	scrubBaoAdminTokenAtStartup()
+	normalizeInternalAuthTokenEnv()
+	if strings.TrimSpace(ambient) != "" {
+		launcherBaoAdminToken = ambient
+	}
+}
+
 // loadConfig loads configuration from file and environment
 func loadConfig() (*Config, error) {
 	// Load the shared environment before resolving the network mode or reading
 	// encrypted node keys. Existing process environment values always win.
 	// In particular, this makes ORACLE_KEY_PASSWORD / BOOT_KEY_PASSWORD
 	// available in clean testnet launches just as they are in production.
-	_ = gotenv.Load()
+	loadSharedEnv()
 
 	// Parse command line flags
 	var (
@@ -4620,6 +4742,18 @@ func Run(assets Assets) {
 	BuildTime = assets.BuildTime
 	GitCommit = assets.GitCommit
 
+	// Key discovery is implemented by the SDK WASM core. Install the exact core
+	// carried by this distribution before any root.key / boot.key lookup can
+	// invoke it, rather than relying on a matching SDK release already existing
+	// at releases.knirv.com.
+	appDataDir, err := getAppDataDir()
+	if err != nil {
+		log.Fatalf("Failed to locate application data directory for SDK core: %v", err)
+	}
+	if err := embeddedbao.InstallSDKCore(appDataDir); err != nil {
+		log.Fatalf("Failed to install embedded SDK core: %v", err)
+	}
+
 	// Print version information
 	fmt.Printf("KNIRV-SERVER v%s (built %s, commit %s)\n", Version, BuildTime, GitCommit)
 
@@ -4659,6 +4793,7 @@ func Run(assets Assets) {
 		AssetName:     "knirv-server",
 		CurrentCommit: GitCommit,
 		BinaryPath:    selfPath,
+		ReexecEnv:     launcherReexecEnv,
 	})
 	app.upd = upd
 	go upd.Start()

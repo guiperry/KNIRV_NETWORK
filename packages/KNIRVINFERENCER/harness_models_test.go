@@ -98,7 +98,7 @@ func rows(ready ...bool) []models.ModelStatus {
 
 func TestDaemonModelsReadinessSharesOneRegistryRead(t *testing.T) {
 	d := &fakeDaemon{registry: rows(true, true, false)}
-	head, heart, hasher := DaemonModels(d.client(t))
+	head, heart, hasher, _ := DaemonModelsAll(d.client(t))
 	ctx := context.Background()
 	if r := head.Ready(ctx); !r.Ready || r.Version != "head-ver" {
 		t.Fatalf("head %+v", r)
@@ -117,7 +117,7 @@ func TestDaemonModelsReadinessSharesOneRegistryRead(t *testing.T) {
 func TestDaemonUnreachableIsNotReady(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
-	head, heart, _ := DaemonModels(models.NewClient(srv.URL, nil))
+	head, heart, _, _ := DaemonModelsAll(models.NewClient(srv.URL, nil))
 	if head.Ready(context.Background()).Ready || heart.Ready(context.Background()).Ready {
 		t.Fatal("an unreachable daemon is not ready")
 	}
@@ -125,7 +125,7 @@ func TestDaemonUnreachableIsNotReady(t *testing.T) {
 
 func TestHeartDoDecideNeverErrorsOnAbstain(t *testing.T) {
 	d := &fakeDaemon{registry: rows(true, true, true)}
-	_, heart, _ := DaemonModels(d.client(t))
+	_, heart, _, _ := DaemonModelsAll(d.client(t))
 	res, err := heart.Do(context.Background(), Task{Kind: KindDecide, Input: models.AdviseContext{CurrentPhase: "build"}})
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func TestHeartDoDecideNeverErrorsOnAbstain(t *testing.T) {
 
 func TestHeartChooseRouteHead(t *testing.T) {
 	d := &fakeDaemon{registry: rows(true, true, true), routeHead: true, routePick: "llama"}
-	_, heart, _ := DaemonModels(d.client(t))
+	_, heart, _, _ := DaemonModelsAll(d.client(t))
 	c, err := heart.Choose(context.Background(), Task{Kind: KindGenerate}, []string{"heart", "llama"})
 	if err != nil || c.Model != "llama" || c.Confidence < 0.8 || c.Version != "head-9" {
 		t.Fatalf("%+v %v", c, err)
@@ -150,7 +150,7 @@ func TestHeartChooseRouteHead(t *testing.T) {
 
 func TestHeartChooseWithoutRouteHeadAbstainsAndIsRemembered(t *testing.T) {
 	d := &fakeDaemon{registry: rows(true, true, true)}
-	_, heart, _ := DaemonModels(d.client(t))
+	_, heart, _, _ := DaemonModelsAll(d.client(t))
 	for i := 0; i < 3; i++ {
 		c, err := heart.Choose(context.Background(), Task{Kind: KindGenerate}, []string{"heart", "llama"})
 		if err != nil || !c.Abstain || !strings.Contains(c.Reason, "no route head") {
@@ -164,7 +164,7 @@ func TestHeartChooseWithoutRouteHeadAbstainsAndIsRemembered(t *testing.T) {
 
 func TestHeadDoVisionAndMirrorGenerate(t *testing.T) {
 	d := &fakeDaemon{registry: rows(true, true, true)}
-	head, _, _ := DaemonModels(d.client(t))
+	head, _, _, _ := DaemonModelsAll(d.client(t))
 	ctx := context.Background()
 
 	r, err := head.Do(ctx, Task{Kind: KindVision, Input: models.VisionRequest{Operation: "describe", Text: "x"}})
@@ -194,7 +194,7 @@ func TestHeadDoVisionAndMirrorGenerate(t *testing.T) {
 
 func TestHeartAndHasherDo(t *testing.T) {
 	d := &fakeDaemon{registry: rows(true, true, true)}
-	_, heart, hasher := DaemonModels(d.client(t))
+	_, heart, hasher, _ := DaemonModelsAll(d.client(t))
 	ctx := context.Background()
 	heart.Ready(ctx)
 	res, err := heart.Do(ctx, Task{Kind: KindGenerate, Input: "hi"})
@@ -382,7 +382,7 @@ func TestBuildPlatformStatus(t *testing.T) {
 	client := d.client(t)
 	fl := &fakeLlama{}
 	llama := fl.model(t, &fakeSkills{ad: &SkillAdapter{Name: "skill-x", BundleHash: "bh", BaseSHA256: "abcdef0123456789"}})
-	head, heart, hasher := DaemonModels(client)
+	head, heart, hasher, _ := DaemonModelsAll(client)
 	h := NewHarness([]HarnessModel{head, heart, hasher, llama}, WithRoutes(map[Kind][]string{KindServerTask: {"llama"}, KindGenerate: {"heart", "llama"}}))
 	_, _, _ = h.Do(context.Background(), Task{Kind: KindServerTask, Input: "p"})
 

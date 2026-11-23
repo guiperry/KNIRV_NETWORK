@@ -4,26 +4,42 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/types/known/structpb"
+
+	pb "KNIRVCHAIN/internal/protocol/proto"
 	"KNIRVCHAIN/internal/types"
 )
 
-func TestProofVerifier_ValidateSkill(t *testing.T) {
+// mustStruct builds a protobuf Struct for test fixtures.
+func mustStruct(t *testing.T, m map[string]interface{}) *structpb.Struct {
+	t.Helper()
+	s, err := structpb.NewStruct(m)
+	if err != nil {
+		t.Fatalf("NewStruct: %v", err)
+	}
+	return s
+}
+
+// TestProofVerifier_ValidateSkill_FailsClosed checks that, with no backend
+// wired, ValidateSkill refuses immediately: no fabricated response, no sleep.
+func TestProofVerifier_ValidateSkill_FailsClosed(t *testing.T) {
 	pv := NewProofVerifier("http://localhost:8080")
 
-	errorNode := &types.ErrorNodeRecord{
-		ID:             "test_error_001",
+	errorNode := &pb.ErrorNode{
+		Id:             "test_error_001",
 		ErrorType:      "RuntimeError",
 		ErrorSignature: "sig_001",
 		ModelOrigin:    "gpt-4",
-		Context: map[string]interface{}{
+		Context: mustStruct(t, map[string]interface{}{
 			"language":  "Go",
 			"framework": "Gin",
-		},
-		Status: types.NodeStatusOpen,
+		}),
+		Status: "Open",
 	}
 
 	loraAdapter := &types.LoRAAdapterPointer{
@@ -35,33 +51,70 @@ func TestProofVerifier_ValidateSkill(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
+	start := time.Now()
 	response, err := pv.ValidateSkill(ctx, errorNode, loraAdapter)
-	if err != nil {
-		t.Fatalf("ValidateSkill failed: %v", err)
-	}
+	elapsed := time.Since(start)
 
-	if !response.IsValid {
-		t.Error("Expected validation to be valid")
+	if !errors.Is(err, ErrVerifierNotConfigured) {
+		t.Fatalf("expected ErrVerifierNotConfigured, got err=%v", err)
 	}
-
-	if response.Performance.Accuracy <= 0 || response.Performance.Accuracy > 1.0 {
-		t.Errorf("Invalid accuracy: %v", response.Performance.Accuracy)
+	if response != nil {
+		t.Fatalf("expected no response from placeholder verifier, got %+v", response)
 	}
-
-	if response.ValidationProof == "" {
-		t.Error("Expected validation proof to be set")
+	if elapsed > 500*time.Millisecond {
+		t.Errorf("placeholder verifier must not sleep; took %v", elapsed)
 	}
 }
+
+// TestKNIRVNexusClient_ValidateSkill_NoSleep checks the stub client itself.
+func TestKNIRVNexusClient_ValidateSkill_NoSleep(t *testing.T) {
+	client := NewKNIRVNexusClient("http://localhost:8080")
+	start := time.Now()
+	response, err := client.ValidateSkill(context.Background(), &ValidationRequest{RequestID: "req_x"})
+	elapsed := time.Since(start)
+	if !errors.Is(err, ErrVerifierNotConfigured) || response != nil {
+		t.Fatalf("expected (nil, ErrVerifierNotConfigured), got (%v, %v)", response, err)
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Errorf("stub client must not sleep; took %v", elapsed)
+	}
+}
+
+// TestKNIRVNexusClient_ValidateSkill_CancelledContext returns the context error
+// rather than the placeholder error when the caller has already cancelled.
+func TestKNIRVNexusClient_ValidateSkill_CancelledContext(t *testing.T) {
+	client := NewKNIRVNexusClient("http://localhost:8080")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := client.ValidateSkill(ctx, &ValidationRequest{RequestID: "req_y"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+// TestProofVerifier_InterfaceInjection checks that a test-only fake satisfies
+// Verifier, so a real implementation can be injected later.
+type fakeVerifier struct{}
+
+func (fakeVerifier) ValidateSkill(ctx context.Context, errorNode *pb.ErrorNode, loraAdapter *types.LoRAAdapterPointer) (*ValidationResponse, error) {
+	return &ValidationResponse{IsValid: true}, nil
+}
+
+func (fakeVerifier) ValidateCapabilityProposal(capabilityNode *types.CapabilityNode) (*CapabilityValidationResult, error) {
+	return &CapabilityValidationResult{IsValid: true, ComplianceScore: 0.9}, nil
+}
+
+var _ Verifier = fakeVerifier{}
 
 func TestProofVerifier_GenerateTestCases(t *testing.T) {
 	pv := NewProofVerifier("http://localhost:8080")
 
-	errorNode := &types.ErrorNodeRecord{
-		ID:             "test_error_002",
+	errorNode := &pb.ErrorNode{
+		Id:             "test_error_002",
 		ErrorType:      "TypeError",
 		ErrorSignature: "sig_002",
 		ModelOrigin:    "claude-3",
-		Context:        map[string]interface{}{},
+		Context:        mustStruct(t, map[string]interface{}{}),
 	}
 
 	testCases, err := pv.generateTestCases(errorNode)
@@ -87,8 +140,8 @@ func TestProofVerifier_VerifyValidationResponse(t *testing.T) {
 	pv := NewProofVerifier("http://localhost:8080")
 
 	request := &ValidationRequest{
-		ErrorNode: &types.ErrorNodeRecord{
-			ID: "test_error_003",
+		ErrorNode: &pb.ErrorNode{
+			Id: "test_error_003",
 		},
 		LoRAAdapter: &types.LoRAAdapterPointer{
 			AdapterID: "adapter_002",
@@ -211,7 +264,7 @@ func TestProofVerifier_VerifyProof_InvalidProof(t *testing.T) {
 	}
 }
 
-func TestProofVerifier_ValidateCapabilityProposal(t *testing.T) {
+func TestProofVerifier_ValidateCapabilityProposal_FailsClosed(t *testing.T) {
 	pv := NewProofVerifier("http://localhost:8080")
 
 	capabilityNode := &types.CapabilityNode{
@@ -222,16 +275,11 @@ func TestProofVerifier_ValidateCapabilityProposal(t *testing.T) {
 	}
 
 	result, err := pv.ValidateCapabilityProposal(capabilityNode)
-	if err != nil {
-		t.Fatalf("ValidateCapabilityProposal failed: %v", err)
+	if !errors.Is(err, ErrVerifierNotConfigured) {
+		t.Fatalf("expected ErrVerifierNotConfigured, got err=%v", err)
 	}
-
-	if !result.IsValid {
-		t.Error("Expected capability proposal to be valid")
-	}
-
-	if result.ComplianceScore <= 0 || result.ComplianceScore > 1.0 {
-		t.Errorf("Invalid compliance score: %v", result.ComplianceScore)
+	if result != nil {
+		t.Fatalf("expected no fabricated compliance result, got %+v", result)
 	}
 }
 

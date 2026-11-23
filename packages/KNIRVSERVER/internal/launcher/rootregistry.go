@@ -89,7 +89,7 @@ func deriveRootRegistryID(ownerPubKey []byte) string {
 // private key. It is used to derive this root node's immutable network-registry
 // id. An error is returned for an invalid key.
 func rootPublicKeyFromHex(hexKey string) ([]byte, error) {
-	priv, err := hex.DecodeString(strings.TrimSpace(hexKey))
+	priv, err := decodeRootPrivateKey(hexKey)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +98,17 @@ func rootPublicKeyFromHex(hexKey string) ([]byte, error) {
 		return nil, err
 	}
 	return signer.PublicKey(), nil
+}
+
+// decodeRootPrivateKey accepts the conventional 0x prefix emitted by several
+// key-management tools. The root.key value remains hex-only after normalization;
+// accepting the prefix keeps registry setup and publication on the same key path.
+func decodeRootPrivateKey(hexKey string) ([]byte, error) {
+	key := strings.TrimSpace(hexKey)
+	if len(key) >= 2 && (key[:2] == "0x" || key[:2] == "0X") {
+		key = key[2:]
+	}
+	return hex.DecodeString(key)
 }
 
 // configureNodeRegistrationID sets KNIRV_NODE_REGISTRATION_ID in the launcher
@@ -327,7 +338,7 @@ func (app *ServerApp) rootRegistrySigner(ctx context.Context, legacy knirvsignin
 		log.Printf("[REGISTRY] WARN root registry signing: legacy-local fallback (OpenBao state %s)", st.State)
 		return legacy, "legacy-local"
 	}
-	token := strings.TrimSpace(os.Getenv("KNIRV_BAO_TOKEN"))
+	token := strings.TrimSpace(baoAdminToken())
 	if token == "" {
 		log.Printf("[REGISTRY] WARN root registry signing: legacy-local fallback (no OpenBao token in launcher)")
 		return legacy, "legacy-local"
@@ -351,7 +362,7 @@ func (app *ServerApp) rootRegistrySigner(ctx context.Context, legacy knirvsignin
 // it to the Worker's signed registration endpoint. It returns nil on success. The
 // Worker URL must be HTTPS except for an explicit loopback test endpoint.
 func (app *ServerApp) publishRootRegistryRecord(ctx context.Context, rootPrivKeyHex string) error {
-	priv, err := hex.DecodeString(rootPrivKeyHex)
+	priv, err := decodeRootPrivateKey(rootPrivKeyHex)
 	if err != nil {
 		return fmt.Errorf("decode root key: %w", err)
 	}

@@ -23,6 +23,7 @@ import (
 	"knirvmodels/internal/cli/embedded"
 	"knirvmodels/internal/cli/headless"
 	"knirvmodels/internal/cli/ui"
+	"knirvmodels/internal/pidstop"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -224,11 +225,30 @@ func shutdownPipelineProcess(cmd *exec.Cmd) {
 		}
 	}
 
-	pipelineBinaries := []string{"data-mapper", "data-encoder", "data-seeder"}
-	for _, bin := range pipelineBinaries {
-		exec.Command("pkill", "-TERM", "-f", bin).Run()
-		time.Sleep(100 * time.Millisecond)
-		exec.Command("pkill", "-KILL", "-f", bin).Run()
+	// Stop only the pipeline processes this CLI recorded when it started them.
+	// Nothing is matched by name, so other processes on the host are not touched.
+	for _, bin := range []string{"data-mapper", "data-encoder", "data-seeder"} {
+		stopRecordedPipeline(bin)
+	}
+}
+
+// stopRecordedPipeline stops the process recorded for bin, if it is still ours.
+func stopRecordedPipeline(bin string) {
+	path, err := embedded.PipelinePIDPath(bin)
+	if err != nil {
+		fmt.Printf("%s: app data dir unavailable (%v); no pid record to stop\n", bin, err)
+		return
+	}
+	outcome, err := pidstop.StopRecorded(path, pidstop.DefaultOps())
+	switch {
+	case err != nil:
+		fmt.Printf("%s: pid record was unusable and has been removed (%v)\n", bin, err)
+	case outcome == pidstop.Stale:
+		fmt.Printf("%s: recorded pid is no longer this binary; not signalled\n", bin)
+	case outcome == pidstop.Stopped:
+		fmt.Printf("%s: stopped\n", bin)
+	case outcome == pidstop.Killed:
+		fmt.Printf("%s: ignored SIGTERM, killed\n", bin)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"syscall"
 	"time"
 
 	"knirvmodels/pkg/hashing/core"
@@ -27,7 +28,12 @@ type UbpfMethod struct {
 	// CGMiner API access
 	cgminerPath string
 	cgminerAPI  string
+	// cgminerCmd is the CGMiner child this method started. Only this process is signalled.
+	cgminerCmd *exec.Cmd
 }
+
+// cgminerStopWait is how long the owned CGMiner gets to exit after SIGTERM before SIGKILL.
+const cgminerStopWait = 5 * time.Second
 
 // NewUbpfMethod creates a new uBPF hashing method
 func NewUbpfMethod(devicePath, cgminerPath string) *UbpfMethod {
@@ -112,12 +118,8 @@ func (m *UbpfMethod) initializeUSB() error {
 		return fmt.Errorf("USB device not accessible: %w", err)
 	}
 
-	// Try to stop CGMiner if it's running
-	if m.cgminerPath != "" {
-		cmd := exec.Command("pkill", "cgminer")
-		cmd.Run()
-		time.Sleep(1 * time.Second)
-	}
+	// A CGMiner that is already running was not started by this method, so it is
+	// not stopped here. There is no host-wide kill by name.
 
 	// Try to open device directly
 	// TODO: Implement direct USB device access
@@ -132,6 +134,7 @@ func (m *UbpfMethod) initializeCGMiner() error {
 		if err := cmd.Start(); err != nil {
 			return fmt.Errorf("failed to start CGMiner: %w", err)
 		}
+		m.cgminerCmd = cmd
 		time.Sleep(3 * time.Second) // Wait for CGMiner to start
 	}
 
@@ -164,12 +167,31 @@ func (m *UbpfMethod) Shutdown() error {
 	}
 
 	// Stop CGMiner if we started it
-	if m.cgminerPath != "" {
-		cmd := exec.Command("pkill", "cgminer")
-		cmd.Run()
-	}
+	m.stopOwnedCGMiner()
 
 	return nil
+}
+
+// stopOwnedCGMiner signals SIGTERM to the CGMiner child this method started, then
+// SIGKILL if it has not exited after cgminerStopWait. It never signals by name.
+func (m *UbpfMethod) stopOwnedCGMiner() {
+	cmd := m.cgminerCmd
+	m.cgminerCmd = nil
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(cgminerStopWait):
+		_ = cmd.Process.Kill()
+		<-done
+	}
 }
 
 // ComputeHash computes a single SHA-256 hash

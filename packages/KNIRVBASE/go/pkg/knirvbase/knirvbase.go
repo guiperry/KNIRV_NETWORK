@@ -307,6 +307,24 @@ func (ds *NRVDataset) Flush() error {
 	return ds.storage.Flush(ds.name)
 }
 
+// AppendFrameWithPayload writes one frame that carries a FramePayload section
+// (nrv.FramePayload, encoded with the canonical codec). The frame is written
+// immediately and signed with the dataset's key, and the payload is covered by
+// that signature. It does not go through the frame ticker, so it neither waits
+// for Flush nor mixes its brackets with pending ones. Brackets are passed as
+// encoded bytes (nrv.BracketSize each) with their index, as the storage layer
+// expects them.
+func (ds *NRVDataset) AppendFrameWithPayload(
+	frameID string,
+	bracketBuf []byte,
+	payload nrv.FramePayload,
+	bracketIndex []nrv.BracketMeta,
+	thermo nrv.ThermoAtmosphere,
+	ling nrv.LinguisticMapping,
+) error {
+	return ds.storage.AppendFrameWithPayload(ds.name, frameID, bracketBuf, payload, bracketIndex, thermo, ling)
+}
+
 // Frames lists the dataset's live frames (metadata only).
 func (ds *NRVDataset) Frames() ([]nrv.FrameEntry, error) {
 	return ds.storage.Frames(ds.name)

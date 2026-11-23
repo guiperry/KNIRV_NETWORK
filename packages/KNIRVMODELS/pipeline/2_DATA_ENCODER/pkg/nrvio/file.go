@@ -43,6 +43,12 @@ type BracketIndexEntry struct {
 	Index int    `json:"index"`
 	Type  string `json:"type"`
 	XOR   []byte `json:"xor,omitempty"`
+	// WindowEnd is this bracket's own token-window end: an exclusive position in
+	// the token stream, the same coordinates as TokenWindow.Start. The bracket's
+	// window start is its SubSecondUS, so [SubSecondUS, WindowEnd) is its window.
+	// It lives only in this JSON registry entry, not in the 80-byte bracket, and
+	// readers that predate it ignore the key. Nil when the frame did not record it.
+	WindowEnd *int `json:"window_end,omitempty"`
 }
 type Registry struct {
 	Version string       `json:"version"`

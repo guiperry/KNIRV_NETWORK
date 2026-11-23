@@ -7,7 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
+
+	"data-mapper/internal/pidstop"
 )
 
 // ScriptCommands maps script names to their Go implementations
@@ -326,84 +327,76 @@ func isValidMode(mode string) bool {
 	return false
 }
 
-// KillDataminer kills all running data-mapper processes
+// KillDataminer stops the data-mapper process this CLI recorded when it started it.
+// Nothing is matched by name, so other processes on the host are not signalled.
 func KillDataminer() error {
-	fmt.Println("🛑 Killing all data-mapper processes...")
+	fmt.Println("🛑 Stopping the data-mapper process recorded at start...")
 
-	// Get the project root to find the kill script
-	projectRoot, err := getProjectRoot()
+	// The CLI records the pid of each pipeline process it starts under
+	// <app data>/run/data-mapper.pid and passes the app data dir as KNIRV_APP_DATA_DIR.
+	appDataDir := strings.TrimSpace(os.Getenv("KNIRV_APP_DATA_DIR"))
+	if appDataDir == "" {
+		fmt.Println("⚠️  KNIRV_APP_DATA_DIR is not set, so the pid record cannot be located. Nothing was signalled.")
+		return nil
+	}
+	return stopRecordedDataminer(appDataDir)
+}
+
+// stopRecordedDataminer stops the data-mapper pid recorded under appDataDir/run,
+// but only if that pid is still the process the CLI started.
+func stopRecordedDataminer(appDataDir string) error {
+	path, err := pidstop.PathFor(filepath.Join(appDataDir, "run"), "data-mapper")
 	if err != nil {
-		projectRoot = "."
+		return err
 	}
-
-	killScript := filepath.Join(projectRoot, "scripts", "kill_datamapper.sh")
-
-	// Check if the script exists
-	if _, err := os.Stat(killScript); os.IsNotExist(err) {
-		// Fallback: try to kill directly
-		fmt.Println("⚠️  Kill script not found, using fallback method...")
-		return killDataminerFallback()
+	outcome, err := pidstop.StopRecorded(path, pidstop.DefaultOps())
+	switch {
+	case err != nil:
+		fmt.Printf("data-mapper: pid record was unusable and has been removed (%v)\n", err)
+	case outcome == pidstop.NotRecorded:
+		fmt.Println("No data-mapper process is recorded; nothing to stop.")
+	case outcome == pidstop.Stale:
+		fmt.Println("data-mapper: recorded pid is no longer this binary; not signalled")
+	case outcome == pidstop.Stopped:
+		fmt.Println("data-mapper: stopped")
+	case outcome == pidstop.Killed:
+		fmt.Println("data-mapper: ignored SIGTERM, killed")
 	}
-
-	// Run the kill script
-	cmd := exec.Command("bash", killScript)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("failed to run kill script: %w", err)
-	}
-
 	return nil
 }
 
-// killDataminerFallback kills data-mapper processes directly without the script
-func killDataminerFallback() error {
-	// Try graceful shutdown first
-	fmt.Println("🛑 Sending SIGTERM to data-mapper processes...")
-	exec.Command("pkill", "-TERM", "-f", "data-mapper").Run()
-
-	// Wait a bit
-	time.Sleep(2 * time.Second)
-
-	// Check if any are still running
-	cmd := exec.Command("pgrep", "-f", "data-mapper")
-	output, _ := cmd.Output()
-
-	if len(output) > 0 {
-		fmt.Println("⚠️  Processes still running, sending SIGKILL...")
-		exec.Command("pkill", "-KILL", "-f", "data-mapper").Run()
-	}
-
-	fmt.Println("✅ Done")
-	return nil
-}
-
-// KillServers kills all running opencode and ollama processes
+// KillServers stops the opencode server this program started. Its pid is recorded
+// under <app data>/run/opencode.pid. No process is matched by name, so an ollama or
+// opencode server started by someone else is not signalled.
 func KillServers() error {
-	fmt.Println("🛑 Killing all opencode and ollama processes...")
+	fmt.Println("🛑 Stopping the opencode server recorded at start...")
 
-	// Get the project root to find the kill script
-	projectRoot, err := getProjectRoot()
-	if err != nil {
-		projectRoot = "."
+	appDataDir := strings.TrimSpace(os.Getenv("KNIRV_APP_DATA_DIR"))
+	if appDataDir == "" {
+		fmt.Println("⚠️  KNIRV_APP_DATA_DIR is not set, so the pid record cannot be located. Nothing was signalled.")
+		return nil
 	}
+	return stopRecordedServer(appDataDir, openCodeRecord)
+}
 
-	killScript := filepath.Join(projectRoot, "scripts", "kill_servers.sh")
+// openCodeRecord is the pid record name for the opencode server this program starts.
+const openCodeRecord = "opencode"
 
-	// Check if the script exists
-	if _, err := os.Stat(killScript); os.IsNotExist(err) {
-		return fmt.Errorf("kill script not found at %s", killScript)
+// stopRecordedServer stops the process recorded as appDataDir/run/<name>.pid, if it is
+// still the process that was started. A missing or stale record signals nothing.
+func stopRecordedServer(appDataDir, name string) error {
+	outcome, err := pidstop.StopNamed(filepath.Join(appDataDir, "run"), name)
+	switch {
+	case err != nil:
+		fmt.Printf("%s: pid record was unusable and has been removed (%v)\n", name, err)
+	case outcome == pidstop.NotRecorded:
+		fmt.Printf("No %s process is recorded; nothing to stop.\n", name)
+	case outcome == pidstop.Stale:
+		fmt.Printf("%s: recorded pid is no longer this process; not signalled\n", name)
+	case outcome == pidstop.Stopped:
+		fmt.Printf("%s: stopped\n", name)
+	case outcome == pidstop.Killed:
+		fmt.Printf("%s: ignored SIGTERM, killed\n", name)
 	}
-
-	// Run the kill script
-	cmd := exec.Command("bash", killScript)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("failed to run kill script: %w", err)
-	}
-
 	return nil
 }

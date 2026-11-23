@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"KNIRVCHAIN/internal/safego"
 )
 
 // WebSocketServer handles WebSocket connections for real-time updates
@@ -85,50 +87,64 @@ func (s *WebSocketServer) Start() error {
 		Handler: mux,
 	}
 
-	// Start HTTP server in a goroutine
-	go func() {
+	// Start HTTP server in a supervised goroutine. ListenAndServe returns on its
+	// own when the bind fails or Shutdown is called, and a restart after a panic
+	// is refused by the server (already closed), so this is restart-safe.
+	safego.SuperviseGo("dataengine.listener", func() {
 		err := s.server.ListenAndServe()
 		if err != nil && err != http.ErrServerClosed {
 			fmt.Printf("WebSocket server error: %s\n", err.Error())
 		}
-	}()
+	}, safego.SuperviseOpts{Ctx: s.ctx})
 
-	// Start broadcast handler
-	go s.handleBroadcasts()
+	// Start broadcast handler. It is a select loop over ctx and the broadcast
+	// channel with no per-run state, so it is restart-safe.
+	safego.SuperviseGo("dataengine.handleBroadcasts", s.handleBroadcasts, safego.SuperviseOpts{Ctx: s.ctx})
 
 	// Subscribe to data engine events
 	if s.dataEngine != nil {
-		// Handle alerts
-		go func() {
+		// Handle alerts. The channel is a fixed field of the data engine, so a
+		// restarted loop reads the same channel.
+		safego.SuperviseGo("dataengine.alerts", func() {
 			alertChan := s.dataEngine.GetAlertChannel()
 			for {
 				select {
 				case <-s.ctx.Done():
 					return
 				case alert := <-alertChan:
-					s.broadcast <- map[string]interface{}{
+					// Select on ctx so a stopped broadcast loop cannot block this send forever.
+					select {
+					case s.broadcast <- map[string]interface{}{
 						"type":  "alert",
 						"alert": alert,
+					}:
+					case <-s.ctx.Done():
+						return
 					}
 				}
 			}
-		}()
+		}, safego.SuperviseOpts{Ctx: s.ctx})
 
-		// Handle metrics
-		go func() {
+		// Handle metrics (same restart-safety as alerts).
+		safego.SuperviseGo("dataengine.metrics", func() {
 			metricsChan := s.dataEngine.GetMetricsChannel()
 			for {
 				select {
 				case <-s.ctx.Done():
 					return
 				case metrics := <-metricsChan:
-					s.broadcast <- map[string]interface{}{
+					// Select on ctx so a stopped broadcast loop cannot block this send forever.
+					select {
+					case s.broadcast <- map[string]interface{}{
 						"type":    "metrics",
 						"metrics": metrics,
+					}:
+					case <-s.ctx.Done():
+						return
 					}
 				}
 			}
-		}()
+		}, safego.SuperviseOpts{Ctx: s.ctx})
 	}
 
 	s.isRunning = true
@@ -144,13 +160,16 @@ func (s *WebSocketServer) Stop() error {
 	// Cancel context
 	s.cancel()
 
-	// Close all client connections
-	s.clientsMutex.Lock()
-	for client := range s.clients {
-		client.Close()
-	}
-	s.clients = make(map[*websocket.Conn]bool)
-	s.clientsMutex.Unlock()
+	// Close all client connections. The unlock is deferred so a panicking
+	// Close cannot leave clientsMutex held.
+	func() {
+		s.clientsMutex.Lock()
+		defer s.clientsMutex.Unlock()
+		for client := range s.clients {
+			client.Close()
+		}
+		s.clients = make(map[*websocket.Conn]bool)
+	}()
 
 	// Shutdown HTTP server
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -207,7 +226,7 @@ func (s *WebSocketServer) handleWebSocket(w http.ResponseWriter, r *http.Request
 	}
 
 	// Handle client messages
-	go s.handleClient(conn)
+	safego.Go("dataengine.handleClient", func() { s.handleClient(conn) })
 }
 
 // handleClient handles messages from a WebSocket client
@@ -315,23 +334,35 @@ func (s *WebSocketServer) handleBroadcasts() {
 		case <-s.ctx.Done():
 			return
 		case message := <-s.broadcast:
-			// Broadcast message to all clients
-			s.clientsMutex.RLock()
-			for client := range s.clients {
-				err := client.WriteJSON(message)
-				if err != nil {
-					fmt.Printf("Failed to broadcast message: %s\n", err.Error())
-					client.Close()
-					s.clientsMutex.RUnlock()
-					s.clientsMutex.Lock()
+			failed := s.writeToClients(message)
+			if len(failed) > 0 {
+				s.clientsMutex.Lock()
+				for _, client := range failed {
 					delete(s.clients, client)
-					s.clientsMutex.Unlock()
-					s.clientsMutex.RLock()
 				}
+				s.clientsMutex.Unlock()
 			}
-			s.clientsMutex.RUnlock()
 		}
 	}
+}
+
+// writeToClients sends message to every registered client and returns the clients
+// whose write failed (already closed). The read lock is released by a deferred
+// call, so a panic while writing, recovered by safego one level up, cannot leave
+// clientsMutex read-locked and hang every later writer.
+func (s *WebSocketServer) writeToClients(message interface{}) []*websocket.Conn {
+	s.clientsMutex.RLock()
+	defer s.clientsMutex.RUnlock()
+
+	var failed []*websocket.Conn
+	for client := range s.clients {
+		if err := client.WriteJSON(message); err != nil {
+			fmt.Printf("Failed to broadcast message: %s\n", err.Error())
+			client.Close()
+			failed = append(failed, client)
+		}
+	}
+	return failed
 }
 
 // handleMetrics handles HTTP requests for metrics

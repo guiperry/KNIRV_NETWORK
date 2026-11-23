@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -21,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	knirvsigning "github.com/guiperry/knirv-sdk-go/signing"
 	"github.com/guiperry/knirv-sdk-go/noderole"
+	knirvsigning "github.com/guiperry/knirv-sdk-go/signing"
 )
 
 // newTestRootSigner returns a freshly generated in-process signer plus its hex
@@ -179,6 +180,22 @@ func TestConfigureNodeRegistrationIDRootOverridesInherited(t *testing.T) {
 	app.configureNodeRegistrationID(true, hexKey)
 	if got := os.Getenv(nodeRegistrationIDEnv); got != want {
 		t.Fatalf("registration id = %q, want derived %q (inherited value must be overridden)", got, want)
+	}
+}
+
+func TestDecodeRootPrivateKeyAcceptsHexPrefix(t *testing.T) {
+	plain, err := decodeRootPrivateKey("0102ab")
+	if err != nil {
+		t.Fatalf("decode unprefixed key: %v", err)
+	}
+	for _, value := range []string{"0x0102ab", "0X0102ab"} {
+		got, err := decodeRootPrivateKey(value)
+		if err != nil {
+			t.Fatalf("decode %q: %v", value, err)
+		}
+		if !bytes.Equal(got, plain) {
+			t.Fatalf("decode %q = %x, want %x", value, got, plain)
+		}
 	}
 }
 

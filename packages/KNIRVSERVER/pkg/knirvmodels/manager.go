@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVSERVER/pkg/knirvmodels/internal/pidstop"
 	"io"
 	"net"
 	"net/http"
@@ -18,21 +19,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// legacyBinaryName is the pre-rename (KNIRVHASHER) process name. An in-place
-// upgrade can find the old daemon still running, holding the old socket.
-const legacyBinaryName = "knirvhasher"
-
-func killStaleModels(binaryPath string) {
-	if binaryPath == "" {
-		return
-	}
-	exec.Command("pkill", "-KILL", "-x", legacyBinaryName).Run()
-	binaryName := filepath.Base(binaryPath)
-	if cmd := exec.Command("pkill", "-TERM", "-x", binaryName); cmd.Run() == nil {
-		time.Sleep(1 * time.Second)
-	}
-	exec.Command("pkill", "-KILL", "-x", binaryName).Run()
-}
+// modelsRecord is the pidstop record name of the KNIRVMODELS child this manager started.
+const modelsRecord = "knirvmodels"
 
 type Manager struct {
 	binaryPath    string
@@ -264,6 +252,9 @@ func (m *Manager) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to start KNIRVMODELS: %w", err)
 	}
 	m.startTime = time.Now()
+	if err := pidstop.RecordCmd(filepath.Join(getModelsAppDataDir(), "run"), modelsRecord, m.cmd); err != nil {
+		m.logger.Warn("could not record the KNIRVMODELS pid", zap.Error(err))
+	}
 	m.logger.Info("KNIRVMODELS subprocess started",
 		zap.Int("pid", m.cmd.Process.Pid))
 

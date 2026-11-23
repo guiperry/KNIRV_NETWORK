@@ -21,6 +21,10 @@ type Assertion struct {
 	ID       string
 	Brackets []Bracket
 	Payload  *knirvnrv.FramePayload
+	// BracketEnds[i] is bracket i's own token-window end (exclusive, token-stream
+	// coordinates). Nil when the frame did not record ends, as in frames written
+	// before the field existed.
+	BracketEnds []int
 }
 
 // AssertionPayload builds the token-window payload for one encoder frame. span is
@@ -58,12 +62,23 @@ func AssertionPayload(span []int32, windowStart int32, brackets int) (knirvnrv.F
 // its bracket count must equal len(brackets). Every bracket is an I-bracket, so no
 // frame depends on another.
 func (w *Writer) AppendAssertion(id string, brackets []Bracket, p knirvnrv.FramePayload) error {
+	return w.AppendAssertionWithEnds(id, brackets, nil, p)
+}
+
+// AppendAssertionWithEnds is AppendAssertion plus each bracket's own window end.
+// ends is nil (no ends recorded) or has one entry per bracket. With a token
+// window, each end must lie inside it: Start < end <= Start+len(Tokens). A window
+// with no tokens carries no ends to check.
+func (w *Writer) AppendAssertionWithEnds(id string, brackets []Bracket, ends []int, p knirvnrv.FramePayload) error {
 	if w.file == nil {
 		return errors.New("nrvio: writer is closed")
 	}
 	n := p.Normalized()
 	if n.TokenWindow != nil && int(n.TokenWindow.Brackets) != len(brackets) {
 		return fmt.Errorf("nrvio: token_window.brackets=%d but frame %s has %d brackets", n.TokenWindow.Brackets, id, len(brackets))
+	}
+	if ends != nil && len(ends) != len(brackets) {
+		return fmt.Errorf("nrvio: frame %s has %d bracket ends for %d brackets", id, len(ends), len(brackets))
 	}
 	raw, err := knirvnrv.EncodeFramePayload(p)
 	if err != nil {
@@ -73,9 +88,20 @@ func (w *Writer) AppendAssertion(id string, brackets []Bracket, p knirvnrv.Frame
 	if n.TokenWindow != nil {
 		tokens = len(n.TokenWindow.Tokens)
 	}
+	if ends != nil && n.TokenWindow != nil && tokens > 0 {
+		for i, e := range ends {
+			if err := checkWindowEnd(n.TokenWindow.Start, tokens, e); err != nil {
+				return fmt.Errorf("nrvio: frame %s bracket %d: %w", id, i, err)
+			}
+		}
+	}
 	index := make([]BracketIndexEntry, len(brackets))
 	for i := range index {
 		index[i] = BracketIndexEntry{Index: i, Type: "I"}
+		if ends != nil {
+			e := ends[i]
+			index[i].WindowEnd = &e
+		}
 	}
 	domain := domainForBracket(Bracket{})
 	if len(brackets) > 0 {
@@ -91,6 +117,37 @@ func (w *Writer) AppendAssertion(id string, brackets []Bracket, p knirvnrv.Frame
 		Payload:       raw,
 	})
 	w.brackets = append(w.brackets, brackets...)
+	return nil
+}
+
+// windowEnds returns a frame's per-bracket window ends. It is nil when no bracket
+// records one (frames written before the field), and an error when only some do.
+func windowEnds(f FrameEntry) ([]int, error) {
+	ends := make([]int, len(f.BracketIndex))
+	have := 0
+	for i, e := range f.BracketIndex {
+		if e.WindowEnd != nil {
+			ends[i] = *e.WindowEnd
+			have++
+		}
+	}
+	switch have {
+	case 0:
+		return nil, nil
+	case len(f.BracketIndex):
+		return ends, nil
+	default:
+		return nil, fmt.Errorf("nrvio: frame %s records window ends for %d of %d brackets", f.ID, have, len(f.BracketIndex))
+	}
+}
+
+// checkWindowEnd requires an exclusive window end to lie inside the token window
+// that starts at start and holds tokens tokens: start < end <= start+tokens.
+func checkWindowEnd(start uint32, tokens int, end int) error {
+	s := int64(start)
+	if int64(end) <= s || int64(end) > s+int64(tokens) {
+		return fmt.Errorf("window end %d is outside token window [%d, %d]", end, s+1, s+int64(tokens))
+	}
 	return nil
 }
 
@@ -118,7 +175,11 @@ func (r *Reader) Assertions() ([]Assertion, error) {
 			brackets[i] = DecodeBracket(raw)
 		}
 		cursor += size
-		a := Assertion{ID: f.ID, Brackets: brackets}
+		ends, err := windowEnds(f)
+		if err != nil {
+			return nil, err
+		}
+		a := Assertion{ID: f.ID, Brackets: brackets, BracketEnds: ends}
 		if len(f.Payload) > 0 {
 			p, err := knirvnrv.DecodeFramePayload(f.Payload)
 			if err != nil {
@@ -126,6 +187,13 @@ func (r *Reader) Assertions() ([]Assertion, error) {
 			}
 			if p.TokenWindow != nil && int(p.TokenWindow.Brackets) != f.Count {
 				return nil, fmt.Errorf("nrvio: frame %s token_window.brackets=%d, frame has %d", f.ID, p.TokenWindow.Brackets, f.Count)
+			}
+			if ends != nil && p.TokenWindow != nil && len(p.TokenWindow.Tokens) > 0 {
+				for i, e := range ends {
+					if err := checkWindowEnd(p.TokenWindow.Start, len(p.TokenWindow.Tokens), e); err != nil {
+						return nil, fmt.Errorf("nrvio: frame %s bracket %d: %w", f.ID, i, err)
+					}
+				}
 			}
 			a.Payload = &p
 		}

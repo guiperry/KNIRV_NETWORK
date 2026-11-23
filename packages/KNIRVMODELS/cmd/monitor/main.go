@@ -989,10 +989,13 @@ func stopCGMiner() {
 		return
 	}
 
-	// Force kill
-	fmt.Println("Force killing CGMiner...")
-	cmd = exec.Command("killall", "-9", "cgminer")
-	cmd.Run()
+	// No force kill by name. This monitor does not start CGMiner, so it must not signal
+	// a CGMiner it did not start. The init script stop above is the only stop it uses.
+	cmd = exec.Command("pgrep", "cgminer")
+	if err := cmd.Run(); err == nil {
+		fmt.Println("⚠️  CGMiner is still running after the init script stop; not force-killed by this monitor")
+		return
+	}
 	time.Sleep(2 * time.Second)
 
 	fmt.Println("✅ CGMiner stopped")

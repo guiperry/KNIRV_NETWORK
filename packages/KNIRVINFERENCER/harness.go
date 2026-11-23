@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"sync"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 type Kind string
 
 const (
-	KindDecide       Kind = "decide"        // closed-set supervision advice          -> HEAD
+	KindDecide       Kind = "decide"        // closed-set supervision advice          -> HEART
 	KindAnalyze      Kind = "analyze"       // read and reason over text               -> HEART, llama, external
 	KindGenerate     Kind = "generate"      // produce text                            -> HEART, llama, external
 	KindValidate     Kind = "validate"      // check a prediction against domain rules -> HASHER
@@ -116,6 +117,31 @@ type Choice struct {
 // ErrNoRoute means no model could take the task: every candidate was excluded by a
 // constraint, not ready, or failed. The Trace says which.
 var ErrNoRoute = errors.New("no model available for task")
+
+// ErrHeartDown means HEART could not take the task: it is not ready, its circuit is
+// open, or the request never reached it (a transport error). The whole chain stops
+// there. The harness does not fall back to llama or an external model, and the Trace
+// records the reason. ErrHeartDown also wraps ErrNoRoute, so errors.Is(err, ErrNoRoute)
+// still holds for existing callers.
+var ErrHeartDown = errors.New("HEART is down")
+
+// heartName is HEART's routing name.
+const heartName = "heart"
+
+// heartDown reports whether a failed HEART hop means HEART is down: the request never
+// reached it (a transport error) or HEART is not ready. Other HEART failures (an HTTP
+// error, a malformed response, HEART's own error text) keep the chain's normal fallthrough.
+// If the caller's context is done, the failure is the caller's, not HEART's.
+func heartDown(ctx context.Context, err error) bool {
+	if err == nil || ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, models.ErrNotReady) {
+		return true
+	}
+	var ue *url.Error
+	return errors.As(err, &ue)
+}
 
 // Harness routes tasks over registered models.
 type Harness struct {
@@ -266,6 +292,11 @@ func (h *Harness) Do(ctx context.Context, t Task) (Result, Trace, error) {
 			c.Excluded = "constraint: no spend"
 		case !h.breakers[name].Allow():
 			c.Excluded = "circuit open"
+			// An open HEART circuit is HEART down, unless the caller gave up.
+			if name == heartName && ctx.Err() == nil {
+				tr.Candidates = append(tr.Candidates, c)
+				return h.heartDownFail(tr, start, "heart circuit open")
+			}
 		default:
 			rd := m.Ready(ctx)
 			c.Version = rd.Version
@@ -274,11 +305,22 @@ func (h *Harness) Do(ctx context.Context, t Task) (Result, Trace, error) {
 				if rd.Detail != "" {
 					c.Excluded += ": " + rd.Detail
 				}
+				// A HEART that is not ready is HEART down, unless the caller gave up.
+				if name == heartName && ctx.Err() == nil {
+					tr.Candidates = append(tr.Candidates, c)
+					return h.heartDownFail(tr, start, c.Excluded)
+				}
 			} else {
 				eligible = append(eligible, name)
 			}
 		}
 		tr.Candidates = append(tr.Candidates, c)
+	}
+	// The caller gave up: no model is called for it. The error carries the caller's
+	// context error (Canceled or DeadlineExceeded) and ErrNoRoute; it is never ErrHeartDown.
+	if err := ctx.Err(); err != nil {
+		tr.Error = "caller cancelled: " + err.Error()
+		return h.finish(Result{}, tr, start, fmt.Errorf("%w: %w", ErrNoRoute, err))
 	}
 	if len(eligible) == 0 {
 		tr.Error = "no eligible model"
@@ -303,8 +345,16 @@ func (h *Harness) Do(ctx context.Context, t Task) (Result, Trace, error) {
 	for _, name := range order {
 		m, _ := h.Model(name)
 		if !h.breakers[name].Acquire() {
-			lastErr = fmt.Errorf("%s: circuit open", name)
 			tr.Fallbacks = append(tr.Fallbacks, Fallback{From: name, Error: "circuit open"})
+			if name == heartName {
+				if ctx.Err() != nil {
+					// The caller gave up while HEART's circuit refused: stop, no later hop.
+					lastErr = ctx.Err()
+					break
+				}
+				return h.heartDownFail(tr, start, "heart circuit open")
+			}
+			lastErr = fmt.Errorf("%s: circuit open", name)
 			continue
 		}
 		hopStart := time.Now()
@@ -320,14 +370,33 @@ func (h *Harness) Do(ctx context.Context, t Task) (Result, Trace, error) {
 			}
 			return h.finish(res, tr, start, nil)
 		}
-		lastErr = err
 		tr.Fallbacks = append(tr.Fallbacks, Fallback{From: name, Error: err.Error(), LatencyMs: float64(lat.Microseconds()) / 1000})
+		if name == heartName && heartDown(ctx, err) {
+			return h.heartDownFail(tr, start, err.Error())
+		}
+		lastErr = err
 		if ctx.Err() != nil {
 			break
 		}
 	}
+	// The caller gave up mid-chain: the trace records the cancellation (with the last
+	// hop's error), and the error wraps the caller's context error and ErrNoRoute.
+	if cerr := ctx.Err(); cerr != nil {
+		tr.Error = "caller cancelled: " + cerr.Error()
+		if lastErr != nil {
+			tr.Error += " (last hop: " + lastErr.Error() + ")"
+		}
+		return h.finish(Result{}, tr, start, fmt.Errorf("%w: %w", ErrNoRoute, cerr))
+	}
 	tr.Error = lastErr.Error()
 	return h.finish(Result{}, tr, start, fmt.Errorf("%w: %v", ErrNoRoute, lastErr))
+}
+
+// heartDownFail ends the call because HEART is down. No other model in the chain is
+// tried: the reason goes into the Trace and the error wraps ErrHeartDown and ErrNoRoute.
+func (h *Harness) heartDownFail(tr Trace, start time.Time, reason string) (Result, Trace, error) {
+	tr.Error = "heart down: " + reason
+	return h.finish(Result{}, tr, start, fmt.Errorf("%w: %w: %s", ErrHeartDown, ErrNoRoute, tr.Error))
 }
 
 // consult asks the chooser, validates the answer against the eligible set, and

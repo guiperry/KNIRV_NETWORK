@@ -109,11 +109,7 @@ func TestCompatibilityMatrixFixture(t *testing.T) {
 		{"Head.Embed", "", "/models/head/embed", "added"},
 		{"Head.Generate", "", "/models/head/generate", "added"},
 		{"Heart.Decide", "", "/models/heart/decide", "added"},
-		{"Heart.GenerateWithDecision", "", "/models/heart/generate", "added"},
 		{"Heart.Generate", "/models/heart/generate", "/models/heart/generate", "unchanged"},
-		{"Hands.Plan", "", "/models/hands/plan", "added"},
-		{"Hands.Act", "", "/models/hands/act", "added"},
-		{"Hands.Status", "", "/models/hands/status", "added"},
 		{"Head.Manifest", "/models/head/models", "/models/heart/decide/models", "layout-switch"},
 		{"Head.Weights", "/models/head/weights/{ver}", "/models/heart/decide/weights/{ver}", "layout-switch"},
 	}
@@ -230,12 +226,15 @@ func TestContractRoutesServedByRealRegistry(t *testing.T) {
 		{"POST", sdk.HeadPrefix + "/generate", true},
 		{"GET", sdk.HeadPrefix + "/models", true},
 		{"GET", sdk.HeadPrefix + "/weights/", true},
-		{"GET", sdk.HandsPrefix + "/status", true},
-		{"GET", sdk.HandsPrefix + "/health", true},
-		{"GET", sdk.HandsPrefix + "/models", true},
 		{"POST", sdk.HandsPrefix + "/generate", true},
-		{"POST", sdk.HandsPrefix + "/plan", true},
-		{"POST", sdk.HandsPrefix + "/act", true},
+		// /train is mounted but socket-only: over this TCP listener it is not served.
+		{"POST", sdk.HandsPrefix + "/train", false},
+		{"GET", sdk.HandsPrefix + "/status", false},
+		{"GET", sdk.HandsPrefix + "/health", false},
+		{"GET", sdk.HandsPrefix + "/models", false},
+		{"GET", sdk.HandsPrefix + "/weights", false},
+		{"POST", sdk.HandsPrefix + "/plan", false},
+		{"POST", sdk.HandsPrefix + "/act", false},
 		// Legacy head.reason is a client-side alias only; the server does not mount it.
 		{"POST", sdk.HeadPrefix + "/reason", false},
 	}
@@ -347,13 +346,16 @@ func TestRouteContractMounted(t *testing.T) {
 		{"POST", sdk.HeadPrefix + "/generate", http.StatusServiceUnavailable, false},
 		{"GET", sdk.HeadPrefix + "/models", http.StatusOK, false},
 		{"GET", sdk.HeadPrefix + "/weights/", http.StatusServiceUnavailable, false},
-		// hands (untrained => generate/plan/act 503; status/health/models 200)
-		{"GET", sdk.HandsPrefix + "/status", http.StatusOK, false},
-		{"GET", sdk.HandsPrefix + "/health", http.StatusOK, false},
-		{"GET", sdk.HandsPrefix + "/models", http.StatusOK, false},
+		// hands (untrained => generate 503). Only /generate is served over TCP;
+		// /train is socket-only (404 here) and the other HANDS routes were removed.
 		{"POST", sdk.HandsPrefix + "/generate", http.StatusServiceUnavailable, false},
-		{"POST", sdk.HandsPrefix + "/plan", http.StatusServiceUnavailable, false},
-		{"POST", sdk.HandsPrefix + "/act", http.StatusServiceUnavailable, false},
+		{"POST", sdk.HandsPrefix + "/train", http.StatusNotFound, false},
+		{"GET", sdk.HandsPrefix + "/status", http.StatusNotFound, false},
+		{"GET", sdk.HandsPrefix + "/health", http.StatusNotFound, false},
+		{"GET", sdk.HandsPrefix + "/models", http.StatusNotFound, false},
+		{"GET", sdk.HandsPrefix + "/weights", http.StatusNotFound, false},
+		{"POST", sdk.HandsPrefix + "/plan", http.StatusNotFound, false},
+		{"POST", sdk.HandsPrefix + "/act", http.StatusNotFound, false},
 		{"POST", sdk.HeadPrefix + "/reason", http.StatusNotFound, false},
 	}
 

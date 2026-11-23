@@ -5,69 +5,6 @@ import (
 	"time"
 )
 
-func TestNewErrorNode(t *testing.T) {
-	context := map[string]interface{}{
-		"model_version": "gpt-4",
-		"task_type":     "classification",
-	}
-
-	node, err := NewErrorNodeRecord("test-error-1", "classification", "hash123", "gpt-4", context)
-	if err != nil {
-		t.Fatalf("Failed to create error node: %v", err)
-	}
-
-	if node.ID != "test-error-1" {
-		t.Errorf("Expected ID 'test-error-1', got '%s'", node.ID)
-	}
-
-	if node.ErrorType != "classification" {
-		t.Errorf("Expected error type 'classification', got '%s'", node.ErrorType)
-	}
-
-	if node.FailureCount != 1 {
-		t.Errorf("Expected failure count 1, got %d", node.FailureCount)
-	}
-
-	if node.Status != NodeStatusOpen {
-		t.Errorf("Expected status Open, got %s", node.Status)
-	}
-}
-
-func TestErrorNodeIncrementFailureCount(t *testing.T) {
-	node := &ErrorNodeRecord{
-		ID:           "test-error-1",
-		FailureCount: 1,
-	}
-
-	node.IncrementFailureCount()
-
-	if node.FailureCount != 2 {
-		t.Errorf("Expected failure count 2, got %d", node.FailureCount)
-	}
-}
-
-func TestErrorNodeUpdateStatus(t *testing.T) {
-	node := &ErrorNodeRecord{
-		ID:     "test-error-1",
-		Status: NodeStatusOpen,
-	}
-
-	err := node.UpdateStatus(NodeStatusResolved)
-	if err != nil {
-		t.Fatalf("Failed to update status: %v", err)
-	}
-
-	if node.Status != NodeStatusResolved {
-		t.Errorf("Expected status Resolved, got %s", node.Status)
-	}
-
-	// Test invalid status
-	err = node.UpdateStatus("invalid")
-	if err == nil {
-		t.Error("Expected error for invalid status")
-	}
-}
-
 func TestNewSkillNode(t *testing.T) {
 	loraPointer, _ := NewLoRAAdapterPointer("adapter1", "ipfs123", "gpt-4", 8, 16.0, []string{"q_proj"})
 	performance := SkillPerformance{

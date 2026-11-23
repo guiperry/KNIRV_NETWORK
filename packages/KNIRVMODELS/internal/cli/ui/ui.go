@@ -2682,6 +2682,9 @@ func (m Model) runPipelineStage(binDir string, stageIndex int) tea.Cmd {
 			cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+binDir+":"+os.Getenv("LD_LIBRARY_PATH"))
 		}
 
+		// Children resolve the same pid record path as this CLI (see embedded.RecordPipelineStart).
+		cmd.Env = embedded.WithAppDataDir(cmd.Env)
+
 		// Capture output for streaming
 		stdout, err := cmd.StdoutPipe()
 		if err != nil {
@@ -2708,6 +2711,11 @@ func (m Model) runPipelineStage(binDir string, stageIndex int) tea.Cmd {
 				StageIndex: stageIndex,
 				Error:      true,
 			}
+		}
+
+		// Record the pid we started so a later stop signals only this process.
+		if err := embedded.RecordPipelineStart(stage.BinName, cmd); err != nil {
+			GetLogger().Write(fmt.Sprintf("[%s] ⚠️  pid record for %s not written: %v\n", time.Now().Format("15:04:05"), stage.Name, err))
 		}
 
 		// Update global pipeline state
@@ -2869,6 +2877,7 @@ func (m Model) streamPipelineOutput(cmd *exec.Cmd, stdout io.ReadCloser, stderr 
 	}()
 
 	err := cmd.Wait()
+	embedded.ForgetPipelineStart(stage.BinName, cmd.Process.Pid)
 	pipelineState.Mu.Lock()
 	pipelineState.Running = false
 	pipelineState.Mu.Unlock()

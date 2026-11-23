@@ -356,6 +356,14 @@ func TestAuthorityChainBondRequirement(t *testing.T) {
 	if err := r.Register(mk("authority/knirv1abc", 500)); err != nil {
 		t.Fatalf("bonded: %v", err)
 	}
+	rootPub := make([]byte, 33)
+	rootPub[0] = 2
+	if err := r.SetOperator(registry.OperatorEntry{Address: "knirv1root", Kind: "root", LongTermPub: rootPub, Scopes: []string{"knirv1root"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Register(mk("authority/knirv1root", 0)); err != nil {
+		t.Fatalf("root authority must be bond-exempt: %v", err)
+	}
 	// Rotation (already known) and ordinary chains are not affected.
 	if err := r.Register(mk("authority/knirv1abc", 0)); err != nil {
 		t.Fatalf("rotation: %v", err)

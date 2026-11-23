@@ -25,7 +25,7 @@ func TestHarnessVerifyAgainstARunningDaemonAndLlama(t *testing.T) {
 		t.Skip("KNIRV_LIVE_MODELS_SOCKET not set")
 	}
 	client := models.NewClient("http://models", models.NewUnixHTTPClient(sock, 5*time.Minute))
-	_, _, hasher := DaemonModels(client)
+	_, _, hasher, _ := DaemonModelsAll(client)
 	heart := &fakeModel{name: "heart", ready: Readiness{Ready: true, Version: "stand-in"},
 		do: func(Task) (Result, error) { return Result{Text: "The Eiffel Tower is 450 metres tall."}, nil }}
 

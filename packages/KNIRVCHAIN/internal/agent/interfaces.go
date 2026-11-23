@@ -85,27 +85,6 @@ type FailoverManagerInterface interface {
 	OnFailoverCompleted(handler FailoverHandler) error
 }
 
-// ConsensusManagerInterface defines the interface for agent consensus operations
-type ConsensusManagerInterface interface {
-	// Consensus operations
-	ProposeDecision(proposal *Proposal) error
-	VoteOnProposal(proposalID string, vote Vote) error
-	GetConsensusResult(proposalID string) (*ConsensusResult, error)
-
-	// Consensus participation
-	JoinConsensus(agentID string) error
-	LeaveConsensus(agentID string) error
-	GetConsensusParticipants() []string
-
-	// Consensus state
-	GetConsensusState() ConsensusState
-	IsConsensusReached(proposalID string) bool
-
-	// Event handling
-	OnConsensusReached(handler ConsensusHandler) error
-	OnProposalSubmitted(handler ProposalHandler) error
-}
-
 // CapabilityManager defines the interface for agent capability management
 type CapabilityManager interface {
 	// Capability registration

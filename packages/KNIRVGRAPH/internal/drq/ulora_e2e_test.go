@@ -424,7 +424,7 @@ func TestULoRAMintingEndToEndGateBlocksRegistration(t *testing.T) {
 		SkillDocs:       &fakeSkillDocs{docs: map[string]string{"e1": "fix", "e2": "fix"}},
 		Compiler:        NewKNIRVULORAClient(""),
 		Validator:       validatorOver(validationSocket),
-		TargetModels:    map[string]ULoRATargetModel{"llama-3-8b": {Family: "llama", HiddenSize: 4096, IntermediateSize: 11008, NumLayers: 32, AttentionMechanism: "gqa", ActivationFunc: "silu"}},
+		TargetModels:    map[string]ULoRATargetModel{"llama-3-8b": {Family: "llama", ParamCount: "8b", HiddenSize: 4096, IntermediateSize: 11008, NumLayers: 32, AttentionMechanism: "gqa", ActivationFunc: "silu"}},
 		ManifestVersion: "1.0.0",
 	})
 

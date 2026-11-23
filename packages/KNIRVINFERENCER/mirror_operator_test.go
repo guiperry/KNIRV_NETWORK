@@ -3,6 +3,7 @@ package inferencer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -18,7 +19,7 @@ func mirrorService(t *testing.T, flag string, f *mirrorFake, extra ...HarnessMod
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, heart, hasher := DaemonModels(f.server(t))
+	head, heart, hasher, _ := DaemonModelsAll(f.server(t))
 	all := append([]HarnessModel{head, heart, hasher}, extra...)
 	h := NewHarness(all, WithTraceCapacity(8))
 	s.SetHarness(h)
@@ -105,13 +106,13 @@ func TestMirrorFlagOnTakesMirrorPath(t *testing.T) {
 		t.Fatalf("mirror tie must go to HEART, got %q", text)
 	}
 	f.mu.Lock()
-	headCalled, heartDecided := f.headBody != "", strings.Contains(f.heartBody, "decision")
+	headCalled, heartDecisionFree := f.headBody != "", !strings.Contains(f.heartBody, "decision")
 	f.mu.Unlock()
 	if !headCalled {
 		t.Fatal("flag on must take the mirror path, which calls HEAD")
 	}
-	if !heartDecided {
-		t.Fatal("mirror HEART candidate must be decision-conditioned")
+	if !heartDecisionFree {
+		t.Fatal("mirror HEART candidate must be plain generation: no decision in the /heart/generate body (Q120)")
 	}
 	c := h.MirrorCounters()
 	if c.Runs != 1 || c.Arbitrated != 1 || c.WonHeart != 1 || c.WonHead != 0 || c.FallbackToRouted != 0 {
@@ -228,17 +229,18 @@ func TestMirrorTraceInTraceJSON(t *testing.T) {
 	}
 }
 
-// When no mirror candidate survives (HEAD and HEART both down) the routed chain answers,
-// the mirror counters say so, and that unarbitrated answer is not cached.
+// When no mirror candidate survives (HEAD and HEART both down) the routed chain runs.
+// HEART is down there, so the chain errors with ErrHeartDown and does not substitute
+// llama (Q122); nothing is answered, so nothing is cached.
 func TestMirrorNoCandidateFallsBackUncached(t *testing.T) {
 	f := &mirrorFake{headDown: true, heartDown: true, headVerdict: "supported", heartVerdict: "supported"}
 	s, h := mirrorService(t, "1", f, up("llama"))
 	text, err := s.GenerateTextWithContext(context.Background(), "", "p", "")
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, ErrHeartDown) {
+		t.Fatalf("routed fallback with HEART down must error with ErrHeartDown, got %v", err)
 	}
-	if text != "llama answer" {
-		t.Fatalf("routed fallback must answer, got %q", text)
+	if text != "" {
+		t.Fatalf("no answer may be returned when HEART is down, got %q", text)
 	}
 	if got := cachedTexts(s); len(got) != 0 {
 		t.Fatalf("unarbitrated fallback must not be cached: %v", got)

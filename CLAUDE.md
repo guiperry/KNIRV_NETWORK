@@ -19,10 +19,10 @@ Oracle service runs under KNIRVSERVER (root nodes only, via an encrypted `root.k
 | `packages/KNIRVGATEWAY` | Go 1.26 | `go.mod`. Public portal, DHT/TURN, tunnel registry, auth, payments, operator/URI routing, omnichannel Matrix bridge (`internal/bridge`, vendored Tuwunel via `make vendor-tuwunel`). Entry `cmd/gateway`. |
 | `packages/KNIRVGRAPH` | Go + TS | Knowledge graph — NRV, ErrorNodes/SkillNodes, Proof-of-Solution, NRN economics, React graph explorer. Entries `cmd/node`, `cmd/cli`. |
 | `packages/KNIRVORACLE` | Go | Root-node governance/checkpoints/payouts. Entry `cmd/oracle`. Routes mount only when an encrypted `root.key` is present. |
-| `packages/KNIRVMODELS` | Go + Rust | One daemon (`knirvmodels`, socket `knirvmodels.sock`) serving three models under `/models/*` (a second instance, `knirvmodels --inference`, serves the pre-trained models — see below): **HASHER** (validator; SHA-256 ASIC/software neural net, `pkg/hashing`), **HEART** (generator, built lazily on first use) and **HEAD** (reasoner: Rust crate `head/`, runner `pkg/head`; no acronym). `GET /models/registry` and `/models/health` report them. The pre-rename route, env and config-key aliases were removed in P9; only the one-time move of an old data directory and the kill of a stale old-name process remain, in `KNIRVSERVER/pkg/knirvmodels/manager.go`. Pipeline stages: `pipeline/0_DATA_CONNECTOR`, `1_DATA_MAPPER`, `2_DATA_ENCODER`, `3_DATA_SEEDER`, `4_DATA_TRAINER`, `5_HEAD_TRAINER` (Rust) — each its own module, built/tested from inside its own subdirectory only (`1_DATA_MAPPER` and `3_DATA_SEEDER` tests need native libs `libspacy_wrapper.so` / `libcuda_hash.so`). `3_DATA_SEEDER` mines PoW-witnessed assertions, it does not train weights. `4_DATA_TRAINER` runs gradient descent on the real corpus. Wire contract: `KNIRVSDK` (`go-package/models`, `npm-package/src/models`) with shared vectors in `testvectors/models/`. |
+| `packages/KNIRVMODELS` | Go + Rust | One daemon (`knirvmodels`, socket `knirvmodels.sock`) serving three models under `/models/*` (a second instance, `knirvmodels --inference`, serves the pre-trained models — see below): **HASHER** (validator; SHA-256 ASIC/software neural net, `pkg/hashing`), **HEART** (generator, built lazily on first use) and **HEAD** (reasoner: Rust crate `head/`, runner `pkg/head`; no acronym). `GET /models/registry` and `/models/health` report them. The one-time move of an old data directory and the kill of a stale old-name process live in `KNIRVSERVER/pkg/knirvmodels/manager.go`. Pipeline stages: `pipeline/0_DATA_CONNECTOR`, `1_DATA_MAPPER`, `2_DATA_ENCODER`, `3_DATA_SEEDER`, `4_DATA_TRAINER`, `5_HEAD_TRAINER` (Rust) — each its own module, built/tested from inside its own subdirectory only (`1_DATA_MAPPER` and `3_DATA_SEEDER` tests need native libs `libspacy_wrapper.so` / `libcuda_hash.so`). `3_DATA_SEEDER` mines PoW-witnessed assertions, it does not train weights. `4_DATA_TRAINER` runs gradient descent on the real corpus. Wire contract: `KNIRVSDK` (`go-package/models`, `npm-package/src/models`) with shared vectors in `testvectors/models/`. |
 | `packages/KNIRVAGENT` | Go | Workspace-aware tool-using agent runtime, `module github.com/knirvcorp/knirvagent`. Forked from PicoClaw; some templates/comments keep that naming. Can use the local `knirvllama` provider. |
 | `packages/KNIRVULORA` | Go (+ Python engines) | Module `ulora`. `cmd/ulorad` adapter-compiler daemon (served on `ulora.sock`, started by the launcher before `backend_server`) and `cmd/ulora` CLI. |
-| `packages/KNIRVINFERENCER` | Go library | Module `github.com/guiperry/knirv-inference-go`; the **reasoning harness** (name kept). `Harness.Do` routes a typed task (decide, analyze, generate, validate, server_task, execute_skill, plan) across HEAD, HEART, HASHER, the internal llama server and the external provider chain, with constraints (local-only, no-spend, pin, latency budget), a per-model circuit breaker, optional HEAD advice, and a full `Trace` per call. `ExecuteSkill` runs a skill through its ULoRA adapter on llama and reports a `Degraded` base-model answer if the adapter could not load. `BuildPlatformStatus` feeds `GET /api/models/status`. `InferenceService` keeps its public methods and routes through the harness; `InferenceSwitcher` and `HeartTextGenerator` were removed in P9. Imported by `backend_server` via `replace`; not a running service. |
+| `packages/KNIRVINFERENCER` | Go library | Module `github.com/guiperry/knirv-inference-go`; the **reasoning harness** (name kept). `Harness.Do` routes a typed task (decide, analyze, generate, validate, server_task, execute_skill, plan) across HEAD, HEART, HASHER, the internal llama server and the external provider chain, with constraints (local-only, no-spend, pin, latency budget), a per-model circuit breaker, optional HEAD advice, and a full `Trace` per call. `ExecuteSkill` runs a skill through its ULoRA adapter on llama and reports a `Degraded` base-model answer if the adapter could not load. `BuildPlatformStatus` feeds `GET /api/models/status`. `InferenceService` keeps its public methods and routes through the harness. Imported by `backend_server` via `replace`; not a running service. |
 | `packages/KNIRVARENA` | TS/React/Three.js | ERGO — 3D client where Human Architects submit training data against live error nodes. Flat layout — source is directly under `packages/KNIRVARENA/src/` (no nested `packages/ts_client_2/`). |
 | `packages/KNIRVBASE` | Go + Rust + TS | Local-first database/sync layer (collections, CRDTs, vector clocks, peer sync, NRV streaming). **Three parallel implementations** (`go/`, `rust/`, `ts/`); `go/` is the source of truth (see `packages/KNIRVBASE/README.md`). TS dist consumed at `packages/KNIRVBASE/ts/dist/lib/index.js`. |
 | `packages/KNIRVSDK` | Rust core + C ABI / Go / Py / npm | Developer SDKs, canonical signing, verified WASM modules. **Does not contain the CLI** — KNIRV-CLI (`@knirv/cli`) source is `KNIRV_CORP/packages/cli`. |
@@ -164,7 +164,7 @@ Note: `production.yaml` has historically shipped with eBPF monitoring, Cognitive
 <!-- caliber:managed:pre-commit -->
 ## Before Committing
 
-**IMPORTANT:** Before every git commit, you MUST ensure Caliber syncs agent configs with the latest code changes.
+Before a commit, make sure Caliber has synced the agent configs so they match the code.
 
 First, check if the pre-commit hook is already installed:
 ```bash
@@ -194,63 +194,5 @@ This project uses [Caliber](https://github.com/caliber-ai-org/ai-setup) to keep 
 Configs update automatically before each commit via `caliber refresh`.
 If the pre-commit hook is not set up, run `/setup-caliber` to configure everything automatically.
 
-**Last manual sync: 2026-10-03** (12 packages; KNIRVMONITOR/CONTROLLER/BRIDGE references removed from Makefile). **Caveat observed 2026-07-28:** this file (`CLAUDE.md`) was found significantly out of sync with the actual repo (phantom `devtools/` paths, a removed `KNIRVHEART` package, wrong service ports, a wrong KNIRVARENA source layout) despite the pre-commit hook being active (`caliber refresh` runs, `caliber` binary present). If this file drifts again, don't assume the hook is catching it — spot-check a few concrete claims (do the referenced paths exist?) before trusting it wholesale.
+Spot-check a few concrete claims in this file (do the referenced paths exist?) before trusting it wholesale; the pre-commit hook does not catch drift.
 <!-- /caliber:managed:sync -->
-
-## Codebase Search (SocratiCode)
-
-This project is indexed with SocratiCode. Always use its MCP tools to explore the codebase
-before reading any files directly.
-
-### Workflow
-
-1. **Start most explorations with `codebase_search`.**
-   Hybrid semantic + keyword search (vector + BM25, RRF-fused) runs in a single call.
-   - Use broad, conceptual queries for orientation: "how is authentication handled",
-     "database connection setup", "error handling patterns".
-   - Use precise queries for symbol lookups: exact function names, constants, type names.
-   - Prefer search results to infer which files to read — do not speculatively open files.
-   - **When to use grep instead**: If you already know the exact identifier, error string,
-     or regex pattern, grep/ripgrep is faster and more precise — no semantic gap to bridge.
-     Use `codebase_search` when you're exploring, asking conceptual questions, or don't
-     know which files to look in.
-
-2. **Follow the graph before following imports.**
-   Use `codebase_graph_query` to see what a file imports and what depends on it before
-   diving into its contents. This prevents unnecessary reading of transitive dependencies.
-
-3. **Read files only after narrowing down via search.**
-   Once search results clearly point to 1–3 files, read only the relevant sections.
-   Never read a file just to find out if it's relevant — search first.
-
-4. **Use `codebase_graph_circular` when debugging unexpected behavior.**
-   Circular dependencies cause subtle runtime issues; check for them proactively.
-
-5. **Check `codebase_status` if search returns no results.**
-   The project may not be indexed yet. Run `codebase_index` if needed, then wait for
-   `codebase_status` to confirm completion before searching.
-
-6. **Leverage context artifacts for non-code knowledge.**
-   Projects can define a `.socraticodecontextartifacts.json` config to expose database
-   schemas, API specs, infrastructure configs, architecture docs, and other project
-   knowledge that lives outside source code. These artifacts are auto-indexed alongside
-   code during `codebase_index` and `codebase_update`.
-   - Run `codebase_context` early to see what artifacts are available.
-   - Use `codebase_context_search` to find specific schemas, endpoints, or configs
-     before asking about database structure or API contracts.
-   - If `codebase_status` shows artifacts are stale, run `codebase_context_index` to
-     refresh them.
-
-### When to use each tool
-
-| Goal | Tool |
-|------|------|
-| Understand what a codebase does / where a feature lives | `codebase_search` (broad query) |
-| Find a specific function, constant, or type | `codebase_search` (exact name) or grep if you know already the exact string |
-| Find exact error messages, log strings, or regex patterns | grep / ripgrep |
-| See what a file imports or what depends on it | `codebase_graph_query` |
-| Spot architectural problems | `codebase_graph_circular`, `codebase_graph_stats` |
-| Visualise module structure | `codebase_graph_visualize` |
-| Verify index is up to date | `codebase_status` |
-| Discover what project knowledge (schemas, specs, configs) is available | `codebase_context` |
-| Find database tables, API endpoints, infra configs | `codebase_context_search` |

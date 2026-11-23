@@ -158,7 +158,10 @@ func mergeSegments(dst string, srcs []*segment, meta segMeta) error {
 	if err := writeFileSync(filepath.Join(dst, "bloom.bin"), bloom.Marshal()); err != nil {
 		return err
 	}
-	return writeFileSync(filepath.Join(dst, "COMPLETE"), []byte("fs1\n"))
+	if err := writeFileSync(filepath.Join(dst, "COMPLETE"), []byte("fs1\n")); err != nil {
+		return err
+	}
+	return syncDir(dst)
 }
 
 // Compact merges the group smallest segments into one and removes them. The
@@ -194,6 +197,10 @@ func (ix *Index) compactLocked(group int) error {
 			merged.Tiers[t] += n
 		}
 		merged.Roots = append(merged.Roots, m.roots()...)
+		// The record that lets Open drop this source after a crash: the source itself,
+		// and every source it already replaced (those are gone from disk, or are about to be).
+		merged.MergedFrom = append(merged.MergedFrom, ix.segs[i].name)
+		merged.MergedFrom = append(merged.MergedFrom, m.MergedFrom...)
 		if m.Created > merged.Created {
 			merged.Created = m.Created
 		}
@@ -201,6 +208,10 @@ func (ix *Index) compactLocked(group int) error {
 	merged.Root = ""
 	name := ix.nextSegName()
 	dir := filepath.Join(ix.dir, "segments", name)
+	if err := prepareSegDir(dir); err != nil {
+		os.RemoveAll(dir)
+		return err
+	}
 	if err := mergeSegments(dir, srcs, merged); err != nil {
 		os.RemoveAll(dir)
 		return err
@@ -210,20 +221,38 @@ func (ix *Index) compactLocked(group int) error {
 		os.RemoveAll(dir)
 		return err
 	}
+	// Crash order. The merged segment is complete and durable (mergeSegments), and its
+	// directory entry is made durable here, before any source is touched. Only then are
+	// sources retired, COMPLETE first. A crash at any point leaves either the sources, or
+	// the merged segment plus sources that Open ignores as superseded, never a gap.
+	segsDir := filepath.Join(ix.dir, "segments")
+	if err := syncDir(segsDir); err != nil {
+		ns.close()
+		os.RemoveAll(dir)
+		return err
+	}
 	drop := map[int]bool{}
 	for _, i := range pick {
 		drop[i] = true
 	}
+	var rmErr error
 	var segs []*segment
 	var metas []segMeta
 	for i := range ix.segs {
 		if drop[i] {
 			ix.segs[i].close()
-			os.RemoveAll(filepath.Join(ix.dir, "segments", ix.segs[i].name))
+			if err := retireSegment(filepath.Join(segsDir, ix.segs[i].name)); err != nil && rmErr == nil {
+				rmErr = err
+			}
 			continue
 		}
 		segs, metas = append(segs, ix.segs[i]), append(metas, ix.metas[i])
 	}
+	// The in-memory swap happens even if a retirement failed: the merged segment is durable,
+	// and a source left on disk is superseded, so Open leaves it out too.
 	ix.segs, ix.metas = append(segs, ns), append(metas, merged)
-	return nil
+	if err := syncDir(segsDir); err != nil && rmErr == nil {
+		rmErr = err
+	}
+	return rmErr
 }

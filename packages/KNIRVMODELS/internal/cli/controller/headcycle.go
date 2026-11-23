@@ -19,25 +19,13 @@ import (
 var headCycleMu sync.Mutex
 
 // trainerName is the stage-5 trainer binary the Makefile embeds
-// (build-heart-decision-trainer). legacyTrainerName is the pre-rename name; it is
-// accepted only so an embed built before the rename still runs. The fallback is
-// removed one release after this rename.
-const (
-	trainerName       = "heart-decision-trainer"
-	legacyTrainerName = "head-trainer"
-)
+// (build-heart-decision-trainer). It is the only trainer name resolved: the pre-rename
+// "head-trainer" binary is not looked up.
+const trainerName = "heart-decision-trainer"
 
-// trainerBinaryPath resolves the trainer through lookup, preferring the current name
-// and falling back to the legacy one. The error reports the current name only.
+// trainerBinaryPath resolves the stage-5 trainer through lookup under trainerName only.
 func trainerBinaryPath(lookup func(string) (string, error)) (string, error) {
-	p, err := lookup(trainerName)
-	if err == nil {
-		return p, nil
-	}
-	if lp, lerr := lookup(legacyTrainerName); lerr == nil {
-		return lp, nil
-	}
-	return "", err
+	return lookup(trainerName)
 }
 
 // Env prefixes for the stage-5 decision model. The current name is

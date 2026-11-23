@@ -59,7 +59,7 @@ func TestHarnessAgainstTheRealDaemon(t *testing.T) {
 	}
 
 	client := models.NewClient("http://models", models.NewUnixHTTPClient(sock, 30*time.Second))
-	head, heart, hasher := DaemonModels(client)
+	head, heart, hasher, _ := DaemonModelsAll(client)
 	h := NewHarness([]HarnessModel{head, heart, hasher}, WithChooser(heart, 0.6))
 	ctx := context.Background()
 

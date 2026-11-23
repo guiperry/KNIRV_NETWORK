@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVORACLE/internal/pidstop"
 	"io"
 	"net"
 	"net/http"
@@ -19,15 +20,18 @@ import (
 	"go.uber.org/zap"
 )
 
-func killStaleOracle(binaryPath string) {
-	if binaryPath == "" {
-		return
+// oracleRecord is the pidstop record name of the KNIRVORACLE child this manager started.
+const oracleRecord = "knirvoracle"
+
+// killStaleOracle stops the KNIRVORACLE recorded in runDir by an earlier manager that
+// died without stopping it. Only that recorded pid is signalled, and only while it is
+// still the process the record names. No process is matched by name.
+func killStaleOracle(runDir string) error {
+	if runDir == "" {
+		return nil
 	}
-	binaryName := filepath.Base(binaryPath)
-	if cmd := exec.Command("pkill", "-TERM", "-x", binaryName); cmd.Run() == nil {
-		time.Sleep(1 * time.Second)
-	}
-	exec.Command("pkill", "-KILL", "-x", binaryName).Run()
+	_, err := pidstop.StopNamed(runDir, oracleRecord)
+	return err
 }
 
 func waitForSocketFree(socketPath string, deadline time.Duration) bool {
@@ -305,7 +309,9 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 
 	m.logger.Info("Killing any stale KNIRVORACLE processes", zap.String("binary", m.binaryPath))
-	killStaleOracle(m.binaryPath)
+	if err := killStaleOracle(filepath.Join(getOracleAppDataDir(), "run")); err != nil {
+		m.logger.Warn("stale KNIRVORACLE pid record not usable", zap.Error(err))
+	}
 
 	if m.config.SocketPath != "" {
 		if !waitForSocketFree(m.config.SocketPath, 5*time.Second) {
@@ -354,6 +360,9 @@ func (m *Manager) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to start KNIRVORACLE: %w", err)
 	}
 
+	if err := pidstop.RecordCmd(filepath.Join(getOracleAppDataDir(), "run"), oracleRecord, m.cmd); err != nil {
+		m.logger.Warn("could not record the KNIRVORACLE pid", zap.Error(err))
+	}
 	m.logger.Info("KNIRVORACLE subprocess started", zap.Int("pid", m.cmd.Process.Pid))
 	m.running = true
 	m.logger.Info("KNIRVORACLE started successfully", zap.String("url", m.baseURL))

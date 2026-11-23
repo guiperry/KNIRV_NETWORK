@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -37,8 +38,15 @@ type Log struct {
 	// file. The in-memory view then no longer matches the file, so every later
 	// append is refused; a restart replays the file, which is authoritative.
 	broken error
+	// needsNewline is set at open when the file is non-empty and its last byte is
+	// not '\n': a complete final record whose newline was lost in a crash. The next
+	// commit then starts with a '\n' in the same write, so the new record never
+	// shares a line with it (which would make both look torn on the next restart).
+	// It is cleared once a commit has been fsynced.
+	needsNewline bool
 	// leaves is the separate leaf-hash list (see leaves.go). Each commit writes
-	// the hashes of its records here after the log itself is durable.
+	// the hashes of its records here after the log itself is durable. It is nil
+	// until the first append opens it.
 	leaves *os.File
 	// fault is a package-internal crash-injection seam for this package's tests.
 	// It is called at each commit stage ("before_write", "after_write",
@@ -47,8 +55,21 @@ type Log struct {
 	fault func(stage string) error
 }
 
-// errLogBroken is returned by every append after a failed write or fsync.
-var errLogBroken = fmt.Errorf("ledger: log is broken after a failed write; restart to replay it")
+// errLogBroken is returned by every append while the log is broken. The cause
+// (a failed write or fsync, or a torn tail found at open) is wrapped after it.
+var errLogBroken = fmt.Errorf("ledger: log is broken and refuses appends")
+
+// ErrTornTail marks a state log whose final line cannot be decoded: a partial
+// write left by a crash. Open still loads the complete records before it, but the
+// log is broken and every append is refused until the operator truncates the torn
+// line (ledger-leaves-rewrite -truncate-torn-tail). Silently appending after a torn
+// line would bury it in the middle of the file, where the next restart rejects it.
+var ErrTornTail = errors.New("ledger: state log ends in an undecodable line (torn write)")
+
+// refusedError is the error every append returns while the log is broken.
+func (l *Log) refusedError() error {
+	return fmt.Errorf("%w: %w", errLogBroken, l.broken)
+}
 
 // Broken reports whether a write or fsync has failed on this log. Once true,
 // every append is refused until a restart replays the file.
@@ -76,7 +97,11 @@ func Open(path string) (*Log, error) {
 		return nil, fmt.Errorf("ledger: create dir: %w", err)
 	}
 
-	records, lastHash, err := readRecords(path)
+	records, lastHash, tornLine, err := readRecordsDetail(path)
+	if err != nil {
+		return nil, err
+	}
+	needsNewline, err := tailMissingNewline(path)
 	if err != nil {
 		return nil, err
 	}
@@ -85,12 +110,27 @@ func Open(path string) (*Log, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ledger: open %s: %w", path, err)
 	}
-	leaves, err := openLeafList(path)
-	if err != nil {
-		file.Close()
-		return nil, err
+	// The complete records before a torn tail are loaded, but the log is broken:
+	// a torn line must be truncated by an operator before any append is allowed.
+	var broken error
+	if tornLine > 0 {
+		broken = fmt.Errorf("%w after %d complete records in %s", ErrTornTail, len(records), filepath.Base(path))
 	}
-	return &Log{path: path, file: file, leaves: leaves, records: records, lastHash: lastHash}, nil
+	// The leaf-hash list is not opened here: it is created on the first append
+	// (see ensureLeafList), so a legacy log with no list stays visibly missing.
+	return &Log{path: path, file: file, records: records, lastHash: lastHash, broken: broken, needsNewline: needsNewline}, nil
+}
+
+// commitBytes returns the bytes one commit writes: the framed line, preceded by a
+// '\n' when the file's last record has lost its newline. The newline and the line
+// go out in one write, under the same fsync.
+func (l *Log) commitBytes(line []byte) []byte {
+	out := make([]byte, 0, len(line)+2)
+	if l.needsNewline {
+		out = append(out, '\n')
+	}
+	out = append(out, line...)
+	return append(out, '\n')
 }
 
 // readRecords rebuilds the committed record list from the log file. It tolerates
@@ -99,12 +139,19 @@ func Open(path string) (*Log, error) {
 // still rejects tampering/truncation of any verifiable record (a hash or checksum
 // mismatch is never silently ignored).
 func readRecords(path string) ([]Record, string, error) {
+	records, last, _, err := readRecordsDetail(path)
+	return records, last, err
+}
+
+// readRecordsDetail is readRecords that also reports the 1-based line number of
+// an undecodable trailing line it dropped (0 when there is none).
+func readRecordsDetail(path string) ([]Record, string, int, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, "", nil
+			return nil, "", 0, nil
 		}
-		return nil, "", fmt.Errorf("ledger: read %s: %w", path, err)
+		return nil, "", 0, fmt.Errorf("ledger: read %s: %w", path, err)
 	}
 	defer file.Close()
 
@@ -123,30 +170,32 @@ func readRecords(path string) ([]Record, string, error) {
 		lines = append(lines, cp)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, "", fmt.Errorf("ledger: scan %s: %w", path, err)
+		return nil, "", 0, fmt.Errorf("ledger: scan %s: %w", path, err)
 	}
 
 	records := make([]Record, 0, len(lines))
 	last := ""
+	torn := 0
 	for idx, raw := range lines {
 		recs, newLast, parseErr, valErr := parseLine(raw, last, uint64(len(records))+1)
 		if parseErr != nil {
 			// The line could not be decoded at all. A corrupt or truncated TRAILING
 			// line is an incomplete crash tail and is dropped; anything else is fatal.
 			if idx == len(lines)-1 {
+				torn = idx + 1
 				break
 			}
-			return nil, "", fmt.Errorf("ledger: %s line %d: %w", path, idx+1, parseErr)
+			return nil, "", 0, fmt.Errorf("ledger: %s line %d: %w", path, idx+1, parseErr)
 		}
 		if valErr != nil {
 			// Decoded but failed integrity (hash/checksum/chain): never silently
 			// dropped — reject so tampering is not hidden.
-			return nil, "", fmt.Errorf("ledger: %s line %d: %w", path, idx+1, valErr)
+			return nil, "", 0, fmt.Errorf("ledger: %s line %d: %w", path, idx+1, valErr)
 		}
 		records = append(records, recs...)
 		last = newLast
 	}
-	return records, last, nil
+	return records, last, torn, nil
 }
 
 // parseLine decodes one log line, which is either a single Record or a
@@ -215,7 +264,7 @@ func (l *Log) Append(kind string, payload any) (Record, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.broken != nil {
-		return Record{}, errLogBroken
+		return Record{}, l.refusedError()
 	}
 
 	seq := uint64(len(l.records)) + 1
@@ -229,7 +278,7 @@ func (l *Log) Append(kind string, payload any) (Record, error) {
 	if err := l.checkFault("before_write"); err != nil {
 		return Record{}, fmt.Errorf("ledger: append: %w", err)
 	}
-	if err := writeAll(l.file, append(line, '\n')); err != nil {
+	if err := writeAll(l.file, l.commitBytes(line)); err != nil {
 		l.broken = err
 		return Record{}, fmt.Errorf("ledger: append: %w", err)
 	}
@@ -241,6 +290,7 @@ func (l *Log) Append(kind string, payload any) (Record, error) {
 		l.broken = err
 		return Record{}, fmt.Errorf("ledger: fsync: %w", err)
 	}
+	l.needsNewline = false
 	if err := l.checkFault("after_sync"); err != nil {
 		l.broken = err
 		return Record{}, fmt.Errorf("ledger: fsync: %w", err)
@@ -277,7 +327,7 @@ func (l *Log) AppendBatch(entries []BatchEntry) ([]Record, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.broken != nil {
-		return nil, errLogBroken
+		return nil, l.refusedError()
 	}
 
 	seq := uint64(len(l.records)) + 1
@@ -296,11 +346,10 @@ func (l *Log) AppendBatch(entries []BatchEntry) ([]Record, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ledger: encode batch frame: %w", err)
 	}
-	buf = append(buf, '\n')
 	if err := l.checkFault("before_write"); err != nil {
 		return nil, fmt.Errorf("ledger: append batch: %w", err)
 	}
-	if err := writeAll(l.file, buf); err != nil {
+	if err := writeAll(l.file, l.commitBytes(buf)); err != nil {
 		l.broken = err
 		return nil, fmt.Errorf("ledger: append batch: %w", err)
 	}
@@ -312,6 +361,7 @@ func (l *Log) AppendBatch(entries []BatchEntry) ([]Record, error) {
 		l.broken = err
 		return nil, fmt.Errorf("ledger: fsync batch: %w", err)
 	}
+	l.needsNewline = false
 	if err := l.checkFault("after_sync"); err != nil {
 		l.broken = err
 		return nil, fmt.Errorf("ledger: fsync batch: %w", err)

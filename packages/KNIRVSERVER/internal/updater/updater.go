@@ -31,6 +31,14 @@ type Config struct {
 	AssetName     string
 	CurrentCommit string
 	BinaryPath    string
+	// SigningPublicKey is the hex-encoded Ed25519 public key (32 bytes) that
+	// every release artifact must be signed with. Empty or malformed means
+	// updates are refused (fail closed).
+	SigningPublicKey string
+	// ReexecEnv returns the environment for the self re-exec after an update. nil
+	// means os.Environ(). The launcher uses it to hand its scrubbed admin token to the
+	// re-exec'd process (exec environment only).
+	ReexecEnv func() []string
 }
 
 type Updater struct {
@@ -39,6 +47,8 @@ type Updater struct {
 	mu           sync.RWMutex
 	cachedStatus *UpdateStatus
 	cacheExpiry  time.Time
+	// applyMu is the single-flight guard: only one checkAndApply runs at a time.
+	applyMu sync.Mutex
 }
 
 func New(cfg Config) *Updater {
@@ -132,6 +142,9 @@ func (u *Updater) download(url, dest string) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if err := gateRequireSuccess(resp.StatusCode, url); err != nil {
+		return err
+	}
 	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
@@ -147,6 +160,9 @@ func (u *Updater) fetchChecksum(url string) (string, error) {
 		return "", err
 	}
 	defer resp.Body.Close()
+	if err := gateRequireSuccess(resp.StatusCode, url); err != nil {
+		return "", err
+	}
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", err
@@ -178,6 +194,17 @@ func splitAndTrim(s string) []string {
 }
 
 func (u *Updater) checkAndApply() error {
+	release, err := gateTryAcquire(&u.applyMu)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	pub, err := gateParseSigningKey(u.cfg.SigningPublicKey)
+	if err != nil {
+		return fmt.Errorf("refusing update: %w", err)
+	}
+
 	rel, err := u.fetchLatestRelease()
 	if err != nil {
 		return fmt.Errorf("fetch release: %w", err)
@@ -187,7 +214,7 @@ func (u *Updater) checkAndApply() error {
 	}
 	log.Printf("[updater] new version available: %s (current: %s)", rel.TagName, u.cfg.CurrentCommit)
 
-	binaryURL, checksumURL := "", ""
+	binaryURL, checksumURL, sigURL := "", "", ""
 	for _, a := range rel.Assets {
 		if a.Name == u.cfg.AssetName {
 			binaryURL = a.BrowserDownloadURL
@@ -195,9 +222,20 @@ func (u *Updater) checkAndApply() error {
 		if a.Name == u.cfg.AssetName+".sha256" {
 			checksumURL = a.BrowserDownloadURL
 		}
+		if a.Name == u.cfg.AssetName+gateSignatureSuffix {
+			sigURL = a.BrowserDownloadURL
+		}
 	}
 	if binaryURL == "" {
 		return fmt.Errorf("asset %q not found in release %s", u.cfg.AssetName, rel.TagName)
+	}
+	if sigURL == "" {
+		return fmt.Errorf("refusing update to %s: %w", rel.TagName, errSignatureMissing)
+	}
+
+	sig, err := gateFetchSignature(u.client, sigURL)
+	if err != nil {
+		return fmt.Errorf("fetch signature: %w", err)
 	}
 
 	newPath := u.cfg.BinaryPath + ".new"
@@ -207,6 +245,10 @@ func (u *Updater) checkAndApply() error {
 		return fmt.Errorf("download: %w", err)
 	}
 	defer os.Remove(newPath)
+
+	if err := gateVerifyFileSignature(newPath, sig, pub); err != nil {
+		return fmt.Errorf("signature gate: %w", err)
+	}
 
 	if checksumURL != "" {
 		expected, err := u.fetchChecksum(checksumURL)
@@ -231,8 +273,16 @@ func (u *Updater) checkAndApply() error {
 	}
 
 	log.Printf("[updater] binary updated to %s, restarting...", rel.TagName)
-	return syscall.Exec(u.cfg.BinaryPath, os.Args, os.Environ())
+	env := os.Environ()
+	if u.cfg.ReexecEnv != nil {
+		env = u.cfg.ReexecEnv()
+	}
+	return execFn(u.cfg.BinaryPath, os.Args, env)
 }
+
+// execFn is the self re-exec call. It is a variable so tests can observe the exec path,
+// argv and environment without replacing the test process.
+var execFn = syscall.Exec
 
 func verifyChecksum(path, expected string) error {
 	f, err := os.Open(path)

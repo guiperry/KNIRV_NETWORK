@@ -510,16 +510,24 @@ ua-dashboard: ## Launch the Understand-Anything knowledge-graph dashboard for th
 	@$(SCRIPTS_DIR)/ua-dashboard.sh $(PROJECT_ROOT) $(UA_DASHBOARD_TOKEN) $(UA_DASHBOARD_PORT)
 
 ua-dashboard-stop: ## Stop the running Understand-Anything dashboard server
-	@if [ -f /tmp/ua-dashboard.pid ] && kill -0 $$(cat /tmp/ua-dashboard.pid) 2>/dev/null; then \
-		PID=$$(cat /tmp/ua-dashboard.pid); \
-		kill $$PID 2>/dev/null || true; \
-		sleep 1; \
-		if kill -0 $$PID 2>/dev/null; then kill -9 $$PID 2>/dev/null || true; sleep 1; fi; \
-		echo "✓ dashboard stopped (pid $$PID)"; \
-		rm -f /tmp/ua-dashboard.pid; \
+	@PIDFILE=/tmp/ua-dashboard.pid; \
+	if [ ! -f $$PIDFILE ]; then \
+		echo "no dashboard pid file found"; \
 	else \
-		echo "no dashboard pid file found — trying pkill"; \
-		pkill -f "vite.js --host 127.0.0.1" && echo "✓ dashboard stopped" || echo "⚠ no running dashboard found"; \
+		PID=$$(cat $$PIDFILE); \
+		case "$$PID" in \
+			''|*[!0-9]*|0*|1) echo "invalid pid in $$PIDFILE: $$PID"; exit 0 ;; \
+		esac; \
+		if ! OUT=$$(kill -0 $$PID 2>&1); then \
+			echo "stale dashboard pid file (pid $$PID not running)"; \
+		else \
+			OUT=$$(kill $$PID 2>&1) || true; \
+			sleep 1; \
+			if OUT=$$(kill -0 $$PID 2>&1); then OUT=$$(kill -9 $$PID 2>&1) || true; sleep 1; fi; \
+			if OUT=$$(kill -0 $$PID 2>&1); then echo "⚠ dashboard (pid $$PID) did not stop" >&2; exit 1; fi; \
+			echo "✓ dashboard stopped (pid $$PID)"; \
+			rm -f $$PIDFILE; \
+		fi; \
 	fi
 
 # =============================================================================

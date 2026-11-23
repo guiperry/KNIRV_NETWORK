@@ -5,14 +5,17 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"KNIRVCHAIN/internal/database"
 	"KNIRVCHAIN/internal/utils"
 
 	"github.com/gorilla/mux"
@@ -41,6 +44,36 @@ const (
 	// bookkeeping needed there).
 	eventBundleBurnAddress = "0x000000000000000000000000000000000000dead"
 )
+
+// Claim states for an event_id. A record is written as "pending" before any
+// NRN is burned, and becomes "minted" only once the transaction is in the pool.
+// Records written before this field existed have an empty status and are
+// treated as minted. "refund_due" means a burn happened, the mint did not
+// complete, and the automatic refund was not possible: such an event_id is
+// never re-burned automatically and waits for an operator.
+const (
+	eventBundleStatusPending   = "pending"
+	eventBundleStatusMinted    = "minted"
+	eventBundleStatusRefundDue = "refund_due"
+)
+
+// errEventBundleRefundUnavailable is returned by the default refund seam. No
+// refund path exists yet: the burn sink has no key and the Transaction Chain
+// refund policy is an owner decision, so the failed mint is recorded instead.
+var errEventBundleRefundUnavailable = errors.New("refund not possible: recorded for operator")
+
+// The NRN burn and its refund are package-level seams so tests never reach
+// a Transaction Chain. Production wiring is the functions below.
+var (
+	burnForBundleMint    = burnNRNForBundleMint
+	refundBundleMintBurn = refundNRNForBundleMint
+)
+
+// refundNRNForBundleMint is the production refund seam. It deliberately does
+// not move any NRN yet (see errEventBundleRefundUnavailable).
+func refundNRNForBundleMint(minterAddress string, amount uint64) error {
+	return errEventBundleRefundUnavailable
+}
 
 // eventBundleMintCostNRN returns the flat NRN cost of minting one event
 // bundle. KNIRVCHAIN stays sovereign — it burns NRN to mint bundles but does
@@ -180,6 +213,7 @@ type eventBundleRecord struct {
 	SessionID     string         `json:"session_id"`
 	BundleHash    string         `json:"bundle_hash"`
 	TransactionID string         `json:"transaction_id"`
+	Status        string         `json:"status,omitempty"`
 	Bundle        EventBundleNFT `json:"bundle"`
 	AcceptedAt    time.Time      `json:"accepted_at"`
 }
@@ -198,34 +232,55 @@ type eventBundleReceipt struct {
 var eventKindValues = map[string]struct{}{"decision": {}, "error": {}}
 
 func validateEventBundleMint(request eventBundleMintRequest) error {
-	if request.SchemaVersion != eventBundleMintSchema {
+	return validateEventBundleNFT(EventBundleNFT{
+		SchemaVersion: request.SchemaVersion,
+		EventID:       request.EventID,
+		SessionID:     request.SessionID,
+		ProjectID:     request.ProjectID,
+		EventKind:     request.EventKind,
+		Skills:        request.Skills,
+		Capabilities:  request.Capabilities,
+		Assets:        request.Assets,
+		Context:       request.Context,
+		Credentials:   request.Credentials,
+		Policy:        request.Policy,
+		MinterAddress: request.MinterAddress,
+	})
+}
+
+// validateEventBundleNFT is the field validation shared by the request path
+// (validateEventBundleMint) and the block path (validateEventBundleMintsInBlock).
+// It checks every field a client controls. CreatedAt is server-assigned and has
+// no check on either path; the hash binding is checked only on the block path.
+func validateEventBundleNFT(bundle EventBundleNFT) error {
+	if bundle.SchemaVersion != eventBundleMintSchema {
 		return fmt.Errorf("unsupported event bundle schema")
 	}
-	if !validationProofSafeID.MatchString(request.EventID) ||
-		!validationProofSafeID.MatchString(request.SessionID) ||
-		!validationProofSafeID.MatchString(request.ProjectID) {
+	if !validationProofSafeID.MatchString(bundle.EventID) ||
+		!validationProofSafeID.MatchString(bundle.SessionID) ||
+		!validationProofSafeID.MatchString(bundle.ProjectID) {
 		return fmt.Errorf("invalid event, session, or project id")
 	}
-	if _, ok := eventKindValues[request.EventKind]; !ok {
+	if _, ok := eventKindValues[bundle.EventKind]; !ok {
 		return fmt.Errorf("invalid event_kind")
 	}
-	if request.MinterAddress == "" {
+	if bundle.MinterAddress == "" {
 		return fmt.Errorf("minter_address is required")
 	}
-	for _, list := range [][]eventBundleResourceRef{request.Skills, request.Capabilities, request.Assets} {
+	for _, list := range [][]eventBundleResourceRef{bundle.Skills, bundle.Capabilities, bundle.Assets} {
 		for _, ref := range list {
 			if strings.TrimSpace(ref.ID) == "" {
 				return fmt.Errorf("resource reference id must not be empty")
 			}
 		}
 	}
-	for _, cred := range request.Credentials {
+	for _, cred := range bundle.Credentials {
 		if strings.TrimSpace(cred.Name) == "" || strings.TrimSpace(cred.KeyID) == "" {
 			return fmt.Errorf("credential reference must have a name and key id")
 		}
 	}
-	if len(request.Skills) == 0 && len(request.Capabilities) == 0 && len(request.Assets) == 0 &&
-		request.Context == nil && len(request.Credentials) == 0 {
+	if len(bundle.Skills) == 0 && len(bundle.Capabilities) == 0 && len(bundle.Assets) == 0 &&
+		bundle.Context == nil && len(bundle.Credentials) == 0 {
 		return fmt.Errorf("event bundle must reference at least one resource or context")
 	}
 	return nil
@@ -238,6 +293,12 @@ func bundleHash(bundle EventBundleNFT) (string, error) {
 	}
 	return sha256Digest(canonical), nil
 }
+
+// envRequireBoundWallet is the MinterAddress rollout flag (DIRECT_Q279b). Only
+// the exact value "1" enables it; unset or anything else keeps today's
+// behaviour. It is read per request: a running process's environment cannot
+// change from outside, so this is equivalent to reading it at startup.
+const envRequireBoundWallet = "KNIRV_REQUIRE_BOUND_WALLET"
 
 // handleEventBundleMint mints one EventBundleNFT transaction. Auth mirrors
 // handleValidationProofMint's internal-token pattern — this is a
@@ -279,15 +340,46 @@ func (bcs *BlockchainServer) handleEventBundleMint(w http.ResponseWriter, r *htt
 		return
 	}
 
+	// MinterAddress binding. Runs after the internal token (so only the gateway
+	// can reach it) and before the lock, the replay lookup, and the NRN burn.
+	// The bound wallet comes from the gateway's context-set header, never a
+	// client header. The match is exact and case-sensitive on the raw minter
+	// string, the same string the bundle and the burn use, so padded or
+	// re-cased minters are refused. The 403 does not reveal the bound value.
+	if strings.TrimSpace(os.Getenv(envRequireBoundWallet)) == "1" {
+		boundWallet := r.Header.Get("X-KNIRV-Bound-Wallet")
+		if boundWallet == "" || boundWallet != request.MinterAddress {
+			http.Error(w, "minter_address must be the session's bound wallet", http.StatusForbidden)
+			return
+		}
+	}
+
 	bcs.validationProofMu.Lock()
 	defer bcs.validationProofMu.Unlock()
 
-	if existing, exists, err := bcs.eventBundleRecordByEventID(request.EventID); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	existing, exists, err := bcs.eventBundleRecordByEventID(request.EventID)
+	if err != nil {
+		http.Error(w, "event bundle lookup failed", http.StatusInternalServerError)
 		return
-	} else if exists {
-		bcs.writeEventBundleReceipt(w, existing)
-		return
+	}
+	if exists {
+		switch {
+		case existing.Status == "" || existing.Status == eventBundleStatusMinted:
+			bcs.writeEventBundleReceipt(w, existing)
+			return
+		case existing.Status == eventBundleStatusPending && existing.Bundle.MinterAddress == request.MinterAddress:
+			// A pending claim with no live request behind it (the lock above
+			// means none is in flight in this process) is stale. The same
+			// minter may re-claim it; the old claim is released first.
+			if err := bcs.releaseEventBundleClaim(existing); err != nil {
+				log.Printf("event bundle %s: releasing stale claim failed: %v", request.EventID, err)
+				http.Error(w, "event bundle mint is unavailable", http.StatusInternalServerError)
+				return
+			}
+		default:
+			http.Error(w, "event bundle id is claimed", http.StatusConflict)
+			return
+		}
 	}
 
 	bundle := EventBundleNFT{
@@ -321,12 +413,6 @@ func (bcs *BlockchainServer) handleEventBundleMint(w http.ResponseWriter, r *htt
 		return
 	}
 
-	mintCost := eventBundleMintCostNRN()
-	if err := burnNRNForBundleMint(request.MinterAddress, mintCost); err != nil {
-		http.Error(w, "burn NRN for bundle mint: "+err.Error(), http.StatusPaymentRequired)
-		return
-	}
-
 	// A protocol transaction (From = BLOCKCHAIN_ADDRESS), the same submission
 	// path as badge credential mints: the service holds no minter key to sign
 	// with, so a minter-addressed transaction was unsigned and the pool
@@ -334,18 +420,76 @@ func (bcs *BlockchainServer) handleEventBundleMint(w http.ResponseWriter, r *htt
 	// record in the bundle itself (MinterAddress).
 	transaction := NewTransaction(utils.BLOCKCHAIN_ADDRESS, hash, 0, data)
 	transaction.Type = TransactionTypeEventBundleMint
-	bcs.BlockchainPtr.addVerifiedTxnToPoolAndSignal(transaction)
-	record := &eventBundleRecord{
+
+	// Claim the event_id before any NRN moves. If the claim cannot be
+	// written, nothing has been burned and the request fails.
+	claim := &eventBundleRecord{
 		EventID: request.EventID, ProjectID: request.ProjectID, SessionID: request.SessionID,
-		BundleHash: hash, TransactionID: transaction.TransactionHash, Bundle: bundle,
-		AcceptedAt: time.Now().UTC(),
+		BundleHash: hash, TransactionID: transaction.TransactionHash,
+		Status: eventBundleStatusPending, Bundle: bundle, AcceptedAt: time.Now().UTC(),
 	}
-	if err := bcs.persistEventBundleRecord(record); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if err := bcs.persistEventBundleRecord(claim); err != nil {
+		log.Printf("event bundle %s: claim not persisted, nothing burned: %v", request.EventID, err)
+		http.Error(w, "event bundle mint is unavailable", http.StatusInternalServerError)
 		return
 	}
+
+	mintCost := eventBundleMintCostNRN()
+	if err := burnForBundleMint(request.MinterAddress, mintCost); err != nil {
+		log.Printf("event bundle %s: NRN burn failed: %v", request.EventID, err)
+		if relErr := bcs.releaseEventBundleClaim(claim); relErr != nil {
+			log.Printf("event bundle %s: releasing claim after failed burn: %v", request.EventID, relErr)
+		}
+		http.Error(w, "NRN burn for bundle mint was not applied", http.StatusPaymentRequired)
+		return
+	}
+
+	// The pool add cannot be undone, so the minted state is made durable
+	// before the transaction enters the pool. Any failure up to that point
+	// happens after a successful burn and is refunded.
+	minted := *claim
+	minted.Status = eventBundleStatusMinted
+	if err := bcs.persistEventBundleRecord(&minted); err != nil {
+		log.Printf("event bundle %s: minted record not persisted after burn: %v", request.EventID, err)
+		bcs.refundFailedBundleMint(request.EventID, request.MinterAddress, mintCost, claim)
+		http.Error(w, "event bundle mint failed", http.StatusInternalServerError)
+		return
+	}
+	bcs.BlockchainPtr.addVerifiedTxnToPoolAndSignal(transaction)
 	bcs.BlockchainPtr.BroadcastTransaction(transaction)
-	bcs.writeEventBundleReceipt(w, record)
+	bcs.writeEventBundleReceipt(w, &minted)
+}
+
+// refundFailedBundleMint runs after a successful burn whose mint did not
+// complete. A successful refund releases the claim so a retry can mint. When
+// the refund is not possible the claim is kept as refund_due, so a retry
+// cannot burn the same event_id a second time without an operator.
+func (bcs *BlockchainServer) refundFailedBundleMint(eventID, minter string, amount uint64, claim *eventBundleRecord) {
+	refundErr := refundBundleMintBurn(minter, amount)
+	if refundErr == nil {
+		if err := bcs.releaseEventBundleClaim(claim); err != nil {
+			log.Printf("event bundle %s: burn refunded but releasing claim failed: %v", eventID, err)
+			return
+		}
+		log.Printf("event bundle %s: NRN burn refunded, claim released", eventID)
+		return
+	}
+	due := *claim
+	due.Status = eventBundleStatusRefundDue
+	if err := bcs.persistEventBundleRecord(&due); err != nil {
+		log.Printf("event bundle %s: refund failed (%v) and refund_due not recorded (%v): operator must reconcile", eventID, refundErr, err)
+		return
+	}
+	log.Printf("event bundle %s: refund failed (%v), recorded refund_due for operator", eventID, refundErr)
+}
+
+// releaseEventBundleClaim removes a claim record and its bundle-hash key in
+// one atomic batch.
+func (bcs *BlockchainServer) releaseEventBundleClaim(record *eventBundleRecord) error {
+	return bcs.db.WriteBytesBatch([]database.BytesWrite{
+		{Key: eventBundleEventKeyPrefix + record.EventID, Delete: true},
+		{Key: eventBundleKeyPrefix + strings.TrimPrefix(record.BundleHash, "sha256:"), Delete: true},
+	})
 }
 
 // handleEventBundleGet serves GET /api/v1/event-bundles/{event_id} so a
@@ -377,21 +521,42 @@ func (bcs *BlockchainServer) handleEventBundleGet(w http.ResponseWriter, r *http
 	bcs.writeEventBundleReceipt(w, record)
 }
 
+// validateEventBundleMintsInBlock checks every event bundle mint in a block.
+// A transaction is a mint when its Type is TransactionTypeEventBundleMint or
+// its Data is a mint envelope, and the two must agree. A mint must be the
+// protocol shape the handler submits (From = BLOCKCHAIN_ADDRESS, Value = 0),
+// carry a bundle that passes the same field validation as the request path,
+// and hash to its transaction To. An event_id minted in an earlier block is a
+// replay even with an identical hash; two mints of one event_id in one block
+// are rejected. Earlier blocks are scanned only for event_ids, because their
+// content was already accepted.
 func (bc *BlockchainStruct) validateEventBundleMintsInBlock(block *Block) error {
-	seenEvents := make(map[string]string) // eventID -> bundleHash
+	mintedBefore := make(map[string]struct{})
 	for _, existingBlock := range bc.Blocks {
 		for _, transaction := range existingBlock.Transactions {
-			bundle, ok := decodeEventBundleMint(transaction.Data)
-			if !ok {
-				continue
+			if bundle, ok := decodeEventBundleMint(transaction.Data); ok {
+				mintedBefore[bundle.EventID] = struct{}{}
 			}
-			seenEvents[bundle.EventID] = transaction.To
 		}
 	}
+	mintedInBlock := make(map[string]struct{})
 	for _, transaction := range block.Transactions {
-		bundle, ok := decodeEventBundleMint(transaction.Data)
-		if !ok {
+		typed := transaction.Type == TransactionTypeEventBundleMint
+		bundle, decodes := decodeEventBundleMint(transaction.Data)
+		if !typed && !decodes {
 			continue
+		}
+		if typed && !decodes {
+			return fmt.Errorf("malformed event bundle mint transaction")
+		}
+		if !typed {
+			return fmt.Errorf("event bundle envelope on a non-mint transaction")
+		}
+		if transaction.From != utils.BLOCKCHAIN_ADDRESS || transaction.Value != 0 {
+			return fmt.Errorf("event bundle mint is not the protocol transaction shape")
+		}
+		if err := validateEventBundleNFT(bundle); err != nil {
+			return fmt.Errorf("event bundle in block: %w", err)
 		}
 		hash, err := bundleHash(bundle)
 		if err != nil {
@@ -400,10 +565,13 @@ func (bc *BlockchainStruct) validateEventBundleMintsInBlock(block *Block) error 
 		if transaction.To != hash {
 			return fmt.Errorf("event bundle transaction hash mismatch")
 		}
-		if existing, seen := seenEvents[bundle.EventID]; seen && existing != hash {
-			return fmt.Errorf("event %s already has a different minted bundle", bundle.EventID)
+		if _, replay := mintedBefore[bundle.EventID]; replay {
+			return fmt.Errorf("event %s was already minted in an earlier block", bundle.EventID)
 		}
-		seenEvents[bundle.EventID] = hash
+		if _, dup := mintedInBlock[bundle.EventID]; dup {
+			return fmt.Errorf("event %s is minted more than once in this block", bundle.EventID)
+		}
+		mintedInBlock[bundle.EventID] = struct{}{}
 	}
 	return nil
 }
@@ -447,12 +615,12 @@ func (bcs *BlockchainServer) persistEventBundleRecord(record *eventBundleRecord)
 	if err != nil {
 		return err
 	}
-	eventKey := eventBundleEventKeyPrefix + record.EventID
-	hashKey := eventBundleKeyPrefix + strings.TrimPrefix(record.BundleHash, "sha256:")
-	if err := bcs.db.PutBytes(eventKey, raw); err != nil {
-		return err
-	}
-	return bcs.db.PutBytes(hashKey, raw)
+	// Both keys in one atomic batch: a reader never sees an event_id whose
+	// bundle-hash record is missing, and a failed write leaves neither key.
+	return bcs.db.WriteBytesBatch([]database.BytesWrite{
+		{Key: eventBundleEventKeyPrefix + record.EventID, Data: raw},
+		{Key: eventBundleKeyPrefix + strings.TrimPrefix(record.BundleHash, "sha256:"), Data: raw},
+	})
 }
 
 func (bcs *BlockchainServer) writeEventBundleReceipt(w http.ResponseWriter, record *eventBundleRecord) {
@@ -463,21 +631,25 @@ func (bcs *BlockchainServer) writeEventBundleReceipt(w http.ResponseWriter, reco
 		TokenID:       record.BundleHash, // the bundle hash doubles as the token id: content-addressed, one bundle per event
 		TransactionID: record.TransactionID,
 	}
-	bcs.BlockchainPtr.Lock()
-	for _, block := range bcs.BlockchainPtr.Blocks {
-		for _, transaction := range block.Transactions {
-			if transaction.TransactionHash == record.TransactionID {
-				receipt.Final = true
-				receipt.BlockID = hex.EncodeToString(block.BlockHash)
-				receipt.FinalizedAt = time.Unix(block.Timestamp, 0).UTC()
+	// A pending or refund_due record is never final: its transaction is not
+	// in the pool's block history, so the block scan is skipped entirely.
+	if record.Status != eventBundleStatusPending && record.Status != eventBundleStatusRefundDue {
+		bcs.BlockchainPtr.Lock()
+		for _, block := range bcs.BlockchainPtr.Blocks {
+			for _, transaction := range block.Transactions {
+				if transaction.TransactionHash == record.TransactionID {
+					receipt.Final = true
+					receipt.BlockID = hex.EncodeToString(block.BlockHash)
+					receipt.FinalizedAt = time.Unix(block.Timestamp, 0).UTC()
+					break
+				}
+			}
+			if receipt.Final {
 				break
 			}
 		}
-		if receipt.Final {
-			break
-		}
+		bcs.BlockchainPtr.Unlock()
 	}
-	bcs.BlockchainPtr.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	if receipt.Final {
 		w.WriteHeader(http.StatusOK)

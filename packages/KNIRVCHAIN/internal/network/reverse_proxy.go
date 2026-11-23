@@ -15,6 +15,7 @@ import (
 
 	"KNIRVCHAIN/config"
 	"KNIRVCHAIN/internal/dataengine"
+	"KNIRVCHAIN/internal/safego"
 
 	"github.com/gorilla/mux"
 	"github.com/gorilla/websocket"
@@ -140,7 +141,9 @@ func (p *GoReverseProxy) Start() error {
 		p.setupDataEngineRoutes()
 
 		// Start WebSocket broadcast handler
-		go p.handleBroadcasts()
+		safego.Go("network.handleBroadcasts", func() {
+			safego.Supervise("network.handleBroadcasts", p.handleBroadcasts, safego.SuperviseOpts{})
+		})
 
 		// Subscribe to DataEngine events
 		p.subscribeToDataEngineEvents()
@@ -666,7 +669,7 @@ func (p *GoReverseProxy) handleWebSocket(w http.ResponseWriter, r *http.Request)
 	p.wsClientsMutex.Unlock()
 
 	// Handle client messages
-	go p.handleDataEngineWebSocketClient(conn)
+	safego.Go("network.dataengineWS", func() { p.handleDataEngineWebSocketClient(conn) })
 }
 
 // handleDataEngineWebSocketClient handles messages from a WebSocket client
@@ -755,22 +758,92 @@ func (p *GoReverseProxy) handleBroadcasts() {
 			return
 		}
 
-		// Broadcast to all clients
-		p.wsClientsMutex.RLock()
-		for client := range p.wsClients {
-			err := client.WriteJSON(msg)
-			if err != nil {
-				log.Printf("ReverseProxy: Failed to send WebSocket message: %v", err)
-				client.Close()
-				p.wsClientsMutex.RUnlock()
-				p.wsClientsMutex.Lock()
-				delete(p.wsClients, client)
-				p.wsClientsMutex.Unlock()
-				p.wsClientsMutex.RLock()
-			}
+		// Broadcast to all clients, then unregister the failed ones
+		failed := p.writeToWSClients(msg)
+		if len(failed) > 0 {
+			p.unregisterWSClients(failed)
 		}
-		p.wsClientsMutex.RUnlock()
 	}
+}
+
+// unregisterWSClients removes clients from wsClients. The write lock is released
+// by a deferred call, so a panic here cannot leave wsClientsMutex locked.
+func (p *GoReverseProxy) unregisterWSClients(clients []*websocket.Conn) {
+	p.wsClientsMutex.Lock()
+	defer p.wsClientsMutex.Unlock()
+	for _, client := range clients {
+		delete(p.wsClients, client)
+	}
+}
+
+// writeToWSClients sends msg to every WebSocket client and returns the clients whose
+// write failed (already closed). msg is marshalled once, here, outside any per-client
+// recover: a message that cannot be marshalled is dropped and logged, and no client is
+// unregistered for it. The read lock is released by a deferred call, so a panic while
+// writing cannot leave wsClientsMutex read-locked and hang every later writer.
+func (p *GoReverseProxy) writeToWSClients(msg interface{}) []*websocket.Conn {
+	data, ok := marshalWSMessage(msg)
+	if !ok {
+		return nil
+	}
+
+	p.wsClientsMutex.RLock()
+	defer p.wsClientsMutex.RUnlock()
+
+	var failed []*websocket.Conn
+	for client := range p.wsClients {
+		if !p.writeOneWSClient(client, data) {
+			failed = append(failed, client)
+		}
+	}
+	return failed
+}
+
+// marshalWSMessage encodes msg once as a JSON text frame body, with the trailing newline
+// that WebSocket WriteJSON adds, so the bytes on the wire are unchanged. A message whose
+// marshal panics or errors is logged and reported as not ok.
+func marshalWSMessage(msg interface{}) (data []byte, ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			// Log the panic value only: no payload.
+			log.Printf("ReverseProxy: dropping WebSocket message, marshal panicked: %v", r)
+			data, ok = nil, false
+		}
+	}()
+	b, err := json.Marshal(msg)
+	if err != nil {
+		log.Printf("ReverseProxy: dropping WebSocket message, marshal failed: %v", err)
+		return nil, false
+	}
+	return append(b, '\n'), true
+}
+
+// writeOneWSClient sends data to one client and reports whether it succeeded. A panic
+// while writing to this client is recovered here and counts as a failure, so the caller
+// unregisters only this client. Other clients still get the message, and the broadcast
+// loop keeps running instead of using up its restart budget on one poisoned client.
+func (p *GoReverseProxy) writeOneWSClient(client *websocket.Conn, data []byte) (ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			// Log the panic value only: no client address, token or payload.
+			log.Printf("ReverseProxy: WebSocket client panicked during broadcast, unregistering it: %v", r)
+			closeWSClientSafely(client)
+			ok = false
+		}
+	}()
+	if err := client.WriteMessage(websocket.TextMessage, data); err != nil {
+		log.Printf("ReverseProxy: Failed to send WebSocket message: %v", err)
+		client.Close()
+		return false
+	}
+	return true
+}
+
+// closeWSClientSafely closes a client whose write panicked. A nil or broken
+// connection can panic again on Close, so the panic is swallowed here.
+func closeWSClientSafely(client *websocket.Conn) {
+	defer func() { _ = recover() }()
+	client.Close()
 }
 
 // subscribeToDataEngineEvents is a no-op since WebSocket events are handled

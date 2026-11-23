@@ -252,3 +252,246 @@ message ResolutionStep {
 // "Validated", "Rejected"), so the canonical node carries `string status` and
 // these five values are the contract. Declaring a proto enum would change the
 // serialised form to an integer and break stored data.
+
+// ---------------------------------------------------------------------------
+// DVE-D3-3: chain-only and graph-only node types (additive, DRAFT).
+//
+// Working decisions (owner may veto):
+//   Q-c  ContextNode above stays the attached-context shape. The chain shape is
+//        MiningContextNode; the graph shape is ContextCapabilitySource.
+//   Q-d  SkillPerformance (chain) and RuntimePerformanceMetrics (graph) are
+//        separate messages; SkillNode carries both under separate fields.
+//   Q-e  Union of every field with a chain reader. Zero-reader fields and types
+//        are dropped (Q-k): CapabilityNode/PropertyNode graph-side fields,
+//        ExistenceReport, IdeaNode.stakes / collaborators / existence_check.
+//   Q-f  IdeaNode.idea_type is a free-form string. Chain values: insight,
+//        hypothesis, synthesis. Graph values: asset, characteristic, attribute.
+//   Q-i  SkillNode.requirements is google.protobuf.Struct.
+//   Q-l  IdeaNode.feasibility_data is google.protobuf.Struct.
+//   Q-o  IP_TYPE_UNSPECIFIED = 0 (proto3 default; the Go converter rejects it).
+//
+// Field numbers start at 1 in every new message and are never reused.
+// Dropped names, recorded so they are not reintroduced by accident:
+//   CapabilityNode: name, schema, location_hints, gas_fee_nrn, performance, timestamp
+//   PropertyNode:   source_idea, property_type, value_type, name, constraints,
+//                   immutable, category, owners, timestamp
+//   ExistenceReport (whole type): exists, existing_refs, similarity, analysis, checked_at
+//   IdeaNode:       collaborators, stakes, existence_check
+// Renamed, not dropped (same concept, new field name, not a new field):
+//   CapabilityNode: source_context -> context_node_id
+//   PropertyNode:   source_idea -> idea_node_id
+// No previous wire existed for these messages, so no `reserved` numbers apply.
+// ---------------------------------------------------------------------------
+
+// Chain pointer types (KNIRVCHAIN internal/types/pointer_types.go).
+
+// LoRAAdapterPointer. Go: LoRAAdapterPointer.
+message LoRAAdapterPointer {
+  string adapter_id = 1;        // AdapterID
+  string ipfs_cid = 2;          // IPFSCID
+  string cmu = 3;               // CMU (knirv://network/adapter_<sha256>)
+  string base_model_ref = 4;    // BaseModelRef
+  int32 rank = 5;               // Rank (> 0)
+  double alpha = 6;             // Alpha (> 0)
+  repeated string target_modules = 7; // TargetModules
+  int64 created_at = 8;         // CreatedAt (unix seconds)
+}
+
+// MCPServerPointer. Go: MCPServerPointer.
+message MCPServerPointer {
+  string server_id = 1;         // ServerID
+  string endpoint_uri = 2;      // EndpointURI
+  string cmu = 3;               // CMU (knirv://network/mcp_<sha256>)
+  string protocol_version = 4;  // ProtocolVersion
+  repeated string capabilities = 5; // Capabilities
+  string auth_method = 6;       // AuthMethod (none | api_key | oauth | udc)
+  string metadata_cid = 7;      // MetadataCID
+  int64 created_at = 8;         // CreatedAt
+}
+
+// InferenceNFTPointer. Go: InferenceNFTPointer.
+message InferenceNFTPointer {
+  string token_id = 1;          // TokenID
+  string contract_address = 2;  // ContractAddress
+  string cmu = 3;               // CMU (knirv://network/nft_<sha256>)
+  string metadata_uri = 4;      // MetadataURI
+  repeated string provenance_chain = 5; // ProvenanceChain
+  string license_terms = 6;     // LicenseTerms
+  int64 created_at = 7;         // CreatedAt
+}
+
+// RoyaltyStructure. Go: RoyaltyStructure (uint8 shares, carried as uint32).
+// origin_nim_share + network_share + sum(dependency_shares) <= 100.
+message RoyaltyStructure {
+  uint32 origin_nim_share = 1;  // OriginNIMShare
+  uint32 network_share = 2;     // NetworkShare
+  map<string, uint32> dependency_shares = 3; // DependencyShares
+}
+
+// CapabilityType. Go string values: UNSPECIFIED, RESOURCE, TOOL, PROMPT,
+// MEMORY_SERVICE. The converter maps them explicitly; names differ from Go strings.
+enum CapabilityType {
+  CAPABILITY_TYPE_UNSPECIFIED = 0;   // "UNSPECIFIED"
+  CAPABILITY_TYPE_RESOURCE = 1;      // "RESOURCE"
+  CAPABILITY_TYPE_TOOL = 2;          // "TOOL"
+  CAPABILITY_TYPE_PROMPT = 3;        // "PROMPT"
+  CAPABILITY_TYPE_MEMORY_SERVICE = 4; // "MEMORY_SERVICE"
+}
+
+// IPType. Go string values: Patent, Copyright, TradeSecret. Go rejects
+// IP_TYPE_UNSPECIFIED (empty IPType is invalid).
+enum IPType {
+  IP_TYPE_UNSPECIFIED = 0;
+  IP_TYPE_PATENT = 1;                // "Patent"
+  IP_TYPE_COPYRIGHT = 2;             // "Copyright"
+  IP_TYPE_TRADE_SECRET = 3;          // "TradeSecret"
+}
+
+// Chain ownership and novelty types.
+
+// OwnershipRecord. Go: OwnershipRecord (PropertyNode.Ownership).
+message OwnershipRecord {
+  string current_owner = 1;               // CurrentOwner
+  repeated OwnershipEntry history = 2;    // History
+}
+
+// OwnershipEntry. Go: OwnershipEntry.
+message OwnershipEntry {
+  string owner = 1;       // Owner
+  int64 acquired = 2;     // Acquired
+  uint64 price_nrn = 3;   // PriceNRN
+}
+
+// NoveltyScore. Go: NoveltyScore (IdeaNode.Novelty).
+message NoveltyScore {
+  double score = 1;           // Score (0..1)
+  uint64 similar_ideas = 2;   // SimilarIdeas
+  double uniqueness = 3;      // Uniqueness (0..1)
+  string assessment_by = 4;   // AssessmentBy (non-empty)
+  int64 assessed_at = 5;      // AssessedAt (> 0)
+}
+
+// SkillPerformance. Go: SkillPerformance (SkillNode.Performance, chain).
+// Validated-skill metrics. Not the same quantities as RuntimePerformanceMetrics.
+message SkillPerformance {
+  double accuracy = 1;            // Accuracy
+  double precision = 2;           // Precision
+  double recall = 3;              // Recall
+  double f1_score = 4;            // F1Score
+  uint64 test_cases_run = 5;      // TestCasesRun
+  uint64 test_cases_pass = 6;     // TestCasesPass (<= test_cases_run)
+  int64 avg_response_time = 7;    // AvgResponseTime (ms)
+}
+
+// AccessControlPolicy. Go: AccessControlPolicy (CapabilityNode.AccessControl).
+message AccessControlPolicy {
+  repeated string allowed_addresses = 1; // AllowedAddresses (empty = public)
+  uint64 required_nrn = 2;              // RequiredNRN
+  uint64 rate_limit = 3;                // RateLimit (requests per hour)
+}
+
+// Graph runtime metrics. Go: locator.PerformanceMetrics (renamed, Q-d).
+message RuntimePerformanceMetrics {
+  double success_rate = 1;        // SuccessRate
+  double average_latency = 2;     // AverageLatency (wire-only today)
+  int64 total_invocations = 3;    // TotalInvocations (wire-only today)
+  google.protobuf.Timestamp last_updated = 4; // LastUpdated (wire-only today)
+}
+
+// Graph validation status. Go: locator.ValidationStatus.
+message SkillValidationStatus {
+  bool is_validated = 1;                      // IsValidated (wire-only today)
+  repeated string validated_by = 2;           // ValidatedBy (type not re-verified, see report)
+  double validation_score = 3;                // ValidationScore
+  google.protobuf.Timestamp last_validated = 4; // LastValidated (wire-only today)
+}
+
+// SkillNode: union of chain SkillNode and graph SkillNode (Q-e).
+// Go chain fields: ID, Name, ErrorNodeID, LoRAPointer, ValidationProof,
+// Performance, MinerAddress, NRNReward, CreatedAt.
+// Go graph fields: ID, SkillType, Capabilities, Requirements, Performance
+// (runtime, now runtime_performance), Validation, Timestamp.
+message SkillNode {
+  string id = 1;                                  // ID (both)
+  string skill_type = 2;                          // SkillType (graph)
+  string name = 3;                                // Name (chain)
+  string error_node_id = 4;                       // ErrorNodeID (chain)
+  LoRAAdapterPointer lora_pointer = 5;            // LoRAPointer (chain)
+  string validation_proof = 6;                    // ValidationProof (chain)
+  SkillPerformance performance = 7;               // Performance (chain)
+  string miner_address = 8;                       // MinerAddress (chain)
+  uint64 nrn_reward = 9;                          // NRNReward (chain)
+  int64 created_at = 10;                          // CreatedAt (chain)
+  repeated string capabilities = 11;              // Capabilities (graph)
+  google.protobuf.Struct requirements = 12;       // Requirements (graph; resolves_errors, creator, ...)
+  SkillValidationStatus validation = 13;          // Validation (graph)
+  google.protobuf.Timestamp timestamp = 14;       // Timestamp (graph)
+  RuntimePerformanceMetrics runtime_performance = 15; // Performance (graph)
+}
+
+// Chain-side CapabilityNode. Go: CapabilityNode (chain). Graph-only fields dropped (see header).
+message CapabilityNode {
+  string id = 1;                          // ID
+  string context_node_id = 2;             // ContextNodeID
+  MCPServerPointer mcp_pointer = 3;       // MCPPointer
+  CapabilityType capability_type = 4;     // CapabilityType
+  AccessControlPolicy access_control = 5; // AccessControl
+  string minter_address = 6;              // MinterAddress
+  uint64 nrn_cost = 7;                    // NRNCost
+  int64 created_at = 8;                   // CreatedAt
+}
+
+// Chain-side PropertyNode. Go: PropertyNode (chain). Graph-only fields dropped (see header).
+message PropertyNode {
+  string id = 1;                          // ID
+  string idea_node_id = 2;                // IdeaNodeID
+  InferenceNFTPointer nft_pointer = 3;    // NFTPointer
+  IPType ip_type = 4;                     // IPType
+  OwnershipRecord ownership = 5;          // Ownership
+  RoyaltyStructure royalties = 6;         // Royalties
+  string maker_address = 7;               // MakerAddress
+  int64 created_at = 8;                   // CreatedAt
+}
+
+// IdeaNode: union of chain IdeaNode and graph IdeaNode, minus dropped fields (Q-k).
+// Go chain fields: ID, IdeaType, ContentHash, OriginNIM, Novelty, Dependencies, CreatedAt.
+// Go graph fields: ID, IdeaType, Description, FeasibilityData, Timestamp, Status.
+message IdeaNode {
+  string id = 1;                          // ID (both)
+  string idea_type = 2;                   // IdeaType (both; free-form, Q-f)
+  string content_hash = 3;                // ContentHash (chain)
+  string origin_nim = 4;                  // OriginNIM (chain)
+  NoveltyScore novelty = 5;               // Novelty (chain)
+  repeated string dependencies = 6;       // Dependencies (chain)
+  int64 created_at = 7;                   // CreatedAt (chain)
+  string description = 8;                // Description (graph; write-only today)
+  google.protobuf.Struct feasibility_data = 9; // FeasibilityData (graph; len read in production)
+  google.protobuf.Timestamp timestamp = 10;    // Timestamp (graph; write-only today)
+  string status = 11;                     // Status (graph; "pending" etc., string not enum)
+}
+
+// Graph-side context-to-capability source. Go: locator.ContextNode (renamed, Q-c).
+// Chain's ContextNode is MiningContextNode below. Neither is merged with ContextNode above.
+message ContextCapabilitySource {
+  string id = 1;                          // ID
+  string context_type = 2;                // ContextType (mcp_server | api_endpoint | tool)
+  string description = 3;                 // Description (write-only today)
+  google.protobuf.Struct schema = 4;      // Schema (len read in production; keys in tests)
+  repeated string location_hints = 5;     // LocationHints (write-only today)
+  uint64 gas_fee_nrn = 6;                 // GasFeeNRN (production read)
+  google.protobuf.Timestamp timestamp = 7; // Timestamp (write-only today)
+  string status = 8;                      // Status ("pending"; string, not enum)
+}
+
+// Chain-side mining context node. Go: ContextNode (chain, renamed, Q-c).
+// context_type values (chain): tool_use, resource_access, workflow. Kept separate
+// from ContextCapabilitySource.context_type, whose values are disjoint.
+message MiningContextNode {
+  string id = 1;                          // ID
+  string context_type = 2;                // ContextType
+  string pattern_signature = 3;           // PatternSignature
+  uint64 usage_frequency = 4;             // UsageFrequency
+  repeated string required_resources = 5; // RequiredResources
+  google.protobuf.Struct metadata = 6;    // Metadata (map[string]interface{})
+  int64 created_at = 7;                   // CreatedAt
+}

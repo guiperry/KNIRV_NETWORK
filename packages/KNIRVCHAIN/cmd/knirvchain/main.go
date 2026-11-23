@@ -161,6 +161,15 @@ func fetchAndStorePublicIPInfo(cfg *config.Config, role config.Role) (errCatch e
 // More missing functions
 // Use wallet.NewWalletFromPrivateKeyHex from the internal/wallet package.
 
+func managedServerEnvironment() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("KNIRV_MANAGED_BY_SERVER"))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
 func applyEmbeddedRuntimeOverrides(cfg *config.Config) {
 	if cfg == nil {
 		return
@@ -377,7 +386,7 @@ func main() {
 	// No need for separate bootnode signal handler that conflicts with the main one
 
 	err := godotenv.Load(".key") // Loads .key file from the current directory
-	if err != nil {
+	if err != nil && !managedServerEnvironment() {
 		log.Println("Info: .key file not found or could not be loaded. Using system environment variables or config files.")
 	}
 	if err := tracing.InitTracer("knirvchain", strings.TrimSpace(os.Getenv("OTEL_JAEGER_ENDPOINT"))); err != nil {
@@ -541,14 +550,7 @@ func main() {
 		}
 	}
 
-	managedByServer := func() bool {
-		switch strings.ToLower(strings.TrimSpace(os.Getenv("KNIRV_MANAGED_BY_SERVER"))) {
-		case "1", "true", "yes", "on":
-			return true
-		default:
-			return false
-		}
-	}()
+	managedByServer := managedServerEnvironment()
 	cfg.ManagedByServer = managedByServer
 
 	// Fetch and store public IP info for standalone launches or root nodes.
@@ -602,8 +604,13 @@ func main() {
 		cfg.InstallComplete = false
 	}
 
-	// Implement consistency checks for non-Root roles
-	if nodeRole != config.Root {
+	// KNIRVSERVER owns identity and wallet operations for embedded children.
+	// Do not run standalone wallet discovery against the child's data directory:
+	// it cannot succeed, and previously emitted a false reinstallation warning.
+	if managedByServer {
+		log.Printf("Managed server launch: skipping standalone wallet and installer consistency checks; KNIRVORACLE owns wallet operations")
+		// Implement consistency checks for standalone non-Root roles.
+	} else if nodeRole != config.Root {
 		// Check MinersAddress and wallet.dat consistency
 		if cfg.MinersAddress != "" {
 			// Try to load wallet using wallet_manager
@@ -1732,7 +1739,9 @@ func startNode(ctx context.Context, wg *sync.WaitGroup, cfg config.Config, role 
 		if !disableP2P {
 			p2pConsensusMgr, err := p2p.NewP2PConsensusManager(bc, discoveryMgr, role)
 			if err != nil {
-				log.Printf("[%s][%s] WARNING: Failed to initialize P2P consensus manager: %v", role.String(), cfg.ChainID, err)
+				// Fail closed at startup: with P2P enabled, mining must never run without the
+				// P2P consensus manager (its mining lock and update gate). Exit before any miner starts.
+				log.Fatalf("[%s][%s] FATAL: P2P is enabled but the P2P consensus manager failed to start; refusing to run without the mining lock: %v", role.String(), cfg.ChainID, err)
 			} else {
 				// Attach to blockchain via setter
 				bc.SetP2PConsensusManager(p2pConsensusMgr)

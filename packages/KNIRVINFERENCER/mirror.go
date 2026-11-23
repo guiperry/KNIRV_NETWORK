@@ -3,6 +3,7 @@ package inferencer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,9 +30,10 @@ import (
 //     refutation are derived from those verdicts, never from the hard-coded 1.0/0.9 when
 //     HASHER returns a verdict, and the per-candidate verification is recorded in the
 //     MirrorTrace.
-//   - FIX 7: the HEART mirror candidate is generated only after a HEART decision; the
-//     resulting DecisionEnvelope is sent in the (decision-aware) HEART generate request,
-//     and never in the HEAD request. The decision is recorded in the MirrorTrace.
+//   - FIX 7 (Q120): the HEART mirror candidate is a plain /heart/generate call whose body
+//     is the prompt only. HEART never receives a decision envelope, and HEAD never does
+//     either. The HEART decision is still consulted and recorded in the MirrorTrace for
+//     the trace; it does not condition the candidate.
 
 // MirroredResult is the outcome of one mirrored generation.
 type MirroredResult struct {
@@ -43,9 +45,9 @@ type MirroredResult struct {
 	Trace      *MirrorTrace                        // HASHER verification + HEART decision record
 }
 
-// MirrorTrace records what the mirror flow did: the HEART decision that conditioned the
-// HEART candidate, and the HASHER verification (verdict, weight, refutation) of each
-// candidate. It copies no candidate text.
+// MirrorTrace records what the mirror flow did: the HEART decision consulted for this run
+// (trace only; it is not sent to HEART), and the HASHER verification (verdict, weight,
+// refutation) of each candidate. It copies no candidate text.
 type MirrorTrace struct {
 	Decision   *heartDecisionEnvelope `json:"decision,omitempty"`
 	Candidates []MirrorCandidateTrace `json:"candidates"`
@@ -81,30 +83,27 @@ type mirrorOutcome struct {
 	trace MirrorCandidateTrace
 }
 
-// heartDecisionEnvelope mirrors the HEART generate handler's DecisionEnvelope: the
-// decision-core output that conditions a HEART generation. The Decisions reuse the SDK's
-// models.Decision so the envelope is a faithful projection of the daemon contract.
+// heartDecisionEnvelope is the HEART decision-core output recorded in the MirrorTrace. The
+// Decisions reuse the SDK's models.Decision. It is trace-only: it is never sent to HEART.
 type heartDecisionEnvelope struct {
 	Decisions []models.Decision `json:"decisions,omitempty"`
 	Abstained bool              `json:"abstained,omitempty"`
 	Reason    string            `json:"reason,omitempty"`
 }
 
-// heartGenerateRequest is the decision-aware /heart/generate body we send (FIX 7).
+// heartGenerateRequest is the plain /heart/generate body we send (Q120). It carries the
+// prompt only; there is no decision field.
 type heartGenerateRequest struct {
-	Prompt   string                  `json:"prompt"`
-	Decision *heartDecisionEnvelope  `json:"decision,omitempty"`
+	Prompt string `json:"prompt"`
 }
 
-// heartGenerateResponse is the decision-aware /heart/generate response we read back.
+// heartGenerateResponse is the /heart/generate response we read back: {text, ready,
+// progress, error}, matching the Rust core and Go SDK contract.
 type heartGenerateResponse struct {
-	Text      string                 `json:"text,omitempty"`
-	Ready     bool                   `json:"ready"`
-	Progress  float64                `json:"progress"`
-	Decision  *heartDecisionEnvelope `json:"decision,omitempty"`
-	Abstained bool                   `json:"abstained,omitempty"`
-	Tokens    int                    `json:"tokens,omitempty"`
-	Error     string                 `json:"error,omitempty"`
+	Text     string  `json:"text,omitempty"`
+	Ready    bool    `json:"ready"`
+	Progress float64 `json:"progress"`
+	Error    string  `json:"error,omitempty"`
 }
 
 // mirrorTieMargin is read from KNIRV_MIRROR_TIE_MARGIN; below it HEART wins ties.
@@ -132,8 +131,8 @@ func GenerateMirrored(ctx context.Context, c *models.Client, prompt, perceptual 
 // runMirrored is GenerateMirrored plus the MirrorTrace, which is returned even when
 // arbitration finds no survivor so the caller can record what each candidate did.
 func runMirrored(ctx context.Context, c *models.Client, prompt, perceptual string, images []models.ImageRef, frame string, weights map[string]float64) (*MirroredResult, *MirrorTrace, error) {
-	// FIX 7: decide first so the HEART candidate is decision-conditioned. A decision
-	// failure degrades gracefully (no envelope sent); HEAD is never given one.
+	// FIX 7 (Q120): consult the HEART decision for the trace only. A decision failure
+	// degrades gracefully (nil envelope). The decision is never sent to HEART or HEAD.
 	env := decideEnvelope(ctx, c, prompt)
 
 	trace := &MirrorTrace{Decision: env}
@@ -161,8 +160,8 @@ func runMirrored(ctx context.Context, c *models.Client, prompt, perceptual strin
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		// FIX 7: decision-aware HEART generate. The envelope is sent here and only here.
-		t, err := heartGenerateDecision(ctx, c, prompt, env)
+		// FIX 7 (Q120): plain HEART generate. The body is the prompt only.
+		t, err := heartGeneratePlain(ctx, c, prompt)
 		if err != nil {
 			return // HEART unavailable / abstained -> no candidate; HEAD may still win
 		}
@@ -207,8 +206,8 @@ func heartVersion(ctx context.Context, c *models.Client) string {
 }
 
 // decideEnvelope consults the HEART decision core (now the migrated route head) and
-// returns the envelope that must condition the HEART generate. Any failure returns nil
-// so the flow degrades gracefully rather than blocking on the decision core.
+// returns the decision for the MirrorTrace. It is not sent to HEART: /heart/generate is
+// plain generation (Q120). Any failure returns nil so the flow degrades gracefully.
 func decideEnvelope(ctx context.Context, c *models.Client, prompt string) *heartDecisionEnvelope {
 	m, err := c.Manifest(ctx)
 	if err != nil {
@@ -226,11 +225,15 @@ func decideEnvelope(ctx context.Context, c *models.Client, prompt string) *heart
 	return &heartDecisionEnvelope{Decisions: r.Decisions}
 }
 
-// heartGenerateDecision sends a decision-aware /heart/generate request (FIX 7). When env
-// is non-nil the envelope is included; the daemon trusts it and conditions generation on
-// the decision. An abstaining decision or a 503 yields no candidate.
-func heartGenerateDecision(ctx context.Context, c *models.Client, prompt string, env *heartDecisionEnvelope) (string, error) {
-	body, err := json.Marshal(heartGenerateRequest{Prompt: prompt, Decision: env})
+// errHeartNoAnswer is HEART giving no answer: it returned only blank text. The call itself
+// succeeded, so this is not an outage, and it yields no candidate.
+var errHeartNoAnswer = errors.New("heart gave no answer")
+
+// heartGeneratePlain posts the plain prompt to /heart/generate (Q120). The body is {prompt}
+// only. Blank text yields errHeartNoAnswer; a 503 yields models.ErrNotReady. Both yield
+// no candidate.
+func heartGeneratePlain(ctx context.Context, c *models.Client, prompt string) (string, error) {
+	body, err := json.Marshal(heartGenerateRequest{Prompt: prompt})
 	if err != nil {
 		return "", fmt.Errorf("heart: encode: %w", err)
 	}
@@ -254,9 +257,9 @@ func heartGenerateDecision(ctx context.Context, c *models.Client, prompt string,
 	if out.Error != "" {
 		return "", fmt.Errorf("heart: %s", out.Error)
 	}
-	if out.Abstained && out.Text == "" {
-		// The decision core abstained: there is no HEART candidate to arbitrate.
-		return "", models.ErrNotReady
+	if strings.TrimSpace(out.Text) == "" {
+		// No answer (blank text): there is no HEART candidate to arbitrate.
+		return "", errHeartNoAnswer
 	}
 	return out.Text, nil
 }

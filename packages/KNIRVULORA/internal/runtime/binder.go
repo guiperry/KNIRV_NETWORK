@@ -56,6 +56,12 @@ func (b *Binder) Manifest() *api.Manifest {
 }
 
 func (b *Binder) Bind(targetModel api.BaseModelSpec) (map[string]LayerWeight, error) {
+	// Validate runs before anything is looked up. A target with an unset or
+	// non-positive param_count would otherwise reach the connector provider with a
+	// cache key that belongs to no model.
+	if err := targetModel.Validate(); err != nil {
+		return nil, fmt.Errorf("target model %q: %w", targetModel.Family, err)
+	}
 	if err := b.validateTopology(targetModel); err != nil {
 		return nil, err
 	}

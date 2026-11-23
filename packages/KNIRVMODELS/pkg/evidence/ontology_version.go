@@ -2,19 +2,32 @@ package evidence
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 )
 
 const ontologyVersionsFile = "ontology_versions.json"
 
-func (ix *Index) loadOntologyVersions() {
-	if b, err := os.ReadFile(filepath.Join(ix.dir, ontologyVersionsFile)); err == nil {
-		_ = json.Unmarshal(b, &ix.ontVer)
-	}
-	if ix.ontVer == nil {
+// loadOntologyVersions fails closed. A file that is unreadable or does not parse is an
+// error, not "no versions": SetOntologyVersion rewrites the whole file, so an empty
+// map here would erase every tenant's current version.
+func (ix *Index) loadOntologyVersions() error {
+	p := filepath.Join(ix.dir, ontologyVersionsFile)
+	b, err := os.ReadFile(p)
+	if os.IsNotExist(err) {
 		ix.ontVer = map[string]string{}
+		return nil
 	}
+	if err != nil {
+		return fmt.Errorf("evidence: cannot read %s: %w", p, err)
+	}
+	m := map[string]string{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return fmt.Errorf("evidence: %s does not parse, refusing to open (it would be overwritten): %w", p, err)
+	}
+	ix.ontVer = m
+	return nil
 }
 
 // SetOntologyVersion makes version the current ontology version for tenant. Ontology
@@ -34,7 +47,7 @@ func (ix *Index) SetOntologyVersion(tenant, version string) error {
 		next[tenant] = version
 	}
 	b, _ := json.MarshalIndent(next, "", " ")
-	if err := writeFileSync(filepath.Join(ix.dir, ontologyVersionsFile), b); err != nil {
+	if err := writeFileAtomic(filepath.Join(ix.dir, ontologyVersionsFile), b); err != nil {
 		return err
 	}
 	ix.ontVer = next

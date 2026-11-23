@@ -294,7 +294,17 @@ export class RegistryStore extends DurableObject {
   // submissions so the read-modify-write cannot race; a nonce <= the stored
   // high-water mark is rejected.
   async registerSigned(payload, env) {
-    const run = () => this.registerSignedInner(payload, env);
+    // A Durable Object exception otherwise becomes Cloudflare's opaque 1101
+    // response. Keep the mutex alive and return a normal, retryable API error
+    // to the launcher while retaining the actual cause in Worker logs.
+    const run = async () => {
+      try {
+        return await this.registerSignedInner(payload, env);
+      } catch (err) {
+        console.error("signed registry registration failed", err);
+        return { status: 500, error: "Registry record persistence failed." };
+      }
+    };
     const prev = this._regMutex || Promise.resolve();
     const next = prev.then(run);
     // Keep the chain alive even if a run rejects; the rejection still propagates to
@@ -335,7 +345,13 @@ export class RegistryStore extends DurableObject {
     }
     const nonce = BigInt(record.nonce);
     const storedNonceRaw = await this.ctx.storage.get(`registryNonce:${chainId}`);
-    const storedNonce = storedNonceRaw === null || storedNonceRaw === undefined ? -1n : BigInt(storedNonceRaw);
+    let storedNonce = storedNonceRaw === null || storedNonceRaw === undefined ? -1n : BigInt(storedNonceRaw);
+    // Q145: a nonce recorded by the OLD fallback lives in registryRecord:<chain>.nonce with no
+    // registryNonce key (or a lower one). It counts as used, so the floor is the higher of the two.
+    const legacyRecord = await this.ctx.storage.get(`registryRecord:${chainId}`);
+    if (legacyRecord && Number.isSafeInteger(legacyRecord.nonce) && BigInt(legacyRecord.nonce) > storedNonce) {
+      storedNonce = BigInt(legacyRecord.nonce);
+    }
     if (nonce <= storedNonce) {
       return { status: 409, error: "Stale or replayed registry record (nonce not greater than stored)." };
     }
@@ -349,9 +365,14 @@ export class RegistryStore extends DurableObject {
       if (typeof storage.transaction === "function") {
         await storage.transaction(writeAtomic);
       } else {
-        // Fallback: a single put of one object holding both values is atomic at the
-        // storage layer.
-        await storage.put(`registryRecord:${chainId}`, { signed, nonce: record.nonce });
+        // Fallback (no storage.transaction): the same two keys as the transactional
+        // path, in ONE multi-key put. A multi-key put is all-or-nothing at the storage
+        // layer, so the high-water nonce is consumed together with the envelope and
+        // the nonce check above applies to this path too. A failed write returns 500.
+        await storage.put({
+          [`signedEnvelope:${chainId}`]: signed,
+          [`registryNonce:${chainId}`]: record.nonce,
+        });
       }
     } catch {
       return { status: 500, error: "Failed to persist registry record." };

@@ -1,0 +1,29 @@
+{
+  "chain_id": "knirvchain",
+  "curve_order_n": "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141",
+  "description": "U12 low-S vector. low_s verifies; high_s is the same signature with s replaced by n - s and must be rejected by every verifier.",
+  "domain": "knirv.chain",
+  "generated_by": "go-package/signing gen (signing.SignMessage + big.Int n-s)",
+  "high_s": {
+    "expect": "reject",
+    "signed": {
+      "envelope_base64": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoOYmxvY2stcHJvcG9zZXIiCmtuaXJ2Y2hhaW4qD2xvdy1zLXZlY3Rvci12MTDoBzjQD0IUbG93LXMgdmVjdG9yIHBheWxvYWQ=",
+      "public_key_base64": "ArcbYQ2vnoigCuLoozb6Zhx5JKq/HX41jJdR9knQXpiH",
+      "address": "knirv1gmh3qwrl4capyjcslhq4u6j3v5pykz624f9ngd",
+      "signature_base64": "HaYQeY16c/1x8AD3bs8ZfTMZQ+/r3rWMhbld98mf5gS+xYHNvEdfuraGa8IR4Khvbl3F7J/ztsozfjlFUk50ZA=="
+    }
+  },
+  "low_s": {
+    "expect": "accept",
+    "signed": {
+      "envelope_base64": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoOYmxvY2stcHJvcG9zZXIiCmtuaXJ2Y2hhaW4qD2xvdy1zLXZlY3Rvci12MTDoBzjQD0IUbG93LXMgdmVjdG9yIHBheWxvYWQ=",
+      "public_key_base64": "ArcbYQ2vnoigCuLoozb6Zhx5JKq/HX41jJdR9knQXpiH",
+      "address": "knirv1gmh3qwrl4capyjcslhq4u6j3v5pykz624f9ngd",
+      "signature_base64": "HaYQeY16c/1x8AD3bs8ZfTMZQ+/r3rWMhbld98mf5gRBOn4yQ7igRUl5lD3uH1ePTFEW+g9U6XGMVCVHfefM3Q=="
+    }
+  },
+  "nonce": "low-s-vector-v1",
+  "now_unix": 1500,
+  "purpose": "block-proposer",
+  "schema_version": "knirv.testvector.low_s.v1"
+}

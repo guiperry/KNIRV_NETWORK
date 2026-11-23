@@ -154,7 +154,8 @@ type leafIndexEntry struct {
 // appendLeafIndex persists the span-to-batch mapping for one batch. Called from
 // recordBatch under ix.mu so concurrent ingests serialize their appends.
 func (ix *Index) appendLeafIndex(rec BatchRecord) error {
-	f, err := os.OpenFile(filepath.Join(ix.dir, leafIndexFile), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	// O_RDWR so appendLineTo can repair a torn tail before this batch's lines go after it.
+	f, err := os.OpenFile(filepath.Join(ix.dir, leafIndexFile), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o644)
 	if err != nil {
 		return err
 	}
@@ -165,11 +166,14 @@ func (ix *Index) appendLeafIndex(rec BatchRecord) error {
 		if err != nil {
 			return err
 		}
-		if _, err := f.Write(append(b, '\n')); err != nil {
+		if err := appendLineTo(f, b); err != nil {
 			return err
 		}
 	}
-	return nil
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	return syncDir(ix.dir)
 }
 
 // loadLeafIndex rebuilds ix.leafIdx from the disk-backed leaf index file. It

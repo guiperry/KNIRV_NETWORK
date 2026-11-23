@@ -17,7 +17,7 @@ const (
 	ModelLayoutLegacy   = "legacy"
 	ModelLayoutMigrated = "migrated"
 
-	// HandsEnabledEnv gates whether /models/hands/* is mounted.
+	// HandsEnabledEnv gates whether /models/hands/{generate,train} is mounted.
 	HandsEnabledEnv = "KNIRV_HANDS_ENABLED"
 
 	// VLM backend values for HEAD. "none" (default) makes every HEAD route

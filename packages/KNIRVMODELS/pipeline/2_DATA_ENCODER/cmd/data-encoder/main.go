@@ -751,8 +751,13 @@ func writeNRV(path string, frames []schema.TrainingFrame, trl *trlSide) error {
 		j := assertionRunEnd(frames, owners, i)
 		group := frames[i:j]
 		brackets := make([]nrvio.Bracket, len(group))
+		// Each bracket's own window ends just after its target token (WindowEnd is
+		// inclusive), so its span is the prefix of the frame's token window that
+		// ends there. Stored per bracket in the registry, see nrvio.BracketIndexEntry.
+		ends := make([]int, len(group))
 		for k, frame := range group {
 			brackets[k] = slotpack.Bracket(frame.GetAsicSlots(), frame.TargetTokenID, frame.WindowStart)
+			ends[k] = int(frame.WindowEnd) + 1
 		}
 		// The last window of a run carries the longest span (the whole assertion up
 		// to its final target). Its first token sits at tokenWindowStart(group[0]).
@@ -763,7 +768,7 @@ func writeNRV(path string, frames []schema.TrainingFrame, trl *trlSide) error {
 		if s, ok := trl.text(owners[i]); ok && s.completion != "" {
 			p.TRLSample = &knirvnrv.TRLSamplePayload{Prompt: s.prompt, Completion: s.completion}
 		}
-		if err := w.AppendAssertion(fmt.Sprintf("assertion-%d", n), brackets, p); err != nil {
+		if err := w.AppendAssertionWithEnds(fmt.Sprintf("assertion-%d", n), brackets, ends, p); err != nil {
 			return err
 		}
 		n++
