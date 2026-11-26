@@ -100,7 +100,9 @@ testnet-start: testnet-build ## Start KNIRVSERVER (testnet is the default mode; 
 		echo "$(YELLOW)⏳ KNIRVSERVER still initialising — check logs, or run 'make testnet-status'$(NC)"
 	@echo "$(YELLOW)Note: this unprivileged run uses a local sandbox data dir and won't have oracle/root access.$(NC)"
 	@echo "$(YELLOW)For a full node (oracle + models, matching the public testnet), run instead:$(NC)"
-	@echo "$(YELLOW)  cd packages/KNIRVSERVER && sudo ORACLE_KEY_PASSWORD=<password> ./dist/knirv-server -models$(NC)"
+	@echo "$(YELLOW)  cd packages/KNIRVSERVER && sudo ORACLE_KEY_PASSWORD_FILE=/etc/knirv/oracle.pass ./dist/knirv-server -models$(NC)"
+	@echo "$(YELLOW)  (create the file once, LF line ending only: sudo install -m 600 /dev/null /etc/knirv/oracle.pass; read -rs PW; printf %s \"\$$PW\" | sudo tee /etc/knirv/oracle.pass >/dev/null; unset PW)$(NC)"
+	@echo "$(YELLOW)  (sudo must pass ORACLE_KEY_PASSWORD_FILE: sudoers SETENV tag or Defaults env_keep; the file must be root-owned 0600)$(NC)"
 
 .PHONY: testnet-stop
 testnet-stop: ## Stop the local KNIRVSERVER testnet instance

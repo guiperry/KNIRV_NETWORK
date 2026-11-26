@@ -278,7 +278,7 @@ inferencer-build: inferencer-deps ## Build/test KNIRVINFERENCER shared library a
 
 # Quick Binary Relink (fast path, assumes all components already built)
 # Use this after making changes to frontend, desktop, backend, or embedded binaries to quickly relink without rebuilding everything
-relink: llama-build ## Quickly relink the unified binary (assumes all components already built)
+relink: knirvbao-verify llama-build ## Quickly relink the unified binary (assumes all components already built)
 	@echo "$(BLUE)Relinking unified binary (fast path)...$(NC)"
 	@mkdir -p $(DIST_DIR)
 	@rm -f $(DIST_DIR)/knirv-server
@@ -654,13 +654,16 @@ validation-chain-build: validation-chain-deps ## Build validation_chain standalo
 
 # Sync the embedded KNIRVBAO core wasm + pin with the current KNIRVSDK stamp so a
 # stale pin can never reach a release build.
-.PHONY: knirvbao-sync
+.PHONY: knirvbao-sync knirvbao-verify
 knirvbao-sync: ## Sync embedded knirv_core.wasm + pin constants from KNIRVSDK stamp
 	bash scripts/sync-knirvbao-core.sh
 
+knirvbao-verify: knirvbao-sync ## Fail unless generated pins and embedded SDK cores match the SDK stamp
+	bash scripts/sync-knirvbao-core.sh --verify
+
 # Unified Embedded Build
 .PHONY: knirvbao-build
-knirvbao-build: knirvbao-sync ## Build the pinned OpenBao daemon and KNIRV signing plugin
+knirvbao-build: knirvbao-verify ## Build the pinned OpenBao daemon and KNIRV signing plugin
 	bash scripts/build-knirvbao.sh
 
 embedded-build: validation-chain-build transaction-chain-build knirvbao-build ## Build all embedded programs

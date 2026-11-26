@@ -56,13 +56,15 @@ func TestHealthReportsResolvedRoleAndReplication(t *testing.T) {
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(fixture) })}
 	go server.Serve(listener)
 	t.Cleanup(func() { _ = server.Close() })
-	app := &ServerApp{config: &Config{BackendSocket: filepath.Join(dir, "backend.sock"), GatewaySocket: filepath.Join(dir, "gateway.sock")}}
+	app := &ServerApp{config: &Config{BackendSocket: filepath.Join(dir, "backend.sock"), GatewaySocket: filepath.Join(dir, "gateway.sock")}, internalAuthToken: healthRedactTestToken}
 	app.roleResolution.Store(&noderole.Resolution{Kind: noderole.KindBootnode, Oracle: noderole.OracleStandby, Validator: true})
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.GET("/health", app.handleHealth)
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req.Header.Set("X-KNIRV-Internal-Token", healthRedactTestToken)
+	router.ServeHTTP(rec, req)
 	var body struct {
 		Roles       map[string]any `json:"roles"`
 		Replication map[string]any `json:"replication"`

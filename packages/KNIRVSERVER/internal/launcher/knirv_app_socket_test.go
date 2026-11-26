@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -214,4 +215,56 @@ func waitForSocket(t *testing.T, path string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("socket %s never appeared", path)
+}
+
+// TestRealRouteBodiesMinimalUnauthenticated drives the real router (setupRoutes) behind the public
+// TCP handler. An unauthenticated caller gets the minimal /health body and an empty /version body;
+// the privileged bodies appear only with the internal token. Reverting either route is caught here.
+func TestRealRouteBodiesMinimalUnauthenticated(t *testing.T) {
+	app, _ := newAppSocketTestApp(t)
+	app.internalAuthToken = healthRedactTestToken
+	tcp := publicTCPHandler(app.router)
+
+	get := func(method, target string, hdr map[string]string) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(method, target, nil)
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		tcp.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	keys := func(body string) map[string]any {
+		t.Helper()
+		var m map[string]any
+		if err := json.Unmarshal([]byte(body), &m); err != nil {
+			t.Fatalf("decode %q: %v", body, err)
+		}
+		return m
+	}
+	token := map[string]string{"X-KNIRV-Internal-Token": healthRedactTestToken}
+
+	code, body := get(http.MethodGet, "/version", nil)
+	if code != 200 || len(keys(body)) != 0 {
+		t.Fatalf("real route unauth /version = %d %q, want 200 {}", code, body)
+	}
+	code, body = get(http.MethodGet, "/version", token)
+	if code != 200 || keys(body)["git_commit"] == nil {
+		t.Fatalf("real route privileged /version = %d %q, want build ids", code, body)
+	}
+	code, body = get(http.MethodGet, "/health", nil)
+	if m := keys(body); code != 200 || len(m) != 1 || m["status"] == nil {
+		t.Fatalf("real route unauth /health = %d %q, want status only", code, body)
+	}
+	code, body = get(http.MethodGet, "/health", token)
+	if code != 200 || keys(body)["deep_checks"] == nil {
+		t.Fatalf("real route privileged /health = %d %q, want full body", code, body)
+	}
+	for _, p := range []string{"/health/", "/healthz", "/version/", "/version.json", "/Version", "//version", "/health/..", "/api/v1/system/info"} {
+		code, body := get(http.MethodGet, p, nil)
+		if code == 200 || strings.Contains(body, "status") || strings.Contains(body, "version") || strings.Contains(body, "git_commit") {
+			t.Fatalf("public TCP %q = %d %q, must not answer with a health/version body", p, code, body)
+		}
+	}
 }

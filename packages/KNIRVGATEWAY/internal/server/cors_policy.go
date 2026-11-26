@@ -21,8 +21,8 @@ func gatewayAPICORSRule(configured []string) gatewayCORSRule {
 
 // gatewayProbeCORSRule is the separate policy for the /health probe. Browser
 // probes call it cross-origin, so any non-empty origin is answered, but
-// credentials are never granted. The body is reduced to status for cross-origin
-// callers by gatewayHealthBody.
+// credentials are never granted. The body is reduced to status for callers
+// without the internal token or an admin JWT, by gatewayHealthBody.
 func gatewayProbeCORSRule() gatewayCORSRule {
 	return gatewayCORSRule{
 		AllowOrigin:      func(origin string) bool { return origin != "" },
@@ -37,13 +37,14 @@ func gatewayIsCORSProbePath(path string) bool {
 	return path == "/health"
 }
 
-// gatewayHealthBody returns the /health body. A cross-origin request (one that
-// carries an Origin header) gets status only: the full body holds the DHT peer
+// gatewayHealthBody returns the /health body. Only privileged callers (the
+// gateway's internal token or an admin JWT, see healthCallerPrivileged) get the
+// full body. Everyone else gets status only: the full body holds the DHT peer
 // ID, self multiaddrs and peer count, and the probe policy lets any origin read
-// the response. Same-origin and non-browser callers keep the full body.
-func gatewayHealthBody(full map[string]interface{}, crossOrigin bool) map[string]interface{} {
-	if crossOrigin {
-		return map[string]interface{}{"status": "healthy"}
+// the response. Launcher, monitor and manager probes check the HTTP status only.
+func gatewayHealthBody(full map[string]interface{}, privileged bool) map[string]interface{} {
+	if privileged {
+		return full
 	}
-	return full
+	return map[string]interface{}{"status": "ok"}
 }

@@ -59,12 +59,11 @@ func TestChainInternal_NonInternalPathsStillProxied(t *testing.T) {
 	cases := []struct {
 		method, path, want string
 	}{
-		{http.MethodGet, "/api/chain/chain", "GET /chain"},
-		{http.MethodGet, "/api/chain/reflections", "GET /reflections"},
+		// /chain and /reflections are not listed: an unprivileged read of them is
+		// gated (chain_chain_filter_test.go, chain_reflections_gate_test.go).
 		{http.MethodGet, "/api/chain/poaud/status", "GET /poaud/status"},
 		{http.MethodGet, "/api/chain/internalish/x", "GET /internalish/x"},
 		{http.MethodGet, "/api/chain/x/internal", "GET /x/internal"},
-		{http.MethodGet, "/api/chain/chain?p=/internal/", "GET /chain"},
 	}
 	for _, c := range cases {
 		t.Run(c.method+" "+c.path, func(t *testing.T) {

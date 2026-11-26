@@ -50,37 +50,45 @@ func requireAdminJWT(next http.HandlerFunc) http.HandlerFunc {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		secret := adminJWTSecret()
-		if secret == "" {
-			http.Error(w, `{"error":"admin auth not configured"}`, http.StatusServiceUnavailable)
-			return
-		}
-
-		authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
-		parts := strings.SplitN(authHeader, " ", 2)
-		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || strings.TrimSpace(parts[1]) == "" {
-			http.Error(w, `{"error":"missing bearer token"}`, http.StatusUnauthorized)
-			return
-		}
-		tokenString := strings.TrimSpace(parts[1])
-
-		claims := &adminClaims{}
-		token, err := jwt.ParseWithClaims(tokenString, claims, func(t *jwt.Token) (interface{}, error) {
-			if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
-			}
-			return []byte(secret), nil
-		}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
-		if err != nil || !token.Valid {
-			http.Error(w, `{"error":"invalid or expired token"}`, http.StatusUnauthorized)
-			return
-		}
-
-		if claims.Role != "admin" {
-			http.Error(w, `{"error":"admin role required"}`, http.StatusForbidden)
+		if status, body := verifyAdminBearer(r); status != 0 {
+			http.Error(w, body, status)
 			return
 		}
 
 		next.ServeHTTP(w, r)
 	}
+}
+
+// verifyAdminBearer checks the request's bearer token against the shared JWT
+// secret and requires its role claim to be "admin". It returns status 0 when the
+// token is a valid admin token; otherwise it returns the HTTP status and JSON
+// body to reject with. requireAdminJWT and the redacted /health body both use it.
+func verifyAdminBearer(r *http.Request) (int, string) {
+	secret := adminJWTSecret()
+	if secret == "" {
+		return http.StatusServiceUnavailable, `{"error":"admin auth not configured"}`
+	}
+
+	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+	parts := strings.SplitN(authHeader, " ", 2)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || strings.TrimSpace(parts[1]) == "" {
+		return http.StatusUnauthorized, `{"error":"missing bearer token"}`
+	}
+	tokenString := strings.TrimSpace(parts[1])
+
+	claims := &adminClaims{}
+	token, err := jwt.ParseWithClaims(tokenString, claims, func(t *jwt.Token) (interface{}, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
+		}
+		return []byte(secret), nil
+	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
+	if err != nil || !token.Valid {
+		return http.StatusUnauthorized, `{"error":"invalid or expired token"}`
+	}
+
+	if claims.Role != "admin" {
+		return http.StatusForbidden, `{"error":"admin role required"}`
+	}
+	return 0, ""
 }

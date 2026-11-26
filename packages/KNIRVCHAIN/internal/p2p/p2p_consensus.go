@@ -52,6 +52,9 @@ type P2PConsensusManager struct {
 	chainID       string
 	gatewaySocket string
 	gatewayClient *http.Client
+	// internalToken is read once in NewP2PConsensusManager (from the GatewayClient
+	// constructor value when available) and sent on every gateway request.
+	internalToken string
 
 	enabled        bool
 	miningLocked   bool
@@ -84,6 +87,13 @@ func NewP2PConsensusManager(blockchain Blockchain, discoveryManager DiscoverySer
 		}
 	}
 
+	internalToken := ""
+	if gc, ok := discoveryManager.(*GatewayClient); ok && gc != nil {
+		internalToken = gc.internalToken
+	} else {
+		internalToken = readGatewayInternalToken()
+	}
+
 	chainID := ""
 	if blockchain != nil {
 		chainID = blockchain.GetChainID()
@@ -97,6 +107,7 @@ func NewP2PConsensusManager(blockchain Blockchain, discoveryManager DiscoverySer
 		cancel:        cancel,
 		gatewaySocket: gatewaySocket,
 		gatewayClient: gatewayClient,
+		internalToken: internalToken,
 		enabled:       true,
 		stopChan:      make(chan struct{}),
 	}
@@ -270,7 +281,13 @@ func (pcm *P2PConsensusManager) publishToGateway(path string, data []byte) error
 	if pcm.gatewayClient == nil {
 		return fmt.Errorf("gateway client not available")
 	}
-	resp, err := pcm.gatewayClient.Post("http://localhost"+path, "application/json", bytes.NewReader(data))
+	req, err := http.NewRequest(http.MethodPost, "http://localhost"+path, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	setInternalTokenHeader(req, pcm.internalToken)
+	resp, err := pcm.gatewayClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -377,15 +394,23 @@ func (pcm *P2PConsensusManager) GetPeerCount() int {
 	if pcm.gatewayClient == nil {
 		return 0
 	}
-	resp, err := pcm.gatewayClient.Get("http://localhost/p2p/peers")
+	req, err := http.NewRequest(http.MethodGet, "http://localhost/p2p/peers", nil)
+	if err != nil {
+		return 0
+	}
+	setInternalTokenHeader(req, pcm.internalToken)
+	resp, err := pcm.gatewayClient.Do(req)
 	if err != nil {
 		return 0
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0
+	}
 	var result struct {
 		Peers []string `json:"peers"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := decodeGatewayJSONFor("GetPeerCount", resp.Body, &result); err != nil {
 		return 0
 	}
 	return len(result.Peers)

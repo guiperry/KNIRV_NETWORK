@@ -16,8 +16,10 @@ This repo is one half of the KNIRV workspace. Its sibling, the private [`KNIRV_C
 ```bash
 cd packages/KNIRVSERVER
 go build -o dist/knirv-server .
-sudo ORACLE_KEY_PASSWORD=<your-oracle-key-password> ./dist/knirv-server -models
+sudo ORACLE_KEY_PASSWORD_FILE=/etc/knirv/oracle.pass ./dist/knirv-server -models
 ```
+
+The oracle password is kept in that file rather than on the command line, so `ps` and shell history show only the path. Create it once (see [Building and Running KNIRVSERVER](#building-and-running-knirvserver) for details).
 
 That is the same command that runs the public testnet at `testnet-gateway.knirv.com`. Full explanation, including how to run it locally without `sudo`, is in [Building and Running KNIRVSERVER](#building-and-running-knirvserver).
 
@@ -127,11 +129,29 @@ make binary
 
 KNIRVSERVER defaults to **testnet mode**. There is no `--testnet` flag; testnet is simply what you get unless you pass `-prod`, `-dev`, or `-ent`.
 
+Create the oracle password file once. It must be owned by the user that runs the server (root under `sudo`) and have mode `0600` or stricter, with no setuid, setgid or sticky bit; the server refuses symbolic links, directories and looser modes. Write it LF line ending only: a CRLF file keeps the `\r`, and the node then fails with a wrong-password error. One trailing LF is removed; nothing else is changed.
+
+`read -rs` reads the password without echoing it, so it never appears on a command line or in shell history:
+
 ```bash
-sudo ORACLE_KEY_PASSWORD=<your-oracle-key-password> ./dist/knirv-server -models
+sudo mkdir -p /etc/knirv
+sudo install -m 600 /dev/null /etc/knirv/oracle.pass
+read -rs PW                                                  # type the password, then Enter
+printf %s "$PW" | sudo tee /etc/knirv/oracle.pass >/dev/null
+unset PW
 ```
 
-By default the binary reads config from `/etc/knirv-server` and writes runtime state to `/var/lib/knirvserver`, which is why `sudo` is normally required. `ORACLE_KEY_PASSWORD` decrypts the node's `root.key`, which the loader looks for at `~/.config/knirv-server/.key/root.key` (or `~/.config/knirv-server/root.key`; under `sudo`, the invoking user's home is checked too). That unlocks the `/oracle/*` routes. With no key file, no password is needed and the server runs fine as a non-root node. A bootnode's `boot.key` is decrypted with `BOOT_KEY_PASSWORD` and also supplies the Cloudflare credentials used for production TLS. `-models` is optional and starts the KNIRVMODELS ASIC driver alongside everything else.
+Then start the node with the file, not the password:
+
+```bash
+sudo ORACLE_KEY_PASSWORD_FILE=/etc/knirv/oracle.pass ./dist/knirv-server -models
+```
+
+`sudo` drops most environment variables, so sudoers must pass `ORACLE_KEY_PASSWORD_FILE` through, either with the `SETENV` tag or with `Defaults env_keep += "ORACLE_KEY_PASSWORD_FILE"`. Under `sudo` the effective user is root, so the file must be root-owned with mode `0600`; the `sudo install` step above does that.
+
+The path is visible in `ps`; the password is not. `ORACLE_KEY_PASSWORD=<password>` in the environment still works, but the server logs a warning that it is visible to other local users. If both are set, the file wins.
+
+By default the binary reads config from `/etc/knirv-server` and writes runtime state to `/var/lib/knirvserver`, which is why `sudo` is normally required. `ORACLE_KEY_PASSWORD` (from the file or the environment) decrypts the node's `root.key`, which the loader looks for at `~/.config/knirv-server/.key/root.key` (or `~/.config/knirv-server/root.key`; under `sudo`, the invoking user's home is checked too). That unlocks the `/oracle/*` routes. With no key file, no password is needed and the server runs fine as a non-root node. A bootnode's `boot.key` is decrypted with `BOOT_KEY_PASSWORD` and also supplies the Cloudflare credentials used for production TLS. `-models` is optional and starts the KNIRVMODELS ASIC driver alongside everything else.
 
 To run locally without `sudo`, point the app-data and config directories at somewhere you own:
 

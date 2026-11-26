@@ -260,9 +260,10 @@ func TestChainGate3_StateChangingRoutesAdminGated(t *testing.T) {
 			if len(hits) != 1 || hits[0] != c.want {
 				t.Fatalf("chain saw %v, want [%s]", hits, c.want)
 			}
-			// Admin gate only: the internal token is not attached to these routes.
-			if toks[0] != "" {
-				t.Fatalf("internal token attached to admin-only route: %q", toks[0])
+			// Admin gate, then the gateway's own internal token: the chain's mint and
+			// revoke routes require it, and the client's token is never forwarded.
+			if toks[0] != gate3GatewayTok {
+				t.Fatalf("chain saw internal token %q on admin route, want gateway token", toks[0])
 			}
 		})
 	}

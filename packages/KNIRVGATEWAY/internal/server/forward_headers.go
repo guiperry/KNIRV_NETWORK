@@ -146,6 +146,43 @@ func gatewayRewrite(target *url.URL) func(*httputil.ProxyRequest) {
 	}
 }
 
+// chainCredentialHeaders are the client credentials KNIRVCHAIN must never see.
+// KNIRVCHAIN authenticates gateway callers with X-KNIRV-Internal-Token and
+// peers with X-KNIRV-Peer-Auth, never with a session JWT or a cookie, so a
+// forwarded admin bearer token is a credential it has no use for.
+var chainCredentialHeaders = []string{"Authorization", "Cookie", "Proxy-Authorization"}
+
+// stripChainCredentialHeaders removes the client's credential headers from an
+// outbound chain-socket request. It runs after sanitizeForwardedRequest, which
+// has already set the gateway's own internal token from the request context,
+// so that token is left in place.
+func stripChainCredentialHeaders(h http.Header) {
+	// Sweep every key case-insensitively: net/http canonicalises names on the
+	// wire, but an in-process map key such as "cookie" would slip past Del.
+	for k := range h {
+		for _, c := range chainCredentialHeaders {
+			if strings.EqualFold(k, c) {
+				delete(h, k)
+				break
+			}
+		}
+	}
+}
+
+// newChainSocketProxy is newSocketProxy for the KNIRVCHAIN socket. Every request
+// it forwards loses the client's Authorization, Cookie and Proxy-Authorization
+// headers. The other socket proxies keep them: backend_server needs the session
+// JWT.
+func newChainSocketProxy(socketPath, targetBase string) *httputil.ReverseProxy {
+	proxy := newSocketProxy(socketPath, targetBase)
+	rewrite := proxy.Rewrite
+	proxy.Rewrite = func(pr *httputil.ProxyRequest) {
+		rewrite(pr)
+		stripChainCredentialHeaders(pr.Out.Header)
+	}
+	return proxy
+}
+
 // gatewayCORSOriginAllowed reports whether origin exactly matches an entry in
 // allow. The match is case-sensitive. An empty origin or an empty allowlist
 // never matches.

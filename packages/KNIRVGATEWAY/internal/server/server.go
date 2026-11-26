@@ -259,7 +259,7 @@ func (s *Server) setupRoutes() error {
 	r.HandleFunc("/session/controller", s.handleSetSession).Methods("POST")
 
 	// Health and status endpoints
-	r.HandleFunc("/health", s.handleHealth).Methods("GET")
+	r.HandleFunc("/health", withGatedCacheHeaders(s.handleHealth)).Methods("GET")
 
 	// DHT/P2P endpoints (real implementation)
 	r.HandleFunc("/dht/announce", s.handleDHTAnnounce).Methods("POST")
@@ -270,15 +270,15 @@ func (s *Server) setupRoutes() error {
 	// Resource Broadcast System endpoints
 	r.HandleFunc("/dht/cache-resource", s.handleCacheResource).Methods("POST")
 	r.HandleFunc("/dht/announce-all-cached", s.handleAnnounceAllCached).Methods("POST")
-	r.HandleFunc("/dht/cache-status", s.handleCacheStatus).Methods("GET")
+	r.HandleFunc("/dht/cache-status", withGatedCacheHeaders(s.handleCacheStatus)).Methods("GET")
 
 	// Chain P2P proxy endpoints (used by KNIRVCHAIN via unix socket)
 	r.HandleFunc("/p2p/publish-block", s.handleP2PPublishBlock).Methods("POST")
 	r.HandleFunc("/p2p/publish-tx", s.handleP2PPublishTx).Methods("POST")
 	r.HandleFunc("/p2p/register-callback", s.handleP2PRegisterCallback).Methods("POST")
-	r.HandleFunc("/p2p/peers", s.handleP2PPeers).Methods("GET")
-	r.HandleFunc("/p2p/self-addrs", s.handleP2PSelfAddrs).Methods("GET")
-	r.HandleFunc("/p2p/peer-id", s.handleP2PPeerID).Methods("GET")
+	r.HandleFunc("/p2p/peers", withGatedCacheHeaders(s.handleP2PPeers)).Methods("GET")
+	r.HandleFunc("/p2p/self-addrs", withGatedCacheHeaders(s.handleP2PSelfAddrs)).Methods("GET")
+	r.HandleFunc("/p2p/peer-id", withGatedCacheHeaders(s.handleP2PPeerID)).Methods("GET")
 	r.HandleFunc("/p2p/publish-operation", s.handlePublishOperation).Methods("POST")
 	r.HandleFunc("/p2p/sync-request", s.handleP2PSyncRequest).Methods("POST")
 	r.HandleFunc("/p2p/health", s.handleP2PHealth).Methods("GET")
@@ -548,7 +548,7 @@ func (s *Server) setupRoutes() error {
 
 	// Chain proxy — KNIRVCHAIN via chain.sock
 	if s.config.ChainSocketPath != "" {
-		chainProxy := newSocketProxy(s.config.ChainSocketPath, "http://knirvchain")
+		chainProxy := newChainSocketProxy(s.config.ChainSocketPath, "http://knirvchain")
 
 		// /api/chain/* — Standardized chain prefix (Phase 2).
 		// Strip /api/chain prefix so /api/chain/chain becomes /chain,
@@ -568,7 +568,19 @@ func (s *Server) setupRoutes() error {
 		}
 		r.PathPrefix("/api/chain/").MatcherFunc(isChainPoAuDGated).Handler(requireAdminJWT(withChainInternalToken(s.config.InternalAuthToken, http.StripPrefix("/api/chain", chainProxy).ServeHTTP)))
 		// State-changing KNIRVCHAIN routes with no legitimate gateway caller: admin JWT only.
-		r.PathPrefix("/api/chain/").MatcherFunc(isChainStateChangingGated).Handler(requireAdminJWT(http.StripPrefix("/api/chain", chainProxy).ServeHTTP))
+		r.PathPrefix("/api/chain/").MatcherFunc(isChainStateChangingGated).Handler(requireAdminJWT(withChainInternalToken(s.config.InternalAuthToken, http.StripPrefix("/api/chain", chainProxy).ServeHTTP)))
+		// GET /api/chain/info carries the chain's libp2p peer ID and multiaddrs. Privileged
+		// callers get the body unchanged; everyone else gets the allowlisted fields only.
+		r.PathPrefix("/api/chain/").MatcherFunc(isChainInfoRequest).Handler(withGatedCacheHeaders(chainInfoFilter(http.StripPrefix("/api/chain", chainProxy), s.config.InternalAuthToken)))
+		// GET /api/chain/devs lists other peers' IDs and multiaddrs. Unprivileged callers get
+		// `200 []` without a chain call (see chain_devs_gate.go); privileged callers are proxied unchanged.
+		r.PathPrefix("/api/chain/").MatcherFunc(isChainDevsRequest).Handler(withGatedCacheHeaders(chainDevsGate(http.StripPrefix("/api/chain", chainProxy), s.config.InternalAuthToken)))
+		// GET /api/chain/reflections lists the peer endpoint URLs KNIRVCHAIN dials. Unprivileged
+		// callers get `200 {}` without a chain call (see chain_devs_gate.go).
+		r.PathPrefix("/api/chain/").MatcherFunc(isChainReflectionsRequest).Handler(withGatedCacheHeaders(chainReflectionsGate(http.StripPrefix("/api/chain", chainProxy), s.config.InternalAuthToken)))
+		// GET /api/chain/chain carries the reflections map. Privileged callers get the body
+		// unchanged; everyone else gets it without the peer fields (see chain_chain_filter.go).
+		r.PathPrefix("/api/chain/").MatcherFunc(isChainChainRequest).Handler(withGatedCacheHeaders(chainChainFilter(http.StripPrefix("/api/chain", chainProxy), s.config.InternalAuthToken)))
 		// KNIRVCHAIN's /internal/* routes (dht, db, p2p received-block/tx, chain sync)
 		// have no credential check and are for node-local and peer traffic only.
 		// Answer 404 for every spelling of them before the prefix proxy below sees them.
@@ -615,7 +627,7 @@ func (s *Server) setupRoutes() error {
 		// WebGUI flat paths — proxy directly to chain.sock (these are the
 		// actual endpoints KNIRVCHAIN serves at root level).
 		r.HandleFunc("/txn_pool", chainProxy.ServeHTTP).Methods("GET", "OPTIONS")
-		r.HandleFunc("/devs", chainProxy.ServeHTTP).Methods("GET", "OPTIONS")
+		r.MatcherFunc(isChainDevsRequest).Handler(withGatedCacheHeaders(chainDevsGate(chainProxy, s.config.InternalAuthToken)))
 
 		s.logger.Info("Chain proxy registered", zap.String("socket", s.config.ChainSocketPath))
 	} else {
@@ -1789,9 +1801,23 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"dht":       dhtStatus,
 	}
 
-	status = gatewayHealthBody(status, r.Header.Get("Origin") != "")
+	status = gatewayHealthBody(status, healthCallerPrivileged(r, s.config.InternalAuthToken))
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(status)
+}
+
+// healthCallerPrivileged reports whether a /health caller presents the gateway's
+// internal token (X-KNIRV-Internal-Token) or a valid admin JWT. Only those
+// callers get the full health body.
+func healthCallerPrivileged(r *http.Request, internalToken string) bool {
+	if internalToken != "" {
+		supplied := strings.TrimSpace(r.Header.Get("X-KNIRV-Internal-Token"))
+		if subtle.ConstantTimeCompare([]byte(supplied), []byte(internalToken)) == 1 {
+			return true
+		}
+	}
+	status, _ := verifyAdminBearer(r)
+	return status == 0
 }
 
 func (s *Server) handleControllerProxy() http.Handler {
@@ -2365,6 +2391,12 @@ func (s *Server) handleAnnounceAllCached(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleCacheStatus(w http.ResponseWriter, r *http.Request) {
+	// Cache entries name resources and the peers that hold them: privileged callers only.
+	// The check runs before the DHT lookup so an unauthenticated probe learns nothing.
+	if !healthCallerPrivileged(r, s.config.InternalAuthToken) {
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
 	if s.dhtManager == nil {
 		http.Error(w, "DHT not enabled", http.StatusServiceUnavailable)
 		return
@@ -2536,6 +2568,12 @@ func (s *Server) handleP2PRegisterCallback(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleP2PPeers(w http.ResponseWriter, r *http.Request) {
+	// Connected peer IDs and addresses: privileged callers only. The gate runs
+	// before the DHT lookup. No live consumer calls this route (see DIRECT_P2PGate2).
+	if !healthCallerPrivileged(r, s.config.InternalAuthToken) {
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
 	if s.dhtManager == nil {
 		http.Error(w, "DHT not enabled", http.StatusServiceUnavailable)
 		return
@@ -2546,6 +2584,12 @@ func (s *Server) handleP2PPeers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleP2PSelfAddrs(w http.ResponseWriter, r *http.Request) {
+	// Own multiaddresses: privileged callers only (KNIRVCHAIN sends the internal token).
+	// The gate runs before the DHT lookup.
+	if !healthCallerPrivileged(r, s.config.InternalAuthToken) {
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
 	if s.dhtManager == nil {
 		http.Error(w, "DHT not enabled", http.StatusServiceUnavailable)
 		return
@@ -2556,6 +2600,12 @@ func (s *Server) handleP2PSelfAddrs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleP2PPeerID(w http.ResponseWriter, r *http.Request) {
+	// Local peer ID: privileged callers only (KNIRVCHAIN sends the internal token).
+	// The gate runs before the DHT lookup.
+	if !healthCallerPrivileged(r, s.config.InternalAuthToken) {
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
 	if s.dhtManager == nil {
 		http.Error(w, "DHT not enabled", http.StatusServiceUnavailable)
 		return

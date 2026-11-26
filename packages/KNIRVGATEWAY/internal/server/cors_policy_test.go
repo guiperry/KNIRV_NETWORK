@@ -72,15 +72,15 @@ func TestGatewayHealthBody(t *testing.T) {
 		"status": "healthy",
 		"dht":    map[string]interface{}{"peer_id": "peer-literal"},
 	}
-	cross := gatewayHealthBody(full, true)
-	if len(cross) != 1 || cross["status"] != "healthy" {
-		t.Errorf("cross-origin body = %v, want status only", cross)
+	unprivileged := gatewayHealthBody(full, false)
+	if len(unprivileged) != 1 || unprivileged["status"] != "ok" {
+		t.Errorf("unprivileged body = %v, want status only", unprivileged)
 	}
-	if _, ok := cross["dht"]; ok {
-		t.Errorf("cross-origin body leaks dht status")
+	if _, ok := unprivileged["dht"]; ok {
+		t.Errorf("unprivileged body leaks dht status")
 	}
-	same := gatewayHealthBody(full, false)
-	if _, ok := same["dht"]; !ok || len(same) != len(full) {
-		t.Errorf("same-origin body = %v, want full body", same)
+	privileged := gatewayHealthBody(full, true)
+	if _, ok := privileged["dht"]; !ok || len(privileged) != len(full) {
+		t.Errorf("privileged body = %v, want full body", privileged)
 	}
 }

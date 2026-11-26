@@ -1901,6 +1901,22 @@ func writeFileAtomically(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
+// handleVersion answers GET /version. No in-repo consumer of the launcher's /version was
+// found (the gateway has no /version route; the updater reads GitHub; the CLI reads
+// backend_server's /supervision/version), so unauthenticated callers get an empty object.
+// Callers presenting the internal token (same check as /health) get the build identifiers.
+func (app *ServerApp) handleVersion(c *gin.Context) {
+	if !app.healthCallerPrivileged(c.Request) {
+		c.JSON(200, gin.H{})
+		return
+	}
+	c.JSON(200, gin.H{
+		"version":    Version,
+		"build_time": BuildTime,
+		"git_commit": GitCommit,
+	})
+}
+
 // setupRoutes configures the application routes
 func (app *ServerApp) setupRoutes() error {
 	// Create embedded filesystem
@@ -1942,14 +1958,8 @@ func (app *ServerApp) setupRoutes() error {
 	// Health check endpoint
 	app.router.GET("/health", app.handleHealth)
 
-	// Version endpoint
-	app.router.GET("/version", func(c *gin.Context) {
-		c.JSON(200, gin.H{
-			"version":    Version,
-			"build_time": BuildTime,
-			"git_commit": GitCommit,
-		})
-	})
+	// Version endpoint (public TCP answers an empty body; see handleVersion)
+	app.router.GET("/version", app.handleVersion)
 
 	gatewayTransport := socketProxyTransport(app.config.GatewaySocket)
 	gatewayBase := gatewayBaseURL(app.config)
@@ -4567,6 +4577,11 @@ func loadConfig() (*Config, error) {
 	// In particular, this makes ORACLE_KEY_PASSWORD / BOOT_KEY_PASSWORD
 	// available in clean testnet launches just as they are in production.
 	loadSharedEnv()
+	// ORACLE_KEY_PASSWORD_FILE is resolved after .env is loaded. The password it names is
+	// placed back in this process's environment for the children that read it.
+	if err := resolveOracleKeyPasswordFile(); err != nil {
+		return nil, err
+	}
 
 	// Parse command line flags
 	var (

@@ -251,7 +251,7 @@ func Load() (*Config, error) {
 		MonitorSocketPath:          getEnv("MONITOR_SOCKET_PATH", ""),
 		ServerBaseURL:              getEnv("KNIRV_SERVER_BASE_URL", "http://127.0.0.1:8090"),
 		ChainSocketPath:            getEnv("CHAIN_SOCKET_PATH", ""),
-		InternalAuthToken:          getEnv("KNIRV_INTERNAL_AUTH_TOKEN", ""),
+		InternalAuthToken:          strings.TrimSpace(getEnv("KNIRV_INTERNAL_AUTH_TOKEN", "")),
 		GraphSocketPath:            getEnv("GRAPH_SOCKET_PATH", ""),
 		XionRPCURL:                 getEnv("XION_RPC_URL", "http://127.0.0.1:26657"),
 		XionRESTURL:                getEnv("XION_REST_URL", "http://127.0.0.1:1317"),

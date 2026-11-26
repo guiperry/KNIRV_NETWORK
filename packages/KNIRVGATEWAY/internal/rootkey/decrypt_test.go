@@ -149,3 +149,40 @@ func TestLoadCloudflareCredentials_MissingPassword(t *testing.T) {
 		t.Fatal("expected an error when ORACLE_KEY_PASSWORD is unset, got nil")
 	}
 }
+
+// A password with leading and trailing spaces is used exactly as set: the gateway must not trim
+// it, so it matches the launcher's password-file reader. The trimmed form must not decrypt.
+func TestLoadCloudflareCredentials_PasswordUsedAsTyped(t *testing.T) {
+	const password = "  edge-space password  "
+	var content []byte
+	content = appendLengthDelimitedField(content, contentFieldCloudflareAPIToken, []byte("token"))
+	content = appendLengthDelimitedField(content, contentFieldCloudflareAccountID, []byte("account"))
+
+	salt := make([]byte, 16)
+	if _, err := io.ReadFull(rand.Reader, salt); err != nil {
+		t.Fatalf("generate salt: %v", err)
+	}
+	key, err := scrypt.Key([]byte(password), salt, scryptN, scryptR, scryptP, keyLen)
+	if err != nil {
+		t.Fatalf("scrypt.Key: %v", err)
+	}
+	var envelope []byte
+	envelope = appendLengthDelimitedField(envelope, envelopeFieldEncryptedContent, encryptForTest(t, content, key))
+	envelope = appendLengthDelimitedField(envelope, envelopeFieldSalt, salt)
+
+	keyPath := filepath.Join(t.TempDir(), "root.key")
+	if err := os.WriteFile(keyPath, envelope, 0600); err != nil {
+		t.Fatalf("write fake root.key: %v", err)
+	}
+	t.Setenv("KNIRV_ROOT_KEY_PATH", keyPath)
+
+	t.Setenv("ORACLE_KEY_PASSWORD", password)
+	if _, err := LoadCloudflareCredentials(); err != nil {
+		t.Fatalf("password used as typed was rejected: %v", err)
+	}
+
+	t.Setenv("ORACLE_KEY_PASSWORD", "edge-space password")
+	if _, err := LoadCloudflareCredentials(); err == nil {
+		t.Fatal("trimmed password decrypted; the gateway must not trim")
+	}
+}

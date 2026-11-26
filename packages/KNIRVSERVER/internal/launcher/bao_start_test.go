@@ -42,14 +42,16 @@ func TestOpenBaoHealthHTTP(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &Config{BackendSocket: filepath.Join(dir, "backend.sock"), GatewaySocket: filepath.Join(dir, "gateway.sock"), Secrets: SecretsConfig{OpenBao: OpenBaoConfig{Enabled: tc.enabled}}}
-			app := &ServerApp{config: cfg}
+			app := &ServerApp{config: cfg, internalAuthToken: healthRedactTestToken}
 			if tc.manager != nil {
 				app.bao = tc.manager
 			}
 			router := gin.New()
 			router.GET("/health", app.handleHealth)
 			recorder := httptest.NewRecorder()
-			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/health", nil))
+			req := httptest.NewRequest(http.MethodGet, "/health", nil)
+			req.Header.Set("X-KNIRV-Internal-Token", healthRedactTestToken)
+			router.ServeHTTP(recorder, req)
 			if recorder.Code != http.StatusOK {
 				t.Fatalf("HTTP status = %d", recorder.Code)
 			}

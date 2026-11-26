@@ -10,6 +10,15 @@
 # pre-step of `knirvbao-build`.
 set -euo pipefail
 
+mode=${1:-sync}
+case "$mode" in
+  sync|--verify) ;;
+  *)
+    echo "usage: $(basename "$0") [--verify]" >&2
+    exit 2
+    ;;
+esac
+
 server_dir=$(cd "$(dirname "$0")/.." && pwd)
 plugin_dir="$server_dir/pkg/embedded/knirvbao/plugin"
 embedded_dir="$server_dir/pkg/embedded/knirvbao"
@@ -41,29 +50,59 @@ if [ "$actual" != "$digest" ]; then
   exit 1
 fi
 
-mkdir -p "$assets_dir"
-cp "$wasm_src" "$assets_dir/knirv_core.wasm"
-mkdir -p "$embedded_assets_dir"
-cp "$wasm_src" "$embedded_assets_dir/knirv_core.wasm"
+if [ "$mode" = "sync" ]; then
+  mkdir -p "$assets_dir"
+  cp "$wasm_src" "$assets_dir/knirv_core.wasm"
+  mkdir -p "$embedded_assets_dir"
+  cp "$wasm_src" "$embedded_assets_dir/knirv_core.wasm"
 
-# Rewrite the two pin constants without touching anything else in core.go.
-tmp=$(mktemp)
-awk -v v="$version" -v d="$digest" '
-  /^const embeddedCoreVersion = / { print "const embeddedCoreVersion = \"" v "\""; next }
-  /^const embeddedCoreDigest = /  { print "const embeddedCoreDigest = \"" d "\"";  next }
-  { print }
-' "$core_go" > "$tmp"
-mv "$tmp" "$core_go"
+  # Rewrite the two pin constants without touching anything else in core.go.
+  tmp=$(mktemp)
+  awk -v v="$version" -v d="$digest" '
+    /^const embeddedCoreVersion = / { print "const embeddedCoreVersion = \"" v "\""; next }
+    /^const embeddedCoreDigest = /  { print "const embeddedCoreDigest = \"" d "\"";  next }
+    { print }
+  ' "$core_go" > "$tmp"
+  mv "$tmp" "$core_go"
 
-# Keep the launcher-side core pin in lockstep with the plugin.  The launcher
-# needs the core before it can discover root.key / boot.key, so it cannot rely
-# on the plugin's nested Go module at runtime.
-tmp=$(mktemp)
-awk -v v="$version" -v d="$digest" '
-  /^[[:space:]]*SDKCoreVersion = / { print "\tSDKCoreVersion = \"" v "\""; next }
-  /^[[:space:]]*SDKCoreDigest = /  { print "\tSDKCoreDigest  = \"" d "\""; next }
-  { print }
-' "$embedded_go" > "$tmp"
-mv "$tmp" "$embedded_go"
+  # Keep the launcher-side core pin in lockstep with the plugin. The launcher
+  # needs the core before it can discover root.key / boot.key, so it cannot rely
+  # on the plugin's nested Go module at runtime.
+  tmp=$(mktemp)
+  awk -v v="$version" -v d="$digest" '
+    /^[[:space:]]*SDKCoreVersion[[:space:]]*=/ { print "\tSDKCoreVersion = \"" v "\""; next }
+    /^[[:space:]]*SDKCoreDigest[[:space:]]*=/  { print "\tSDKCoreDigest  = \"" d "\""; next }
+    { print }
+  ' "$embedded_go" > "$tmp"
+  mv "$tmp" "$embedded_go"
+fi
 
-echo "sync-knirvbao-core: pinned plugin and launcher cores to v$version ($digest)"
+# A successful copy is insufficient: fail the build unless every generated
+# pin and both embedded copies are byte-for-byte tied to the SDK stamp.
+expect_line() {
+  local file=$1 expected=$2 label=$3
+  grep -Fqx "$expected" "$file" || {
+    echo "sync-knirvbao-core: $label does not match SDK stamp" >&2
+    exit 1
+  }
+}
+
+expect_sha256() {
+  local file=$1 label=$2
+  [ -f "$file" ] || { echo "sync-knirvbao-core: missing $label: $file" >&2; exit 1; }
+  local got
+  got=$(sha256sum "$file" | awk '{print $1}')
+  [ "$got" = "$digest" ] || {
+    echo "sync-knirvbao-core: $label digest $got does not match SDK stamp $digest" >&2
+    exit 1
+  }
+}
+
+expect_line "$core_go" "const embeddedCoreVersion = \"$version\"" "plugin core version"
+expect_line "$core_go" "const embeddedCoreDigest = \"$digest\"" "plugin core digest"
+expect_line "$embedded_go" "$(printf '\tSDKCoreVersion = \"%s\"' "$version")" "launcher core version"
+expect_line "$embedded_go" "$(printf '\tSDKCoreDigest  = \"%s\"' "$digest")" "launcher core digest"
+expect_sha256 "$assets_dir/knirv_core.wasm" "plugin core asset"
+expect_sha256 "$embedded_assets_dir/knirv_core.wasm" "launcher core asset"
+
+echo "sync-knirvbao-core: verified plugin and launcher cores at v$version ($digest)"

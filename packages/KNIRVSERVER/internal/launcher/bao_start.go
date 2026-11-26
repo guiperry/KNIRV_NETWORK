@@ -2,8 +2,10 @@ package launcher
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,6 +41,13 @@ func (app *ServerApp) handleHealth(c *gin.Context) {
 			break
 		}
 	}
+	if !app.healthCallerPrivileged(c.Request) {
+		// Unauthenticated callers get the status only. Version, build identifiers,
+		// deep-check detail, role and replication state and the timestamp are for
+		// callers that present the internal token.
+		c.JSON(200, gin.H{"status": status})
+		return
+	}
 	roles := gin.H{"available": false}
 	if resolved := app.roleResolution.Load(); resolved != nil {
 		roles = gin.H{"available": true, "kind": resolved.Kind, "chain": resolved.ChainRole, "oracle": resolved.Oracle, "validator": resolved.Validator, "degraded": resolved.Degraded}
@@ -51,6 +60,19 @@ func (app *ServerApp) handleHealth(c *gin.Context) {
 		"status": status, "version": Version, "build_time": BuildTime,
 		"git_commit": GitCommit, "deep_checks": checks, "roles": roles, "replication": replication, "timestamp": time.Now().UTC().Format(time.RFC3339),
 	})
+}
+
+// healthCallerPrivileged reports whether a /health caller presents the launcher's
+// internal auth token in X-KNIRV-Internal-Token. Only that caller gets the full body.
+// The comparison is constant-time, and an empty configured token never matches, the
+// same rule KNIRVGATEWAY applies to its /health. The query string is never read.
+func (app *ServerApp) healthCallerPrivileged(r *http.Request) bool {
+	token := app.internalAuthToken
+	if token == "" {
+		return false
+	}
+	supplied := strings.TrimSpace(r.Header.Get("X-KNIRV-Internal-Token"))
+	return subtle.ConstantTimeCompare([]byte(supplied), []byte(token)) == 1
 }
 
 // secretsBackendEnv selects the secrets backend: auto (default), file, or bao. It is

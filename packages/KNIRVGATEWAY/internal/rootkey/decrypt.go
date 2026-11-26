@@ -3,7 +3,6 @@ package rootkey
 import (
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/guiperry/knirv-sdk-go/secrets"
 )
@@ -51,7 +50,9 @@ func LoadCloudflareCredentials() (*CloudflareCredentials, error) {
 		return nil, fmt.Errorf("resolve root.key path: %w", err)
 	}
 
-	password := strings.TrimSpace(os.Getenv("ORACLE_KEY_PASSWORD"))
+	// Used exactly as set: the launcher's password-file reader removes one trailing LF and
+	// nothing else, so this reader must not trim, or a password with edge spaces breaks.
+	password := os.Getenv("ORACLE_KEY_PASSWORD")
 	if password == "" {
 		return nil, fmt.Errorf("ORACLE_KEY_PASSWORD is not set; cannot decrypt root.key at %s", path)
 	}
