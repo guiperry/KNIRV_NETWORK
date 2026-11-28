@@ -47,6 +47,7 @@ func newBondOracle(t *testing.T) (*Oracle, *crypto.KeyPair) {
 	if err != nil {
 		t.Fatalf("new oracle: %v", err)
 	}
+	t.Cleanup(func() { _ = o.Stop() })
 	opKey, err := crypto.GenerateKeyPair()
 	if err != nil {
 		t.Fatal(err)

@@ -26,6 +26,10 @@ type TunnelRunner struct {
 	tunnelToken string
 	protocol    string
 
+	// tokenFile is an absolute path to a file holding the tunnel token
+	// (TUNNEL_TOKEN_FILE). It is read once, when the tunnel starts.
+	tokenFile string
+
 	cmd    *exec.Cmd
 	cancel context.CancelFunc
 	mu     sync.Mutex
@@ -42,6 +46,12 @@ type TunnelRunnerConfig struct {
 	ServicePort int    // local port the gateway listens on
 	TunnelToken string // pre-provisioned tunnel token (skips API provisioning)
 	Protocol    string // cloudflared transport protocol; defaults to http2
+
+	// TunnelTokenFile is an absolute path to a file holding the tunnel token
+	// (TUNNEL_TOKEN_FILE). Setting both TunnelToken and TunnelTokenFile is an
+	// error. The file must be a regular file, not a symlink, with mode 0600 or
+	// narrower; see readTunnelTokenFile.
+	TunnelTokenFile string
 }
 
 // NewTunnelRunner creates a TunnelRunner.  Call Run() to provision
@@ -56,6 +66,7 @@ func NewTunnelRunner(cfg TunnelRunnerConfig) *TunnelRunner {
 		hostname:    cfg.Hostname,
 		servicePort: cfg.ServicePort,
 		tunnelToken: cfg.TunnelToken,
+		tokenFile:   cfg.TunnelTokenFile,
 		protocol:    protocol,
 		done:        make(chan struct{}),
 	}
@@ -82,7 +93,7 @@ func (tr *TunnelRunner) Run(ctx context.Context) error {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 
-	if tr.tunnelToken != "" {
+	if tr.tunnelToken != "" || tr.tokenFile != "" {
 		return tr.runWithToken(ctx)
 	}
 
@@ -106,9 +117,22 @@ func (tr *TunnelRunner) Run(ctx context.Context) error {
 
 // runWithToken spawns cloudflared with a pre-provisioned tunnel token,
 // bypassing all API calls. Used for development or when the tunnel was
-// created manually through the Cloudflare dashboard.
+// created manually through the Cloudflare dashboard. The token comes either
+// from TunnelToken or from TunnelTokenFile, never both. Every refusal happens
+// before a child process is started.
 func (tr *TunnelRunner) runWithToken(ctx context.Context) error {
-	return tr.spawnCloudflared(ctx, tr.tunnelToken, "")
+	if tr.tunnelToken != "" && tr.tokenFile != "" {
+		return fmt.Errorf("both a tunnel token and TUNNEL_TOKEN_FILE are set; set only one")
+	}
+	token := tr.tunnelToken
+	if tr.tokenFile != "" {
+		t, err := readTunnelTokenFile(tr.tokenFile)
+		if err != nil {
+			return err
+		}
+		token = t
+	}
+	return tr.spawnCloudflared(ctx, token, "")
 }
 
 // tunnelTokenEnv is the environment variable cloudflared reads the tunnel
@@ -324,29 +348,43 @@ func findCloudflared() (string, error) {
 	return "", fmt.Errorf("cloudflared not found — install from https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/")
 }
 
-// maxPendingLogBytes bounds how much unterminated output a logWriter holds.
+// maxPendingLogBytes bounds how much unterminated output a logWriter holds
+// before it decides what can be logged.
 const maxPendingLogBytes = 64 << 10
 
 // logWriter adapts a log prefix to an io.Writer for subprocess stdout/stderr.
-// Output is split into lines across Write calls, so a line is logged whole
-// and the redact value is replaced by "[redacted]" even when it arrives split
-// between two writes. Call Flush after the child exits to log a final
-// unterminated line.
+// Output is split into lines across Write calls, so a line is logged whole and
+// every run of the redact value is replaced by one "[redacted]", even when the
+// value arrives split between writes or occurrences overlap each other.
+// Call Flush after the child exits to log a final unterminated line.
+//
+// Redaction is over the union of all occurrences: a byte is hidden when some
+// complete occurrence covers it. A trailing proper prefix of the redact value
+// is masked whenever the output ends there (end of a line or end of stream),
+// because it may be the start of the value.
 type logWriter struct {
 	prefix  string
 	redact  string // secret value that must never be logged (e.g. the tunnel token)
-	pending []byte
+	pending []byte // undecided bytes; after an overflow decision, fewer than len(redact) bytes
+	// cover is the number of leading bytes of pending that belong to a run
+	// whose "[redacted]" marker was already logged. They are dropped, not logged.
+	cover int
 }
 
 func (w *logWriter) Write(p []byte) (int, error) {
+	// Only the new bytes can hold a newline. Bytes before them were already
+	// searched, so a long unterminated line is not rescanned on every write.
+	from := len(w.pending)
 	w.pending = append(w.pending, p...)
 	for {
-		i := bytes.IndexByte(w.pending, '\n')
+		i := bytes.IndexByte(w.pending[from:], '\n')
 		if i < 0 {
 			break
 		}
+		i += from
 		w.logLine(w.pending[:i])
 		w.pending = w.pending[i+1:]
+		from = 0 // what remains lies entirely in the new bytes
 	}
 	if len(w.pending) > maxPendingLogBytes {
 		w.flushOverflow()
@@ -354,95 +392,91 @@ func (w *logWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// flushOverflow logs the part of an over-long unterminated buffer that can no
-// longer be the start of a redact match, and keeps the rest pending. The kept
-// tail is at least as long as the longest proper prefix of the redact value
-// that ends the buffer, so a value split at the flush point is still redacted
-// when its remaining bytes arrive. A complete match is never cut in two.
+// flushOverflow decides and logs as much of an over-long unterminated buffer
+// as can be decided. Only a trailing proper prefix of the redact value (fewer
+// than len(redact) bytes) is kept undecided, so memory stays bounded however
+// long the stream runs, and no run is ever split without its marker.
 func (w *logWriter) flushOverflow() {
 	if w.redact == "" {
 		w.Flush()
 		return
 	}
-	b := w.pending
-	c := len(b) - w.holdBackLen(b)
-	for {
-		s := w.straddleStart(b, c)
-		if s < 0 {
-			break
-		}
-		c = s
-	}
-	if c == 0 {
-		return
-	}
-	w.logLine(b[:c])
-	w.pending = append([]byte(nil), b[c:]...)
-}
-
-// holdBackLen returns the length of the longest suffix of b that is a proper
-// prefix of the redact value (at most len(redact)-1 bytes).
-func (w *logWriter) holdBackLen(b []byte) int {
-	for k := min(len(w.redact)-1, len(b)); k > 0; k-- {
-		if bytes.Equal(b[len(b)-k:], []byte(w.redact[:k])) {
-			return k
-		}
-	}
-	return 0
-}
-
-// straddleStart returns the start of the first complete redact match in b
-// that begins before cut and ends after it, or -1 if there is none.
-func (w *logWriter) straddleStart(b []byte, cut int) int {
-	n := len(w.redact)
-	for s := max(0, cut-n+1); s < cut; s++ {
-		if s+n <= len(b) && bytes.Equal(b[s:s+n], []byte(w.redact)) {
-			return s
-		}
-	}
-	return -1
+	out, rest, restCover := w.decide(w.pending, w.cover, false)
+	w.emit(out)
+	w.pending = append([]byte(nil), w.pending[rest:]...)
+	w.cover = restCover
 }
 
 // Flush logs any buffered unterminated line. At end of stream a trailing
 // partial match cannot be completed any more, so it is masked, not logged.
 func (w *logWriter) Flush() {
-	if len(w.pending) > 0 {
-		if w.redact == "" {
+	if w.redact == "" {
+		if len(w.pending) > 0 {
 			w.emit(string(w.pending))
-		} else {
-			w.emit(w.redactFinal(w.pending))
 		}
+	} else {
+		out, _, _ := w.decide(w.pending, w.cover, true)
+		w.emit(out)
 	}
 	w.pending = nil
-}
-
-// redactFinal replaces every complete redact match in b with "[redacted]" and
-// masks a trailing proper prefix of the redact value.
-func (w *logWriter) redactFinal(b []byte) string {
-	var out strings.Builder
-	want := []byte(w.redact)
-	for i := 0; i < len(b); {
-		if bytes.HasPrefix(b[i:], want) {
-			out.WriteString("[redacted]")
-			i += len(want)
-			continue
-		}
-		if len(b)-i < len(want) && bytes.HasPrefix(want, b[i:]) {
-			out.WriteString("[redacted]")
-			break
-		}
-		out.WriteByte(b[i])
-		i++
-	}
-	return out.String()
+	w.cover = 0
 }
 
 func (w *logWriter) logLine(b []byte) {
-	line := string(b)
-	if w.redact != "" {
-		line = strings.ReplaceAll(line, w.redact, "[redacted]")
+	if w.redact == "" {
+		w.emit(string(b))
+		return
 	}
-	w.emit(line)
+	// A line is complete, so nothing after it can extend a run or complete a
+	// partial match: decide it as final.
+	out, _, _ := w.decide(b, w.cover, true)
+	w.cover = 0
+	w.emit(out)
+}
+
+// decide scans b, the undecided bytes, where the first cover bytes belong to a
+// run already marked. It returns the text that can be logged now and how many
+// leading bytes of b are consumed. When final is false, scanning stops at the
+// first position where a redact occurrence might still be in progress, and
+// that suffix (shorter than len(redact) bytes) is returned as the remainder,
+// with restCover bytes of it still covered by a run. When final is true,
+// everything is decided and the remainder is empty.
+//
+// A run is one "[redacted]" for the union of the complete occurrences that
+// overlap each other. Each occurrence that starts past the end of the current
+// run opens a new run.
+func (w *logWriter) decide(b []byte, cover int, final bool) (out string, rest, restCover int) {
+	n := len(w.redact)
+	want := []byte(w.redact)
+	const marker = "[redacted]"
+	var sb strings.Builder
+	runEnd := cover
+	for i := 0; i < len(b); i++ {
+		covered := i < runEnd
+		if i+n <= len(b) && bytes.Equal(b[i:i+n], want) {
+			if covered {
+				runEnd = max(runEnd, i+n) // extends the open run
+			} else {
+				sb.WriteString(marker)
+				runEnd = i + n
+			}
+			continue
+		}
+		if len(b)-i < n && bytes.HasPrefix(want, b[i:]) {
+			// A partial occurrence starts here and may still complete.
+			if final {
+				if !covered {
+					sb.WriteString(marker)
+				}
+				return sb.String(), len(b), 0
+			}
+			return sb.String(), i, max(runEnd-i, 0)
+		}
+		if !covered {
+			sb.WriteByte(b[i])
+		}
+	}
+	return sb.String(), len(b), 0
 }
 
 func (w *logWriter) emit(line string) {

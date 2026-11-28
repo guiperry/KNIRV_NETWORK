@@ -35,6 +35,15 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "registry-reset" {
+		path, err := launcher.RunResetRootRegistryRegistrationState(os.Args[2:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "registry-reset:", err)
+			os.Exit(1)
+		}
+		fmt.Fprintln(os.Stdout, "registry-reset: cleared", path)
+		return
+	}
 
 	launcher.Run(launcher.Assets{
 		Frontend:      embeddedFiles,

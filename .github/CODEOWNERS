@@ -1,0 +1,8 @@
+# CODEOWNERS for the CI checker and the workflows.
+# owner handle derived from the git remote (https://github.com/guiperry/KNIRV_NETWORK): confirm before relying on branch protection.
+# CODEOWNERS enforces nothing by itself: it applies only when branch protection
+# "Require review from Code Owners" is enabled on the default branch (owner setting, not a file).
+
+/.github/scripts/      @guiperry
+/.github/workflows/    @guiperry
+/.github/CODEOWNERS    @guiperry

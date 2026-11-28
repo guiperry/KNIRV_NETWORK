@@ -53,6 +53,9 @@ INFERENCER_SRC_DIR := $(ROOT_DIR)/../KNIRVINFERENCER
 INFERENCER_BUILD_STAMP := $(INFERENCER_DIR)/build/stamp
 SCRIPTS_DIR := $(shell if [ -d "$(SERVER_WORKSPACE_DIR)/scripts" ]; then printf '%s' "$(SERVER_WORKSPACE_DIR)/scripts"; else printf '%s' "$(ROOT_DIR)/scripts"; fi)
 BUILD_DIR := $(ROOT_DIR)/build
+KNIRVSDK_DIR ?= $(ROOT_DIR)/../KNIRVSDK
+SDK_CORE_VERIFY_STAMP := $(BUILD_DIR)/.sdk-core-verified
+SDK_CORE_VERIFY_SOURCES := $(wildcard $(KNIRVSDK_DIR)/go-package/internal/core/stamp.go $(KNIRVSDK_DIR)/dist/*/knirv_core.wasm $(KNIRVSDK_DIR)/dist/*/knirv_core.wasm.sha256 pkg/embedded/knirvbao/embedded.go pkg/embedded/knirvbao/plugin/core.go pkg/embedded/knirvbao/assets/knirv_core.wasm pkg/embedded/knirvbao/plugin/assets/knirv_core.wasm)
 DIST_DIR := $(ROOT_DIR)/dist
 DEPLOYMENT_DIR := $(ROOT_DIR)/deployment
 APPDATA_DIR := $(HOME)/var/lib/knirvserver
@@ -115,10 +118,10 @@ YELLOW := \033[1;33m
 BLUE := \033[0;34m
 NC := \033[0m # No Color
 
-.PHONY: help all clean build test deploy install deps frontend backend binary relink docker os deployer key-encryptor deploy-dev-local ebpf-generate proto kali-docker-image gateway-build gateway-deps gateway-clean graph-build graph-deps graph-clean chain-build chain-deps chain-clean oracle-build oracle-deps oracle-clean models-build models-preflight models-deps models-clean agent-build agent-deps agent-clean llama-build llama-clean arena-build arena-deps arena-clean ulora-build ulora-clean ulora-mlc-build test-llama-lora inferencer-deps inferencer-build build-full
+.PHONY: help all clean build test deploy install deps frontend backend binary relink docker os deployer key-encryptor deploy-dev-local ebpf-generate proto kali-docker-image gateway-build gateway-deps gateway-clean graph-build graph-deps graph-clean chain-build chain-deps chain-clean oracle-build oracle-deps oracle-clean models-build models-preflight models-deps models-clean agent-build agent-deps agent-clean llama-build llama-clean arena-build arena-deps arena-clean ulora-build ulora-clean ulora-mlc-build test-llama-lora inferencer-deps inferencer-build build-full verify-sdk-core
 
 # Default target
-all: proto frontend backend binary
+all: $(SDK_CORE_VERIFY_STAMP) proto frontend backend binary
 
 
 help: ## Show this help message
@@ -128,13 +131,13 @@ help: ## Show this help message
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  $(GREEN)%-20s$(NC) %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 # eBPF Generation
-ebpf-generate: ## Generate eBPF Go code from C programs
+ebpf-generate: $(SDK_CORE_VERIFY_STAMP) ## Generate eBPF Go code from C programs
 	@echo "Generating eBPF programs..."
 	cd $(BACKEND_DIR)/internal/ebpf && go generate
 	@echo "eBPF generation completed"
 
 # ProtoBuf Generation
-proto: ## Generate protobuf Go code from .proto files
+proto: $(SDK_CORE_VERIFY_STAMP) ## Generate protobuf Go code from .proto files
 	@echo "Generating protobuf files..."
 	cd $(BACKEND_DIR)/internal/proto && go generate
 	@echo "Protobuf generation completed"
@@ -178,7 +181,7 @@ deps-ansible: ## Install Ansible dependencies
 	-cd $(DEPLOYMENT_DIR)/ansible && ansible-galaxy collection install -r requirements.yml 2>/dev/null || true
 
 # Frontend Build
-frontend: deps-node ## Build Next.js frontend
+frontend: $(SDK_CORE_VERIFY_STAMP) deps-node ## Build Next.js frontend
 	@echo "$(BLUE)Building Next.js frontend...$(NC)"
 	cd $(FRONTEND_DIR) && $(NPM_CMD) run build
 	@echo "$(GREEN)Frontend build completed$(NC)"
@@ -188,7 +191,7 @@ frontend-dev: deps-node ## Start frontend development server
 	cd $(FRONTEND_DIR) && $(NPM_CMD) run dev
 
 # Backend Build (cmd/backend_server only)
-backend: deps-go gateway-build graph-build chain-build oracle-build models-build agent-build llama-build arena-build ulora-build inferencer-build embedded-build ## Build complete Go backend service package
+backend: $(SDK_CORE_VERIFY_STAMP) proto ebpf-generate deps-go gateway-build graph-build chain-build oracle-build models-build agent-build llama-build arena-build ulora-build inferencer-build embedded-build ## Build complete Go backend service package
 	@echo "$(BLUE)Building complete backend package binary...$(NC)"
 	@rm -f $(BACKEND_DIR)/backend_server bin/backend_server
 	cd $(BACKEND_DIR) && go build -ldflags "$(LDFLAGS)" -o backend_server ./cmd/backend_server
@@ -228,7 +231,7 @@ key-encryptor: ## Build root_key_encryptor binary
 # Module-owned binaries like KNIRVGATEWAY, KNIRVGRAPH, KNIRVCHAIN, KNIRVORACLE, KNIRVMODELS, and KNIRVAGENT
 # are embedded and extracted by their pkg modules, and so is KNIRVULORA (ulorad, pkg/knirvulora,
 # built first by ulora-build); its optional MLC runtime remains an explicit build.
-binary: proto ebpf-generate ulora-build frontend backend llama-build arena-build knirvbao-build ## Build unified binary (ulorad and every pkg/knirv* module are built and embedded first)
+binary: $(SDK_CORE_VERIFY_STAMP) proto ebpf-generate ulora-build frontend backend llama-build arena-build knirvbao-build ## Build unified binary (ulorad and every pkg/knirv* module are built and embedded first)
 	@echo "$(BLUE)Creating unified binary (embeds frontend, desktop, backend, KNIRVGATEWAY, KNIRVGRAPH, KNIRVCHAIN, KNIRVORACLE, KNIRVMODELS)...$(NC)"
 	@mkdir -p $(DIST_DIR)
 	@rm -f $(DIST_DIR)/knirv-server
@@ -246,7 +249,7 @@ binary: proto ebpf-generate ulora-build frontend backend llama-build arena-build
 test-llama-lora: ## End-to-end: ULoRA binds a bundle to a real GGUF, llama-server runs the adapter (needs llama.cpp built, python3+numpy)
 	../KNIRVULORA/scripts/gguf-spike/e2e.sh
 
-ulora-build: ## Build ulorad and compress it for go:embed in pkg/knirvulora (required before binary target)
+ulora-build: $(SDK_CORE_VERIFY_STAMP) ## Build ulorad and compress it for go:embed in pkg/knirvulora (required before binary target)
 	@echo "$(BLUE)Building ulorad...$(NC)"
 	@mkdir -p $(ULORA_DIR)/bin
 	@rm -f $(ULORA_PKG_BIN)
@@ -277,8 +280,9 @@ inferencer-build: inferencer-deps ## Build/test KNIRVINFERENCER shared library a
 	@echo "$(GREEN)KNIRVINFERENCER build completed: $(INFERENCER_BUILD_STAMP)$(NC)"
 
 # Quick Binary Relink (fast path, assumes all components already built)
-# Use this after making changes to frontend, desktop, backend, or embedded binaries to quickly relink without rebuilding everything
-relink: knirvbao-verify llama-build ## Quickly relink the unified binary (assumes all components already built)
+# Use this after making changes to frontend, desktop, backend, or embedded binaries to quickly relink without rebuilding everything.
+# The order-only binary prerequisite prevents concurrent writers to dist/knirv-server under make -j.
+relink: $(SDK_CORE_VERIFY_STAMP) llama-build | binary ## Quickly relink the unified binary (assumes all components already built)
 	@echo "$(BLUE)Relinking unified binary (fast path)...$(NC)"
 	@mkdir -p $(DIST_DIR)
 	@rm -f $(DIST_DIR)/knirv-server
@@ -630,7 +634,7 @@ transaction-chain-deps: ## Install transaction_chain dependencies
 	@echo "$(BLUE)Installing transaction_chain dependencies...$(NC)"
 	cd $(TRANSACTION_CHAIN_DIR) && $(NPM_CMD) ci --production
 
-transaction-chain-build: ## Bundle transaction_chain for Go embedding
+transaction-chain-build: $(SDK_CORE_VERIFY_STAMP) ## Bundle transaction_chain for Go embedding
 	@echo "$(BLUE)Building transaction_chain bundle...$(NC)"
 	@mkdir -p $(ROOT_DIR)/pkg/embedded/transactionchain/bundle
 	cp $(TRANSACTION_CHAIN_DIR)/main.js $(ROOT_DIR)/pkg/embedded/transactionchain/bundle/
@@ -642,7 +646,7 @@ validation-chain-deps: ## Install validation_chain dependencies
 	@echo "$(BLUE)Installing validation_chain dependencies...$(NC)"
 	cd $(VALIDATION_CHAIN_DIR) && cargo fetch
 
-validation-chain-build: validation-chain-deps ## Build validation_chain standalone HTTP binary (the only supported embedding target — no CGo static lib)
+validation-chain-build: $(SDK_CORE_VERIFY_STAMP) validation-chain-deps ## Build validation_chain standalone HTTP binary (the only supported embedding target — no CGo static lib)
 	@echo "$(BLUE)Building validation_chain standalone binary...$(NC)"
 	@mkdir -p $(EMBEDDED_BUILD_DIR)/validation_chain
 	cd $(VALIDATION_CHAIN_DIR) && cargo build --release
@@ -652,21 +656,31 @@ validation-chain-build: validation-chain-deps ## Build validation_chain standalo
 	@gzip -cf $(VALIDATION_CHAIN_DIR)/target/release/validationchain > $(ROOT_DIR)/pkg/embedded/validationchain/bin/validationchain
 	@echo "$(GREEN)validation_chain binary embedded: $(ROOT_DIR)/pkg/embedded/validationchain/bin/validationchain$(NC)"
 
-# Sync the embedded KNIRVBAO core wasm + pin with the current KNIRVSDK stamp so a
-# stale pin can never reach a release build.
-.PHONY: knirvbao-sync knirvbao-verify
+# The gate warns before sync about hand-edited pins/copies that sync will repair,
+# then fails closed on stale digests sync cannot repair, a bad SDK source WASM,
+# a stamp/version mismatch, or a missing dist artifact.
+.PHONY: FORCE knirvbao-sync knirvbao-verify verify-sdk-core
+FORCE:
 knirvbao-sync: ## Sync embedded knirv_core.wasm + pin constants from KNIRVSDK stamp
-	bash scripts/sync-knirvbao-core.sh
+	KNIRVSDK_DIR="$(KNIRVSDK_DIR)" bash scripts/sync-knirvbao-core.sh
 
-knirvbao-verify: knirvbao-sync ## Fail unless generated pins and embedded SDK cores match the SDK stamp
-	bash scripts/sync-knirvbao-core.sh --verify
+$(SDK_CORE_VERIFY_STAMP): FORCE $(SDK_CORE_VERIFY_SOURCES)
+	@mkdir -p $(BUILD_DIR)
+	go run ./cmd/verify-sdk-core -warn -sdk-dir "$(KNIRVSDK_DIR)"
+	$(MAKE) knirvbao-sync
+	go run ./cmd/verify-sdk-core -sdk-dir "$(KNIRVSDK_DIR)"
+	@touch $@
+
+verify-sdk-core: $(SDK_CORE_VERIFY_STAMP) ## Warn, synchronize, then verify every SDK core pin and embedded copy
+
+knirvbao-verify: $(SDK_CORE_VERIFY_STAMP) ## Fail unless generated pins and embedded SDK cores match the SDK stamp
 
 # Unified Embedded Build
 .PHONY: knirvbao-build
-knirvbao-build: knirvbao-verify ## Build the pinned OpenBao daemon and KNIRV signing plugin
+knirvbao-build: $(SDK_CORE_VERIFY_STAMP) ## Build the pinned OpenBao daemon and KNIRV signing plugin
 	bash scripts/build-knirvbao.sh
 
-embedded-build: validation-chain-build transaction-chain-build knirvbao-build ## Build all embedded programs
+embedded-build: $(SDK_CORE_VERIFY_STAMP) validation-chain-build transaction-chain-build knirvbao-build ## Build all embedded programs
 	@echo "$(GREEN)All embedded programs built successfully$(NC)"
 
 # KNIRVAGENT (Embedded) targets
@@ -691,7 +705,7 @@ agent-clean: ## Clean KNIRVAGENT build artifacts
 	cd $(AGENT_SRC_DIR) && make clean
 
 # KNIRVLLAMA (built by KNIRVMODELS, embedded in the knirvmodels binary) targets
-llama-build: ## Build KNIRVLLAMA in KNIRVMODELS and compress it for go:embed (models-build embeds it into knirvmodels)
+llama-build: $(SDK_CORE_VERIFY_STAMP) ## Build KNIRVLLAMA in KNIRVMODELS and compress it for go:embed (models-build embeds it into knirvmodels)
 	@echo "$(BLUE)Building KNIRVLLAMA binary (KNIRVMODELS)...$(NC)"
 	cd $(MODELS_SRC_DIR) && $(MAKE) llama-build
 
@@ -704,7 +718,7 @@ arena-deps: ## Install KNIRVARENA dependencies
 	@echo "$(BLUE)Installing KNIRVARENA dependencies...$(NC)"
 	cd $(ARENA_SRC_DIR) && $(NPM_CMD) install
 
-arena-build: models-preflight arena-deps ## Build KNIRVARENA dist and bundle into pkg/knirvarena/bin/ (required before binary target)
+arena-build: $(SDK_CORE_VERIFY_STAMP) models-preflight arena-deps ## Build KNIRVARENA dist and bundle into pkg/knirvarena/bin/ (required before binary target)
 	@echo "$(BLUE)Building KNIRVARENA static bundle...$(NC)"
 	cd $(ARENA_SRC_DIR) && $(NPM_CMD) run build
 	@mkdir -p $(ARENA_DIR)/bin

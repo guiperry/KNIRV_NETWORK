@@ -217,7 +217,7 @@ func TestStage2MonitorRoutesRequireAdmin(t *testing.T) {
 	sign := func(role string) string {
 		tok := jwt.NewWithClaims(jwt.SigningMethodHS256, &adminClaims{
 			Role:             role,
-			RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
+			RegisteredClaims: jwt.RegisteredClaims{Subject: "test-admin", ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
 		})
 		out, err := tok.SignedString([]byte(secret))
 		if err != nil {
@@ -280,7 +280,7 @@ func stage2Token(t *testing.T, secret, role string) string {
 	t.Helper()
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, &adminClaims{
 		Role:             role,
-		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
+		RegisteredClaims: jwt.RegisteredClaims{Subject: "test-admin", ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
 	})
 	out, err := tok.SignedString([]byte(secret))
 	if err != nil {

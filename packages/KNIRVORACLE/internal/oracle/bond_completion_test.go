@@ -383,6 +383,7 @@ func newBondOracleInDirWithOwner(t *testing.T, dir, ownerHex string) (*Oracle, *
 	if err != nil {
 		t.Fatalf("new oracle: %v", err)
 	}
+	t.Cleanup(func() { _ = o.Stop() })
 	opKey, err := crypto.GenerateKeyPair()
 	if err != nil {
 		t.Fatal(err)

@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"go.uber.org/zap"
@@ -22,7 +21,7 @@ type Runtime struct {
 	extracted           bool
 
 	// Embedded assets
-	webGUIFS     embed.FS
+	webGUIFS     fs.FS
 	oracleBinary []byte
 }
 
@@ -70,11 +69,6 @@ func (r *Runtime) Setup() error {
 
 	r.logger.Info("Setting up runtime environment", zap.String("baseDir", r.BaseDir))
 
-	// Clean existing directory if it exists
-	if err := os.RemoveAll(r.BaseDir); err != nil {
-		r.logger.Warn("Failed to clean existing runtime directory", zap.Error(err))
-	}
-
 	// Create base directory
 	if err := os.MkdirAll(r.BaseDir, 0755); err != nil {
 		return fmt.Errorf("failed to create runtime directory: %w", err)
@@ -103,57 +97,28 @@ func (r *Runtime) Setup() error {
 func (r *Runtime) extractWebGUI(targetDir string) error {
 	r.logger.Info("Extracting embedded WebGUI static files", zap.String("target", targetDir))
 
-	if err := os.MkdirAll(targetDir, 0755); err != nil {
-		return fmt.Errorf("failed to create target directory: %w", err)
-	}
-
-	err := fs.WalkDir(r.webGUIFS, ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		// Skip root and container directories (webgui, webgui/out).
-		if path == "." || path == "webgui" || path == "webgui/out" {
-			return nil
-		}
-		// Everything under webgui/out/ is a build artifact.
-		if !strings.HasPrefix(path, "webgui/out/") {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		// Strip webgui/out/ prefix to get the clean path.
-		staticPath := strings.TrimPrefix(path, "webgui/out/")
-		if d.IsDir() {
-			return os.MkdirAll(filepath.Join(targetDir, staticPath), 0755)
-		}
-		data, err := fs.ReadFile(r.webGUIFS, path)
-		if err != nil {
-			return fmt.Errorf("failed to read embedded file %s: %w", path, err)
-		}
-		return os.WriteFile(filepath.Join(targetDir, staticPath), data, 0644)
-	})
+	files, err := collectEmbeddedWebGUIFiles(r.webGUIFS)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to read embedded WebGUI files: %w", err)
+	}
+	if len(files) == 0 {
+		r.logger.Info("No WebGUI static files found, creating basic page")
+		files = []embeddedFile{{rel: "index.html", data: webGUIFallbackHTML("KNIRV WebGUI", "Welcome to the KNIRV Network WebGUI")}}
 	}
 
-	// Create a basic fallback HTML if nothing was extracted.
-	if isEmpty, _ := isDirEmpty(targetDir); isEmpty {
-		r.logger.Info("No WebGUI static files found, creating basic page")
-		return r.createFallbackHTML(targetDir, "KNIRV WebGUI", "Welcome to the KNIRV Network WebGUI")
+	skipped, err := extractCachedFiles(files, targetDir)
+	if err != nil {
+		return fmt.Errorf("failed to extract WebGUI static files: %w", err)
+	}
+	if skipped {
+		r.logger.Info("WebGUI static files unchanged, skipping extraction", zap.String("target", targetDir))
 	}
 	return nil
 }
 
 // createFallbackHTML writes a minimal index.html when no built files are available.
 func (r *Runtime) createFallbackHTML(dir, title, subtitle string) error {
-	html := fmt.Sprintf(`<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>%s</title>
-<style>body{font-family:Arial,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#0a0e17;color:#a0b4cc}.card{text-align:center;padding:40px;background:#111827;border-radius:12px;border:1px solid rgba(99,102,241,0.3)}h1{color:#818cf8}</style>
-</head><body><div class="card"><h1>%s</h1><p>%s</p></div></body></html>`, title, title, subtitle)
-	return os.WriteFile(filepath.Join(dir, "index.html"), []byte(html), 0644)
+	return writeFileAtomically(filepath.Join(dir, "index.html"), webGUIFallbackHTML(title, subtitle), 0644)
 }
 
 // isDirEmpty returns true if the directory contains no files or subdirectories.

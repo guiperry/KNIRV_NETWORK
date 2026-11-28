@@ -159,7 +159,7 @@ func TestP2PGateAdminJWTPassesGate(t *testing.T) {
 	secret := "p2p-gate-jwt-secret-" + healthTestInternalToken
 	t.Setenv("KNIRV_JWT_SECRET", secret)
 	tok := signAdminToken(t, jwt.SigningMethodHS256, secret, jwt.MapClaims{
-		"role": "admin",
+		"role": "admin", "sub": "test-admin",
 		"exp":  time.Now().Add(time.Hour).Unix(),
 	})
 	for _, route := range p2pGateRoutes {

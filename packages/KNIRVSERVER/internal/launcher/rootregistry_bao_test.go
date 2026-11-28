@@ -113,7 +113,10 @@ func TestRootRegistrySigner_BaoUp_UsesRemoteSigner(t *testing.T) {
 	buf := captureRootSignerLog(t)
 
 	app := &ServerApp{bao: readyBao()}
-	got, source := app.rootRegistrySigner(context.Background(), legacy)
+	got, source, err := app.rootRegistrySigner(context.Background(), legacy)
+	if err != nil {
+		t.Fatalf("healthy OpenBao path failed closed: %v", err)
+	}
 	if source != "openbao" {
 		t.Fatalf("source = %q, want openbao", source)
 	}
@@ -136,10 +139,10 @@ func TestRootRegistrySigner_BaoUp_UsesRemoteSigner(t *testing.T) {
 	}
 }
 
-// TestRootRegistrySigner_BaoDown_FallsBackWithWarn: with OpenBao not ready the
-// legacy-local signer is used, the remote constructor is never reached, and a WARN
-// names the fallback. The legacy signer is the one that signs.
-func TestRootRegistrySigner_BaoDown_FallsBackWithWarn(t *testing.T) {
+// TestRootRegistrySigner_BaoDown_FailsClosed: with OpenBao not ready no signer is
+// returned, the remote constructor is never reached, and the log names the
+// degraded state. Neither the owner nor the remote signer may sign.
+func TestRootRegistrySigner_BaoDown_FailsClosed(t *testing.T) {
 	setBaoAdminTokenForTest(t, "test-token-not-real")
 	legacy, remote := rootKeyPair()
 	calls := stubBaoSignerSeam(t, func(context.Context, string, string) (knirvsigning.RemoteSigner, error) {
@@ -147,35 +150,26 @@ func TestRootRegistrySigner_BaoDown_FallsBackWithWarn(t *testing.T) {
 	})
 	buf := captureRootSignerLog(t)
 
-	bao := &fakeRootBao{status: knirvbao.Status{State: knirvbao.Degraded}, socket: "/nonexistent/bao.sock"}
+	bao := &fakeRootBao{status: knirvbao.Status{State: knirvbao.Degraded, Reason: "sealed"}, socket: "/nonexistent/bao.sock"}
 	app := &ServerApp{bao: bao}
-	got, source := app.rootRegistrySigner(context.Background(), legacy)
-	if source != "legacy-local" {
-		t.Fatalf("source = %q, want legacy-local", source)
-	}
-	if got != knirvsigning.RemoteSigner(legacy) {
-		t.Fatal("expected the legacy signer on fallback")
+	got, source, err := app.rootRegistrySigner(context.Background(), legacy)
+	if err == nil || got != nil || source == "legacy-local" {
+		t.Fatalf("err=%v signer=%v source=%q; fail closed required", err, got, source)
 	}
 	if *calls != 0 {
 		t.Fatalf("bao signer constructor called %d times while OpenBao is down, want 0", *calls)
 	}
-	if _, err := signRootRegistryRecord(context.Background(), got, knirvsigning.RegistryRecord{ChainID: "knirvroot1x", Nonce: 1}, "knirvroot1x", 1); err != nil {
-		t.Fatalf("sign: %v", err)
-	}
-	if legacy.signCount() != 1 || remote.signCount() != 0 {
-		t.Fatalf("signatures legacy=%d remote=%d, want 1/0", legacy.signCount(), remote.signCount())
+	if legacy.signCount() != 0 || remote.signCount() != 0 {
+		t.Fatalf("signatures legacy=%d remote=%d, want 0/0", legacy.signCount(), remote.signCount())
 	}
 	logged := buf.String()
-	if !strings.Contains(logged, "WARN root registry signing: legacy-local fallback") {
-		t.Fatalf("missing degraded WARN, log=%q", logged)
-	}
-	if !strings.Contains(logged, string(knirvbao.Degraded)) {
-		t.Fatalf("WARN does not name the OpenBao state, log=%q", logged)
+	if !strings.Contains(logged, "fail closed") || !strings.Contains(logged, string(knirvbao.Degraded)) || !strings.Contains(logged, "sealed") {
+		t.Fatalf("log does not name the degraded reason, log=%q", logged)
 	}
 }
 
 // TestRootRegistrySigner_BaoDown_NoToken: OpenBao ready but the launcher holds no
-// token must fall back with a WARN and never call the remote constructor.
+// token must fail closed and never call the remote constructor.
 func TestRootRegistrySigner_BaoDown_NoToken(t *testing.T) {
 	setBaoAdminTokenForTest(t, "")
 	legacy, _ := rootKeyPair()
@@ -186,19 +180,19 @@ func TestRootRegistrySigner_BaoDown_NoToken(t *testing.T) {
 	buf := captureRootSignerLog(t)
 
 	app := &ServerApp{bao: readyBao()}
-	if _, source := app.rootRegistrySigner(context.Background(), legacy); source != "legacy-local" {
-		t.Fatalf("source = %q, want legacy-local", source)
+	if _, _, err := app.rootRegistrySigner(context.Background(), legacy); err == nil {
+		t.Fatal("missing token must fail closed")
 	}
 	if *calls != 0 {
 		t.Fatalf("constructor calls = %d, want 0", *calls)
 	}
-	if !strings.Contains(buf.String(), "WARN root registry signing: legacy-local fallback") {
-		t.Fatalf("missing WARN, log=%q", buf.String())
+	if !strings.Contains(buf.String(), "no OpenBao token in launcher") {
+		t.Fatalf("missing degraded reason, log=%q", buf.String())
 	}
 }
 
 // TestRootRegistrySigner_BaoUnavailableError: Bao reports ready but the root-owner
-// signer cannot be resolved. The error is logged and the legacy signer is used.
+// signer cannot be resolved. The error surface must fail closed with the reason.
 func TestRootRegistrySigner_BaoUnavailableError(t *testing.T) {
 	setBaoAdminTokenForTest(t, "test-token-not-real")
 	legacy, _ := rootKeyPair()
@@ -208,17 +202,16 @@ func TestRootRegistrySigner_BaoUnavailableError(t *testing.T) {
 	buf := captureRootSignerLog(t)
 
 	app := &ServerApp{bao: readyBao()}
-	got, source := app.rootRegistrySigner(context.Background(), legacy)
-	if source != "legacy-local" || got != knirvsigning.RemoteSigner(legacy) {
-		t.Fatalf("source=%q, want legacy-local fallback", source)
+	if _, _, err := app.rootRegistrySigner(context.Background(), legacy); err == nil || !strings.Contains(err.Error(), "root-owner not provisioned") {
+		t.Fatalf("unavailable signer did not fail closed with reason: %v", err)
 	}
-	if !strings.Contains(buf.String(), "WARN root registry signing: legacy-local fallback (OpenBao root-owner unavailable: root-owner not provisioned)") {
-		t.Fatalf("missing WARN with reason, log=%q", buf.String())
+	if !strings.Contains(buf.String(), "fail closed") || !strings.Contains(buf.String(), "root-owner not provisioned") {
+		t.Fatalf("missing degraded log with reason, log=%q", buf.String())
 	}
 }
 
 // TestRootRegistrySigner_BaoKeyMismatch: a root-owner key from OpenBao that differs
-// from root.key must never be used. Falls back with a WARN.
+// from root.key must never be used and must fail closed.
 func TestRootRegistrySigner_BaoKeyMismatch(t *testing.T) {
 	setBaoAdminTokenForTest(t, "test-token-not-real")
 	legacy, _ := rootKeyPair()
@@ -229,11 +222,10 @@ func TestRootRegistrySigner_BaoKeyMismatch(t *testing.T) {
 	buf := captureRootSignerLog(t)
 
 	app := &ServerApp{bao: readyBao()}
-	got, source := app.rootRegistrySigner(context.Background(), legacy)
-	if source != "legacy-local" || got != knirvsigning.RemoteSigner(legacy) {
-		t.Fatalf("mismatched key was accepted: source=%q", source)
+	if _, _, err := app.rootRegistrySigner(context.Background(), legacy); err == nil || !strings.Contains(err.Error(), "does not match root.key") {
+		t.Fatalf("mismatched key was accepted: %v", err)
 	}
 	if !strings.Contains(buf.String(), "does not match root.key") {
-		t.Fatalf("missing key-mismatch WARN, log=%q", buf.String())
+		t.Fatalf("missing key-mismatch reason, log=%q", buf.String())
 	}
 }

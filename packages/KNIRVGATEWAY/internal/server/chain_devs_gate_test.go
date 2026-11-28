@@ -184,7 +184,7 @@ func TestChainDevsPrivilegedProxiedUnchanged(t *testing.T) {
 	// Admin JWT.
 	secret := randomHex(t)
 	t.Setenv("KNIRV_JWT_SECRET", secret)
-	claims := jwt.MapClaims{"role": "admin", "exp": time.Now().Add(time.Hour).Unix()}
+	claims := jwt.MapClaims{"role": "admin", "sub": "test-admin", "exp": time.Now().Add(time.Hour).Unix()}
 	bearer := "Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, claims)
 	for _, p := range []string{"/devs", "/api/chain/devs"} {
 		resp, body := doDevs(t, ts, http.MethodGet, p, map[string]string{"Authorization": bearer})

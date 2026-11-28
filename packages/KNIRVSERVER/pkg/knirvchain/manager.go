@@ -108,7 +108,7 @@ func DefaultManagerConfig() *ManagerConfig {
 		APIPort:       9090,
 		DataPath:      filepath.Join(appDataDir, "knirvchain"),
 		Role:          "client",
-		ChainID:       "testnet",
+		ChainID:       "knirv-testnet-1",
 		StartTimeout:  30 * time.Second,
 		StopTimeout:   10 * time.Second,
 	}
@@ -281,9 +281,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	} else {
 		m.cmd.Stderr = os.Stderr
 	}
-	m.cmd.SysProcAttr = &syscall.SysProcAttr{
-		Setpgid: true,
-	}
+	m.cmd.SysProcAttr = newProcessGroupAttr()
 
 	if err := m.cmd.Start(); err != nil {
 		return fmt.Errorf("failed to start KNIRVCHAIN: %w", err)
@@ -401,7 +399,7 @@ func (m *Manager) Stop(ctx context.Context) error {
 	if err := m.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		m.logger.Warn("Failed to send SIGTERM, forcing kill",
 			zap.Error(err))
-		syscall.Kill(-m.cmd.Process.Pid, syscall.SIGKILL)
+		killProcessGroup(m.cmd.Process.Pid)
 	}
 
 	done := make(chan error, 1)
@@ -420,7 +418,7 @@ func (m *Manager) Stop(ctx context.Context) error {
 		return nil
 	case <-time.After(m.config.StopTimeout):
 		m.logger.Warn("Timeout waiting for graceful shutdown, forcing kill")
-		syscall.Kill(-m.cmd.Process.Pid, syscall.SIGKILL)
+		killProcessGroup(m.cmd.Process.Pid)
 		select {
 		case <-done:
 		case <-time.After(2 * time.Second):

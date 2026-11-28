@@ -95,7 +95,7 @@ func TestPublishRootRegistryRecord_RootKeyStartup(t *testing.T) {
 	publisherNoncePathFunc = func() string { return nonceFile }
 	defer func() { publisherNoncePathFunc = old }()
 
-	app := &ServerApp{}
+	app := newBaoBackedAppForTest(t, signer)
 	if err := app.publishRootRegistryRecord(context.Background(), privHex); err != nil {
 		t.Fatalf("publish failed: %v", err)
 	}
@@ -327,7 +327,7 @@ func TestPublishRootRegistryRecordNoEnvExposure(t *testing.T) {
 	t.Setenv("KNIRV_VALIDATION_SERVICE_PRIVATE_KEY", hexKey)
 	t.Setenv(networkRegistryEnvOverride, ts.URL)
 
-	app := &ServerApp{}
+	app := newBaoBackedAppForTest(t, signer)
 	before := map[string]bool{}
 	for _, kv := range os.Environ() {
 		before[kv] = true

@@ -287,12 +287,37 @@ func TestOracleKeyPasswordEnvFormWarnsOnceWithoutLoggingValue(t *testing.T) {
 
 func TestOracleKeyPasswordNeitherSetIsNoOp(t *testing.T) {
 	unsetOracleEnv(t)
+	oldDefault := oracleKeyPasswordDefaultPath
+	oracleKeyPasswordDefaultPath = func() string { return filepath.Join(t.TempDir(), "missing.pass") }
+	t.Cleanup(func() { oracleKeyPasswordDefaultPath = oldDefault })
 	logs := captureOracleLog(t)
 	if err := resolveOracleKeyPasswordFile(); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 	if os.Getenv(oracleKeyPasswordEnv) != "" || logs.Len() != 0 {
 		t.Fatal("no-op path changed environment or logged")
+	}
+}
+
+func TestOracleKeyPasswordDefaultFileLoadsForPlainSudoLaunch(t *testing.T) {
+	unsetOracleEnv(t)
+	path := writeOracleSecret(t, testOraclePassword+"\n", 0o600)
+	oldDefault := oracleKeyPasswordDefaultPath
+	oracleKeyPasswordDefaultPath = func() string { return path }
+	t.Cleanup(func() { oracleKeyPasswordDefaultPath = oldDefault })
+	logs := captureOracleLog(t)
+
+	if err := resolveOracleKeyPasswordFile(); err != nil {
+		t.Fatalf("resolve default password file: %v", err)
+	}
+	if got := os.Getenv(oracleKeyPasswordEnv); got != testOraclePassword {
+		t.Fatalf("ORACLE_KEY_PASSWORD = %q, want default file value", got)
+	}
+	if !strings.Contains(logs.String(), "canonical password file") {
+		t.Fatalf("log = %q, want canonical password file confirmation", logs.String())
+	}
+	if strings.Contains(logs.String(), testOraclePassword) {
+		t.Fatal("password value appeared in log output")
 	}
 }
 

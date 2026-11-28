@@ -9,17 +9,18 @@ import (
 	"time"
 )
 
-// isProductionNetworkMode mirrors KNIRVGATEWAY/KNIRVSERVER's own network-mode
-// resolution (KNIRV_NETWORK_MODE, falling back to the legacy KNIRV_TESTNET
-// flag): explicit "production"/"prod"/"mainnet" is production; everything
-// else — including unset, which is the common case for a bare testnet run —
-// is treated as non-production so the default heartbeat stays on.
+// isProductionNetworkMode mirrors KNIRVGATEWAY's mode resolution: an explicit
+// KNIRV_NETWORK_MODE wins; otherwise the legacy KNIRV_TESTNET=true|1|yes
+// selects testnet; and an unset mode selects production. The Oracle's ChainID
+// (knirvoracle-1) remains distinct from its mode-specific NetworkID.
 func isProductionNetworkMode() bool {
 	mode := strings.ToLower(strings.TrimSpace(os.Getenv("KNIRV_NETWORK_MODE")))
 	if mode != "" {
 		return mode == "production" || mode == "prod" || mode == "mainnet"
 	}
-	return false
+	// Exact match, same as KNIRVGATEWAY getEnvBool: "TRUE" or " true " is not testnet.
+	testnet := os.Getenv("KNIRV_TESTNET")
+	return testnet != "true" && testnet != "1" && testnet != "yes"
 }
 
 // LoadConfigFromEnv loads Oracle configuration from environment variables
@@ -47,13 +48,15 @@ func LoadConfigFromEnv() (*OracleConfig, error) {
 		config.BlockTime = time.Duration(blockTime) * time.Second
 	} else {
 		// No explicit override: derive the heartbeat cadence from network
-		// mode. This ticker is not needed for correctness (the checkpoint
-		// dispute window is wall-clock based — see registry.DefaultProofWindow
-		// and CheckpointRecord.FinalBy), only for keeping the AppHash/height
-		// visibly moving during idle periods. Mainnet has no reason to mine
-		// empty blocks at all, so it is fully event-driven: real checkpoint,
-		// finality, and rollup submissions already commit immediately (see
-		// Oracle.commitAuditMMR).
+		// mode. Owner decision 2026-11-28 00:11 ET (Q332): heartbeat OFF
+		// (BlockTime=0) IS the intended production behaviour for a production
+		// node with no mode variable set. The heartbeat is held off on purpose
+		// pending liveness verification at zero heartbeat. Operators who need a
+		// periodic heartbeat must set ORACLE_BLOCK_TIME explicitly (seconds);
+		// real checkpoint, finality, and rollup submissions already commit
+		// immediately regardless (see Oracle.commitAuditMMR). The checkpoint
+		// dispute window is wall-clock based (registry.DefaultProofWindow and
+		// CheckpointRecord.FinalBy), not block-height based.
 		if isProductionNetworkMode() {
 			config.BlockTime = 0
 		} else {
@@ -302,10 +305,6 @@ func ValidateConfig(config *OracleConfig) error {
 
 	if config.InitialSupply.Cmp(config.MaxSupply) > 0 {
 		return fmt.Errorf("initial_supply cannot exceed max_supply")
-	}
-
-	if config.P2PListenAddr == "" {
-		return fmt.Errorf("p2p_listen_addr is required")
 	}
 
 	if config.DataDir == "" {

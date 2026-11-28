@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -69,7 +68,7 @@ func childPID(t *testing.T, dir string) int {
 }
 
 func alive(pid int) bool {
-	if syscall.Kill(pid, 0) != nil {
+	if signalProbe(pid) != nil {
 		return false
 	}
 	b, _ := os.ReadFile("/proc/" + itoa(pid) + "/stat")

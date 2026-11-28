@@ -42,7 +42,7 @@ func TestRequireAdminJWTHardening(t *testing.T) {
 	t.Setenv("KNIRV_JWT_SECRET", secret)
 
 	validClaims := func() jwt.MapClaims {
-		return jwt.MapClaims{"role": "admin", "exp": time.Now().Add(time.Hour).Unix()}
+		return jwt.MapClaims{"role": "admin", "sub": "test-admin", "exp": time.Now().Add(time.Hour).Unix()}
 	}
 	valid := "Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, validClaims())
 
@@ -57,22 +57,22 @@ func TestRequireAdminJWTHardening(t *testing.T) {
 		{"valid admin POST", http.MethodPost, valid, http.StatusOK, true},
 		{"valid admin HEAD", http.MethodHead, valid, http.StatusOK, true},
 		{"no exp claim", http.MethodGet,
-			"Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, jwt.MapClaims{"role": "admin"}),
+			"Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, jwt.MapClaims{"role": "admin", "sub": "test-admin"}),
 			http.StatusUnauthorized, false},
 		{"HS384 signed token", http.MethodGet,
 			"Bearer " + signAdminToken(t, jwt.SigningMethodHS384, secret, validClaims()),
 			http.StatusUnauthorized, false},
 		{"role Admin (mixed case)", http.MethodGet,
-			"Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, jwt.MapClaims{"role": "Admin", "exp": time.Now().Add(time.Hour).Unix()}),
+			"Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, jwt.MapClaims{"role": "Admin", "sub": "test-admin", "exp": time.Now().Add(time.Hour).Unix()}),
 			http.StatusForbidden, false},
 		{"role ADMIN (upper case)", http.MethodGet,
-			"Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, jwt.MapClaims{"role": "ADMIN", "exp": time.Now().Add(time.Hour).Unix()}),
+			"Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, jwt.MapClaims{"role": "ADMIN", "sub": "test-admin", "exp": time.Now().Add(time.Hour).Unix()}),
 			http.StatusForbidden, false},
 		{"role viewer", http.MethodGet,
-			"Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, jwt.MapClaims{"role": "viewer", "exp": time.Now().Add(time.Hour).Unix()}),
+			"Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, jwt.MapClaims{"role": "viewer", "sub": "test-admin", "exp": time.Now().Add(time.Hour).Unix()}),
 			http.StatusForbidden, false},
 		{"expired token", http.MethodGet,
-			"Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, jwt.MapClaims{"role": "admin", "exp": time.Now().Add(-time.Hour).Unix()}),
+			"Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, jwt.MapClaims{"role": "admin", "sub": "test-admin", "exp": time.Now().Add(-time.Hour).Unix()}),
 			http.StatusUnauthorized, false},
 		{"wrong signing key", http.MethodGet,
 			"Bearer " + signAdminToken(t, jwt.SigningMethodHS256, randomHex(t), validClaims()),
@@ -102,7 +102,7 @@ func TestRequireAdminJWTHardening(t *testing.T) {
 func TestRequireAdminJWTEmptySecretFailsClosed(t *testing.T) {
 	t.Setenv("KNIRV_JWT_SECRET", "")
 	valid := "Bearer " + signAdminToken(t, jwt.SigningMethodHS256, randomHex(t),
-		jwt.MapClaims{"role": "admin", "exp": time.Now().Add(time.Hour).Unix()})
+		jwt.MapClaims{"role": "admin", "sub": "test-admin", "exp": time.Now().Add(time.Hour).Unix()})
 	code, called := serveAdmin(t, http.MethodGet, valid)
 	if code != http.StatusServiceUnavailable {
 		t.Errorf("empty secret: status = %d, want 503", code)

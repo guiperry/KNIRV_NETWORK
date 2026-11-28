@@ -66,7 +66,7 @@ type Ops struct {
 
 // DefaultOps returns the production implementation.
 func DefaultOps() Ops {
-	return Ops{Signal: syscall.Kill, Argv0: procArgv0, StartTime: procStartTime, Sleep: time.Sleep}
+	return Ops{Signal: killSignal, Argv0: procArgv0, StartTime: procStartTime, Sleep: time.Sleep}
 }
 
 // CheckName reports whether name is a plain file name for a pid record: non-empty,

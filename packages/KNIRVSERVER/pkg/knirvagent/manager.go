@@ -338,9 +338,7 @@ func (am *AgentManager) StartAgent(ctx context.Context, dveID string, startTimeo
 	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Setpgid: true,
-	}
+	cmd.SysProcAttr = newProcessGroupAttr()
 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("failed to start KNIRVAGENT for DVE %s: %w", dveID, err)
@@ -370,7 +368,7 @@ func (am *AgentManager) StartAgent(ctx context.Context, dveID string, startTimeo
 	}
 	if !waitForSocket(socketPath, startTimeout) {
 		// Socket didn't appear — kill the process group
-		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		killProcessGroup(cmd.Process.Pid)
 		am.mu.Lock()
 		delete(am.agents, dveID)
 		am.mu.Unlock()
@@ -412,7 +410,7 @@ func (am *AgentManager) StopAgent(dveID string, stopTimeout time.Duration) error
 		am.logger.Warn("Failed to send SIGTERM to agent, forcing kill",
 			zap.String("dveID", dveID),
 			zap.Error(err))
-		syscall.Kill(-ap.Cmd.Process.Pid, syscall.SIGKILL)
+		killProcessGroup(ap.Cmd.Process.Pid)
 	}
 
 	done := make(chan error, 1)
@@ -433,7 +431,7 @@ func (am *AgentManager) StopAgent(dveID string, stopTimeout time.Duration) error
 	case <-time.After(stopTimeout):
 		am.logger.Warn("Timeout waiting for agent shutdown, forcing kill",
 			zap.String("dveID", dveID))
-		syscall.Kill(-ap.Cmd.Process.Pid, syscall.SIGKILL)
+		killProcessGroup(ap.Cmd.Process.Pid)
 		ap.setHealthy(false)
 		os.Remove(ap.SocketPath)
 		return fmt.Errorf("forced shutdown of agent for DVE %s after timeout", dveID)
@@ -724,7 +722,7 @@ func (am *AgentManager) reapUnhealthy() {
 
 		// Check if process is still alive
 		if ap.Cmd != nil && ap.Cmd.Process != nil {
-			if err := ap.Cmd.Process.Signal(syscall.Signal(0)); err != nil {
+			if !processAlive(ap.Cmd.Process) {
 				// Process is gone
 				am.logger.Warn("Agent process exited, reaping",
 					zap.String("dveID", ap.DVEID),

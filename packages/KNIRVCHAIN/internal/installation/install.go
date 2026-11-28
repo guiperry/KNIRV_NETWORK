@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/libp2p/go-libp2p"
@@ -31,6 +32,29 @@ import (
 )
 
 var walletManager *wallet.WalletManagerImpl
+
+var (
+	roleDataDirMu       sync.Mutex
+	roleDataDirCache    = map[config.Role]string{}
+	roleDataDirWarnOnce sync.Once
+)
+
+func resolveRoleDataDir(role config.Role) string {
+	roleDataDirMu.Lock()
+	defer roleDataDirMu.Unlock()
+	if dir, ok := roleDataDirCache[role]; ok {
+		return dir
+	}
+	dir, err := config.GetDataDir(role)
+	if err != nil {
+		roleDataDirWarnOnce.Do(func() {
+			log.Printf("Warning: Could not determine role-specific data directory: %v", err)
+		})
+		return ""
+	}
+	roleDataDirCache[role] = dir
+	return dir
+}
 
 // BootnodeRegistryURL is the default registry URL for bootnode registration
 const BootnodeRegistryURL = "https://registry.knirv.com/api/bootnodes"
@@ -628,10 +652,8 @@ func Install(configPath string, IsBootnode bool, role config.Role, nonInteractiv
 	config.SaveConfigToUserDir(configToSave, role)
 
 	// Get the path for logging purposes
-	roleDataDir, err := config.GetDataDir(role)
-	if err != nil {
-		log.Printf("Warning: Could not determine role-specific data directory: %v", err)
-	} else {
+	roleDataDir := resolveRoleDataDir(role)
+	if roleDataDir != "" {
 		roleSpecificFilename := fmt.Sprintf("%s_config.json", strings.ToLower(role.String()))
 		configPath := filepath.Join(roleDataDir, roleSpecificFilename)
 		fmt.Printf("Configuration updated and saved to %s\n", configPath)
@@ -1304,8 +1326,8 @@ WantedBy=multi-user.target
 	if os.Geteuid() != 0 {
 		// Not running as root, create a service file template for manual installation
 		// Get the role-specific data directory
-		dataDir, err := config.GetDataDir(role)
-		if err != nil {
+		dataDir := resolveRoleDataDir(role)
+		if dataDir == "" {
 			// Fallback to home directory if we can't get the role data dir
 			homeDir, err := os.UserHomeDir()
 			if err != nil {
@@ -1426,8 +1448,8 @@ func configureWindowsService(configPath string, cfg *config.Config, role config.
 	if err != nil || !isAdmin {
 		// Create a batch file for manual installation
 		// Get the role-specific data directory
-		dataDir, err := config.GetDataDir(role)
-		if err != nil {
+		dataDir := resolveRoleDataDir(role)
+		if dataDir == "" {
 			// Fallback to AppData directory if we can't get the role data dir
 			appDataDir, err := os.UserHomeDir()
 			if err != nil {
@@ -1586,8 +1608,8 @@ func configureMacOSService(configPath string, cfg *config.Config, role config.Ro
 	if os.Geteuid() != 0 {
 		// Not running as root, create a plist file template for manual installation
 		// Get the role-specific data directory
-		dataDir, err := config.GetDataDir(role)
-		if err != nil {
+		dataDir := resolveRoleDataDir(role)
+		if dataDir == "" {
 			// Fallback to home directory if we can't get the role data dir
 			homeDir, err := os.UserHomeDir()
 			if err != nil {

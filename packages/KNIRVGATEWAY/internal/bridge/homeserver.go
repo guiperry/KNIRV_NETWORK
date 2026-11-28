@@ -183,7 +183,7 @@ func (h *Homeserver) Start(ctx context.Context) error {
 	// Detach from the gateway's process group so a Ctrl-C to the gateway
 	// doesn't race Tuwunel's own SIGTERM handling before Stop() sends it
 	// deliberately.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = newProcessGroupAttr()
 
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start tuwunel: %w", err)
@@ -210,6 +210,9 @@ func (h *Homeserver) pidFilePath() string {
 	return filepath.Join(h.cfg.DataDir, "tuwunel.pid")
 }
 
+// orphanLiveness is orphanAlive, held in a variable so a test can make the liveness check refuse.
+var orphanLiveness = orphanAlive
+
 // killStaleProcess reaps an orphaned Tuwunel process left behind by an
 // unclean previous shutdown, identified by pidFilePath. Best-effort: a
 // missing or stale PID file, or a PID that's already gone, is not an error —
@@ -227,21 +230,21 @@ func (h *Homeserver) killStaleProcess() {
 	if err != nil {
 		return
 	}
-	// On Unix, FindProcess always succeeds; signal 0 is the real liveness
-	// check (no-op if alive, ESRCH if not).
-	if process.Signal(syscall.Signal(0)) != nil {
+	alive, err := orphanLiveness(process)
+	if err != nil {
+		// No reliable liveness check on this platform. Refuse rather than judge the
+		// orphan dead: keep the pid file so the process is still recorded, and do not signal it.
+		h.logger.Error("Cannot check for an orphaned Tuwunel process on this platform; leaving its pid file in place",
+			zap.Int("pid", pid), zap.Error(err))
+		return
+	}
+	if !alive {
 		_ = os.Remove(h.pidFilePath())
 		return
 	}
 	h.logger.Warn("Found orphaned Tuwunel process from an unclean previous shutdown — terminating it",
 		zap.Int("pid", pid))
-	_ = process.Signal(syscall.SIGTERM)
-	for i := 0; i < 50; i++ { // up to ~5s
-		if process.Signal(syscall.Signal(0)) != nil {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	stopOrphan(process)
 	_ = process.Kill()
 	_ = os.Remove(h.pidFilePath())
 }

@@ -125,7 +125,11 @@ func TestBrokenWriteReportsDegradedInStatus(t *testing.T) {
 func TestGetStatusWithNilLedgerReportsUnbrokenWithoutPanic(t *testing.T) {
 	cfg, _ := testOracleConfig(t)
 	o := startOracle(t, cfg)
-	o.ledger.Close()
+	// Stop cancels and drains the replication loop before the ledger is
+	// dropped, so no tick can reach the nil ledger afterwards.
+	if err := o.Stop(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
 	o.ledger = nil
 	status := o.GetStatus()
 	if got := status["ledger_broken"]; got != false {

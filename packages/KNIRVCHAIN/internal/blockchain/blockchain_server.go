@@ -32,6 +32,12 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// notFoundHandler answers 404 for every request. Placeholder servers install it so
+// that a nil Handler (which serves http.DefaultServeMux) can never reach a listener.
+var notFoundHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	http.NotFound(w, r)
+})
+
 type BlockchainServer struct {
 	port               uint64
 	socketPath         string
@@ -46,6 +52,10 @@ type BlockchainServer struct {
 	validationProofMu  sync.Mutex
 	checkpointStatusMu sync.RWMutex
 	checkpointStatus   func() interface{}
+	// serverMu guards server and prepared. Prepare installs the real server and sets
+	// prepared under it; StartListenAndServe reads both under it.
+	serverMu sync.Mutex
+	prepared bool
 }
 
 func (bcs *BlockchainServer) SetCheckpointStatusProvider(provider func() interface{}) {
@@ -69,14 +79,18 @@ func (bcs *BlockchainServer) handleCheckpointStatus(w http.ResponseWriter, _ *ht
 
 // SetListenAddr overrides the HTTP server address after Prepare.
 func (bcs *BlockchainServer) SetListenAddr(addr string) {
+	bcs.serverMu.Lock()
+	defer bcs.serverMu.Unlock()
 	if bcs.server == nil {
-		bcs.server = &http.Server{}
+		bcs.server = &http.Server{Handler: notFoundHandler}
 	}
 	bcs.server.Addr = addr
 }
 
 // ListenAddr returns the current HTTP server address.
 func (bcs *BlockchainServer) ListenAddr() string {
+	bcs.serverMu.Lock()
+	defer bcs.serverMu.Unlock()
 	if bcs.server == nil {
 		return ""
 	}
@@ -198,8 +212,15 @@ func cleanupExpiredRegistrations() {
 func (bcs *BlockchainServer) Stop(ctx context.Context) error {
 	var err error
 
+	// Copy the server pointer under serverMu and reset prepared, so a Start after
+	// Stop is refused until Prepare runs again. serverMu is released before Shutdown.
+	bcs.serverMu.Lock()
+	srv := bcs.server
+	bcs.prepared = false
+	bcs.serverMu.Unlock()
+
 	// Shutdown HTTP server if running
-	if bcs.server != nil {
+	if srv != nil {
 		log.Println("Shutting down HTTP server...")
 
 		// Create a done channel to track HTTP server shutdown completion
@@ -211,7 +232,7 @@ func (bcs *BlockchainServer) Stop(ctx context.Context) error {
 			// deferred first, so it runs last and stops the panic.
 			defer safego.Recover("blockchain.httpShutdown")
 			defer close(httpShutdownDone)
-			if shutdownErr := bcs.server.Shutdown(ctx); shutdownErr != nil {
+			if shutdownErr := srv.Shutdown(ctx); shutdownErr != nil {
 				err = fmt.Errorf("HTTP server shutdown error: %w", shutdownErr)
 				log.Printf("Error during HTTP server shutdown: %v", shutdownErr)
 			} else {
@@ -322,9 +343,10 @@ func NewBlockchainServer(port uint64, socketPath string, blockchain *BlockchainS
 		socketPath:       socketPath,
 		BlockchainPtr:    blockchain,
 		db:               db,
-		discoveryManager: discoveryMgr,   // Store the passed-in manager
-		p2pPort:          p2pPort,        // Store the correct P2P port
-		server:           &http.Server{}, // Initialize empty server to prevent nil dereference
+		discoveryManager: discoveryMgr, // Store the passed-in manager
+		p2pPort:          p2pPort,      // Store the correct P2P port
+		// Placeholder until Prepare: 404 for everything, never DefaultServeMux.
+		server: &http.Server{Handler: notFoundHandler},
 	}
 }
 
@@ -448,7 +470,7 @@ func (bcs *BlockchainServer) Prepare() (uint64, error) {
 
 		if actualPort != bcs.port {
 			log.Printf("Chain %s: HTTP server will use port %d instead of configured port %d", bcs.BlockchainPtr.ChainID, actualPort, bcs.port)
-			bcs.port = actualPort
+			// bcs.port is written under serverMu in the install block below.
 			// SetServerPort(actualPort) // Avoid global SetServerPort if possible, rely on returned port.
 		}
 	}
@@ -465,6 +487,8 @@ func (bcs *BlockchainServer) Prepare() (uint64, error) {
 		}
 	}
 
+	bcs.serverMu.Lock()
+	bcs.port = actualPort
 	bcs.server = &http.Server{
 		// Listen on localhost only if NGINX (or our Go reverse proxy) is the public entry point
 		// We'll need a way to know if the reverse proxy is active.
@@ -475,6 +499,8 @@ func (bcs *BlockchainServer) Prepare() (uint64, error) {
 		// Addr:    ":" + strconv.Itoa(int(actualPort)), // This will be set by the caller
 		Handler: corsMiddleware(mux), // Wrap the mux with CORS middleware
 	}
+	bcs.prepared = true
+	bcs.serverMu.Unlock()
 	if bcs.socketPath != "" {
 		log.Printf("BlockchainServer for chain %s prepared for socket %s", bcs.BlockchainPtr.ChainID, bcs.socketPath)
 	} else {
@@ -638,14 +664,27 @@ func (bcs *BlockchainServer) handleInternalDBIDExists(w http.ResponseWriter, r *
 
 // StartListenAndServe starts the HTTP server. Call after Prepare().
 func (bcs *BlockchainServer) StartListenAndServe() error {
-	if bcs.server == nil {
-		return fmt.Errorf("server not prepared, call Prepare() first for chain %s", bcs.BlockchainPtr.ChainID)
+	// Refuse to listen until Prepare has installed the real mux. Checked before any
+	// socket or port is touched, so a refused start leaves the path and the port alone.
+	// The guarded state this start needs is copied under serverMu; the rest of the
+	// function uses only the copies. serverMu is never held across Listen, Serve or Shutdown.
+	bcs.serverMu.Lock()
+	srv, prepared, port := bcs.server, bcs.prepared, bcs.port
+	if srv == nil || !prepared {
+		bcs.serverMu.Unlock()
+		return fmt.Errorf("server not prepared, call Prepare() first (port %d)", port)
 	}
 
 	// Set up server timeouts to ensure it can shut down gracefully
-	bcs.server.ReadTimeout = 10 * time.Second
-	bcs.server.WriteTimeout = 30 * time.Second
-	bcs.server.IdleTimeout = 120 * time.Second
+	srv.ReadTimeout = 10 * time.Second
+	srv.WriteTimeout = 30 * time.Second
+	srv.IdleTimeout = 120 * time.Second
+	// If Addr wasn't set during Prepare (e.g. if we change logic), set it now.
+	if bcs.socketPath == "" && srv.Addr == "" {
+		srv.Addr = ":" + strconv.Itoa(int(port)) // Default if not overridden
+	}
+	addr := srv.Addr
+	bcs.serverMu.Unlock()
 
 	var listener net.Listener
 	var err error
@@ -666,19 +705,15 @@ func (bcs *BlockchainServer) StartListenAndServe() error {
 		}
 		log.Printf("Starting HTTP server listener for chain %s on socket: %s", bcs.BlockchainPtr.ChainID, bcs.socketPath)
 	} else {
-		// If Addr wasn't set during Prepare (e.g. if we change logic), set it now.
-		if bcs.server.Addr == "" {
-			bcs.server.Addr = ":" + strconv.Itoa(int(bcs.port)) // Default if not overridden
-		}
-		log.Printf("Starting HTTP server listener for chain %s on port: %d", bcs.BlockchainPtr.ChainID, bcs.port)
-		listener, err = net.Listen("tcp", bcs.server.Addr)
+		log.Printf("Starting HTTP server listener for chain %s on port: %d", bcs.BlockchainPtr.ChainID, port)
+		listener, err = net.Listen("tcp", addr)
 		if err != nil {
 			return fmt.Errorf("failed to listen: %w", err)
 		}
 	}
 
 	// Start the server
-	err = bcs.server.Serve(listener)
+	err = srv.Serve(listener)
 
 	// Check for errors other than server closed
 	if err != nil && err != http.ErrServerClosed {

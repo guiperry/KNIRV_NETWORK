@@ -2,6 +2,8 @@ package vlmserver
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -44,11 +46,12 @@ var commonCMakeArgs = []string{
 
 // BuildSpec is one llama-server build, chosen from the host.
 type BuildSpec struct {
-	Variant   string   // directory name under <data>/vlm/bin: cuda-sm86, cpu-native, cpu-generic
+	Variant   string   // directory name under <data>/vlm/bin: cuda-sm86, cpu-*, cpu-generic
 	CMakeArgs []string // flags beyond the common set
 	CUDA      bool
 	CUDAHome  string // nvcc's installation directory when CUDA is set
 	Reason    string
+	CPUFlags  []string
 }
 
 // cudaGlob locates CUDA toolkit installs (a variable so tests can point it elsewhere).
@@ -146,30 +149,80 @@ func ChooseBuild(h Host, nvcc string) BuildSpec {
 // Passing an empty nvcc to ChooseBuild does not mean CPU-only, because that function
 // must still be able to reuse a prebuilt CUDA variant on a runtime-only host.
 func ChooseCPU(h Host) BuildSpec {
-	if h.HasAVX2 {
+	if len(h.CPUFlags) == 0 {
+		if h.HasAVX2 {
+			return BuildSpec{
+				Variant:   "cpu-native",
+				CMakeArgs: []string{"-DGGML_NATIVE=ON"},
+				Reason:    "CPU with AVX2 (no flag detail detected)",
+			}
+		}
+		// Generic CPU: no SIMD flags beyond the x86-64 baseline, so the binary runs on any
+		// host of this architecture.
 		return BuildSpec{
-			Variant:   "cpu-native",
-			CMakeArgs: []string{"-DGGML_NATIVE=ON"},
-			Reason:    "CPU with AVX2",
+			Variant:   "cpu-generic",
+			CMakeArgs: []string{"-DGGML_NATIVE=OFF", "-DGGML_AVX=OFF", "-DGGML_AVX2=OFF", "-DGGML_FMA=OFF", "-DGGML_F16C=OFF", "-DGGML_BMI2=OFF"},
+			Reason:    "CPU without AVX2 (or not detected)",
 		}
 	}
-	// Generic CPU: no SIMD flags beyond the x86-64 baseline, so the binary runs on any
-	// host of this architecture.
+	args := []string{"-DGGML_NATIVE=OFF"}
+	for _, flag := range supportedCPUFlags {
+		state := "OFF"
+		if hasCPUFlag(h.CPUFlags, flag) {
+			state = "ON"
+		}
+		args = append(args, "-DGGML_"+strings.ToUpper(flag)+"="+state)
+	}
 	return BuildSpec{
-		Variant:   "cpu-generic",
-		CMakeArgs: []string{"-DGGML_NATIVE=OFF", "-DGGML_AVX=OFF", "-DGGML_AVX2=OFF", "-DGGML_FMA=OFF", "-DGGML_F16C=OFF", "-DGGML_BMI2=OFF"},
-		Reason:    "CPU without AVX2 (or not detected)",
+		Variant:   "cpu-" + strings.Join(h.CPUFlags, "-"),
+		CMakeArgs: args,
+		CPUFlags:  append([]string(nil), h.CPUFlags...),
+		Reason:    "CPU with detected flags " + strings.Join(h.CPUFlags, ","),
 	}
 }
 
 // buildRecord is written beside a finished build. A build is reused only while the
 // commit, the variant and the flags match it.
 type buildRecord struct {
-	Variant   string   `json:"variant"`
-	Commit    string   `json:"commit"`
-	CMakeArgs []string `json:"cmake_args"`
-	Recipe    string   `json:"recipe"`
-	BuiltAt   string   `json:"built_at"`
+	Variant        string   `json:"variant"`
+	Commit         string   `json:"commit"`
+	CMakeArgs      []string `json:"cmake_args"`
+	Recipe         string   `json:"recipe"`
+	CacheKey       string   `json:"cache_key"`
+	ArtifactSHA256 string   `json:"artifact_sha256"`
+	BuiltAt        string   `json:"built_at"`
+}
+
+// ReprovisionOptions describes an explicit, operator-invoked artifact build. It is
+// deliberately not used by normal startup.
+type ReprovisionOptions struct {
+	Spec BuildSpec
+	Logf func(string, ...any)
+}
+
+// CacheKey identifies an install-time artifact. It deliberately includes every
+// host-dependent input so a normal start can only reuse, never rebuild, it.
+func CacheKey(spec BuildSpec) string {
+	toolkit := "none"
+	if spec.CUDAHome != "" {
+		toolkit = filepath.Base(spec.CUDAHome)
+	}
+	parts := []string{LlamaCppCommit, toolkit, spec.Variant, strings.Join(spec.CMakeArgs, ",")}
+	// A spec without detected flags keeps the pre-upgrade key byte-for-byte, so an
+	// artifact built before CPUFlags existed is still recognised by hasBuild.
+	if len(spec.CPUFlags) > 0 {
+		parts = append(parts, strings.Join(spec.CPUFlags, ","))
+	}
+	return strings.Join(append(parts, buildRecipe), "|")
+}
+
+func artifactDigest(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:]), nil
 }
 
 // BinDirFor is where a variant's build lives.
@@ -191,7 +244,8 @@ func hasBuild(dataDir string, spec BuildSpec) bool {
 	if json.Unmarshal(b, &rec) != nil {
 		return false
 	}
-	return rec.Commit == LlamaCppCommit && rec.Variant == spec.Variant && rec.Recipe == buildRecipe && equalArgs(rec.CMakeArgs, spec.CMakeArgs)
+	digest, err := artifactDigest(filepath.Join(dir, "llama-server"))
+	return err == nil && rec.Commit == LlamaCppCommit && rec.Variant == spec.Variant && rec.Recipe == buildRecipe && rec.CacheKey == CacheKey(spec) && rec.ArtifactSHA256 == digest && equalArgs(rec.CMakeArgs, spec.CMakeArgs)
 }
 
 func equalArgs(a, b []string) bool {
@@ -206,9 +260,8 @@ func equalArgs(a, b []string) bool {
 	return true
 }
 
-// EnsureBuild returns the directory holding llama-server for spec, building it first when
-// no matching build exists. The build runs in the background-capable context; it is not
-// fatal to the caller, which may fall back to another variant.
+// EnsureBuild returns a verified install-time artifact. Normal startup never clones,
+// configures, compiles, or downloads llama.cpp/CUDA dependencies.
 func EnsureBuild(ctx context.Context, dataDir string, spec BuildSpec, logf func(string, ...any)) (string, error) {
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -216,28 +269,49 @@ func EnsureBuild(ctx context.Context, dataDir string, spec BuildSpec, logf func(
 	if hasBuild(dataDir, spec) {
 		return BinDirFor(dataDir, spec), nil
 	}
-	if err := requireTools(spec); err != nil {
+	return "", &ArtifactMissingError{Variants: []string{spec.Variant}, CacheKeys: []string{CacheKey(spec)}}
+}
+
+// ReprovisionLlama builds a verified llama-server artifact only when an operator calls
+// it explicitly. The record is corruption detection only: it is unsigned and shares
+// the data directory with the executable, so it is not a defense against a writer of
+// that directory. The check/exec TOCTOU is accepted pending a separately designed,
+// SDK-canonical signed record.
+func ReprovisionLlama(ctx context.Context, dataDir string, opts ReprovisionOptions) (string, error) {
+	spec, logf := opts.Spec, opts.Logf
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	// Explicit provisioning is the sole state repair path, including when a
+	// verified artifact already exists.
+	prior, priorErr := readProvisioningState(dataDir)
+	if priorErr != nil {
+		prior = ProvisioningState{}
+	}
+	if err := Reprovision(dataDir); err != nil {
 		return "", err
+	}
+	fail := func(err error) (string, error) {
+		if _, stateErr := recordProvisionFailure(dataDir, CacheKey(spec), time.Now(), err, 10*time.Second, 5*time.Minute, prior); stateErr != nil {
+			return "", fmt.Errorf("%w (record provisioning failure: %v)", err, stateErr)
+		}
+		return "", err
+	}
+	if hasBuild(dataDir, spec) {
+		return BinDirFor(dataDir, spec), nil
+	}
+	if err := requireTools(spec); err != nil {
+		return fail(err)
 	}
 	srcDir := filepath.Join(dataDir, "src", "llama.cpp")
 	if err := ensureSource(ctx, srcDir, logf); err != nil {
-		return "", err
+		return fail(err)
 	}
 	buildDir := filepath.Join(srcDir, "build-"+spec.Variant)
-	// Configure from scratch: a cache from an earlier attempt can pin the wrong compiler.
 	if err := os.RemoveAll(buildDir); err != nil {
 		return "", err
 	}
-	jobs := buildJobs(spec)
-
-	configure := append([]string{"-S", srcDir, "-B", buildDir}, commonCMakeArgs...)
-	configure = append(configure, spec.CMakeArgs...)
-	if spec.CUDA {
-		// Name the compiler and toolkit explicitly, so CMake cannot pick up another nvcc.
-		configure = append(configure,
-			"-DCMAKE_CUDA_COMPILER="+filepath.Join(spec.CUDAHome, "bin", "nvcc"),
-			"-DCUDAToolkit_ROOT="+spec.CUDAHome)
-	}
+	configure := cmakeConfigureArgs(srcDir, buildDir, spec)
 	env := os.Environ()
 	if spec.CUDA {
 		nvcc := filepath.Join(spec.CUDAHome, "bin", "nvcc")
@@ -246,19 +320,17 @@ func EnsureBuild(ctx context.Context, dataDir string, spec BuildSpec, logf func(
 		env = withEnv(env, "PATH", filepath.Join(spec.CUDAHome, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
 	logf("[vlm] building llama-server (%s): %s", spec.Variant, spec.Reason)
-	if err := runCmd(ctx, env, logf, "cmake", configure...); err != nil {
-		return "", fmt.Errorf("cmake configure: %w", err)
+	if err := commandRunner(ctx, env, logf, "cmake", configure...); err != nil {
+		return fail(fmt.Errorf("cmake configure: %w", err))
 	}
-	if err := runCmd(ctx, env, logf, "cmake", "--build", buildDir, "--config", "Release", "-j", fmt.Sprint(jobs), "--target", "llama-server"); err != nil {
-		return "", fmt.Errorf("cmake build: %w", err)
+	if err := commandRunner(ctx, env, logf, "cmake", "--build", buildDir, "--config", "Release", "-j", fmt.Sprint(buildJobs(spec)), "--target", "llama-server"); err != nil {
+		return fail(fmt.Errorf("cmake build: %w", err))
 	}
-
-	// Copy the executable and every shared library beside it, so its rpath still resolves.
 	out := BinDirFor(dataDir, spec)
 	if err := os.RemoveAll(out); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(out, 0o755); err != nil {
+	if err := os.MkdirAll(out, 0o700); err != nil {
 		return "", err
 	}
 	bins, _ := filepath.Glob(filepath.Join(buildDir, "bin", "*"))
@@ -271,13 +343,28 @@ func EnsureBuild(ctx context.Context, dataDir string, spec BuildSpec, logf func(
 			return "", err
 		}
 	}
-	rec := buildRecord{Variant: spec.Variant, Commit: LlamaCppCommit, CMakeArgs: spec.CMakeArgs, Recipe: buildRecipe, BuiltAt: time.Now().UTC().Format(time.RFC3339)}
-	b, _ := json.Marshal(rec)
-	if err := os.WriteFile(filepath.Join(out, "knirv-build.json"), b, 0o644); err != nil {
+	digest, err := artifactDigest(filepath.Join(out, "llama-server"))
+	if err != nil {
+		return "", fmt.Errorf("built llama-server: %w", err)
+	}
+	b, err := json.Marshal(buildRecord{Variant: spec.Variant, Commit: LlamaCppCommit, CMakeArgs: spec.CMakeArgs, Recipe: buildRecipe, CacheKey: CacheKey(spec), ArtifactSHA256: digest, BuiltAt: time.Now().UTC().Format(time.RFC3339)})
+	if err != nil {
 		return "", err
 	}
-	logf("[vlm] llama-server built into %s", out)
+	if err := writeAtomic(filepath.Join(out, "knirv-build.json"), b, 0o600); err != nil {
+		return "", err
+	}
+	logf("[vlm] llama-server provisioned into %s", out)
 	return out, nil
+}
+
+func cmakeConfigureArgs(srcDir, buildDir string, spec BuildSpec) []string {
+	configure := append([]string{"-S", srcDir, "-B", buildDir}, commonCMakeArgs...)
+	configure = append(configure, spec.CMakeArgs...)
+	if spec.CUDA {
+		configure = append(configure, "-DCMAKE_CUDA_COMPILER="+filepath.Join(spec.CUDAHome, "bin", "nvcc"), "-DCUDAToolkit_ROOT="+spec.CUDAHome)
+	}
+	return configure
 }
 
 // buildJobs bounds CUDA compilation on desktop hosts. nvcc and the C++ compiler
@@ -331,7 +418,7 @@ func requireTools(spec BuildSpec) error {
 // ensureSource clones the pinned llama.cpp commit into srcDir, or does nothing when it is
 // already there at that commit.
 func ensureSource(ctx context.Context, srcDir string, logf func(string, ...any)) error {
-	if out, err := exec.Command("git", "-C", srcDir, "rev-parse", "HEAD").Output(); err == nil &&
+	if out, err := commandOutputRunner(ctx, os.Environ(), "git", "-C", srcDir, "rev-parse", "HEAD"); err == nil &&
 		strings.TrimSpace(string(out)) == LlamaCppCommit {
 		return nil
 	}
@@ -346,7 +433,7 @@ func ensureSource(ctx context.Context, srcDir string, logf func(string, ...any))
 		{"-C", srcDir, "checkout", "-q", "FETCH_HEAD"},
 	}
 	for _, args := range steps {
-		if err := runCmd(ctx, os.Environ(), nil, "git", args...); err != nil {
+		if err := commandRunner(ctx, os.Environ(), nil, "git", args...); err != nil {
 			// A remote already added on an earlier attempt is not an error.
 			if args[2] == "remote" {
 				continue
@@ -355,6 +442,15 @@ func ensureSource(ctx context.Context, srcDir string, logf func(string, ...any))
 		}
 	}
 	return nil
+}
+
+var commandRunner = runCmd
+var commandOutputRunner = runCmdOutput
+
+func runCmdOutput(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = env
+	return cmd.Output()
 }
 
 // runCmd runs a command and streams its output to logf (when set) and to the log file.

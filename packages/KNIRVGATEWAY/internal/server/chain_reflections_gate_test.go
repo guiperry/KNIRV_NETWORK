@@ -152,7 +152,7 @@ func TestChainReflectionsPrivilegedProxiedUnchanged(t *testing.T) {
 
 	secret := randomHex(t)
 	t.Setenv("KNIRV_JWT_SECRET", secret)
-	claims := jwt.MapClaims{"role": "admin", "exp": time.Now().Add(time.Hour).Unix()}
+	claims := jwt.MapClaims{"role": "admin", "sub": "test-admin", "exp": time.Now().Add(time.Hour).Unix()}
 	bearer := "Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, claims)
 	resp, body = doDevs(t, ts, http.MethodGet, "/api/chain/reflections", map[string]string{"Authorization": bearer})
 	if resp.StatusCode != http.StatusOK || body != reflTestBody {

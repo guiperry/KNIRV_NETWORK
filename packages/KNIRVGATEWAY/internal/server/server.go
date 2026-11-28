@@ -20,7 +20,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/ipfs/go-cid"
@@ -566,9 +565,9 @@ func (s *Server) setupRoutes() error {
 		if s.config.InternalAuthToken == "" {
 			s.logger.Warn("KNIRV_INTERNAL_AUTH_TOKEN is unset: admin-gated /api/chain/poaud management routes are forwarded without the internal token and KNIRVCHAIN will answer 503")
 		}
-		r.PathPrefix("/api/chain/").MatcherFunc(isChainPoAuDGated).Handler(requireAdminJWT(withChainInternalToken(s.config.InternalAuthToken, http.StripPrefix("/api/chain", chainProxy).ServeHTTP)))
+		r.PathPrefix("/api/chain/").MatcherFunc(isChainPoAuDGated).Handler(auditChainAdminWrite(s.logger, requireAdminJWT, withChainInternalToken(s.config.InternalAuthToken, http.StripPrefix("/api/chain", chainProxy).ServeHTTP)))
 		// State-changing KNIRVCHAIN routes with no legitimate gateway caller: admin JWT only.
-		r.PathPrefix("/api/chain/").MatcherFunc(isChainStateChangingGated).Handler(requireAdminJWT(withChainInternalToken(s.config.InternalAuthToken, http.StripPrefix("/api/chain", chainProxy).ServeHTTP)))
+		r.PathPrefix("/api/chain/").MatcherFunc(isChainStateChangingGated).Handler(auditChainAdminWrite(s.logger, requireAdminJWT, withChainInternalToken(s.config.InternalAuthToken, http.StripPrefix("/api/chain", chainProxy).ServeHTTP)))
 		// GET /api/chain/info carries the chain's libp2p peer ID and multiaddrs. Privileged
 		// callers get the body unchanged; everyone else gets the allowlisted fields only.
 		r.PathPrefix("/api/chain/").MatcherFunc(isChainInfoRequest).Handler(withGatedCacheHeaders(chainInfoFilter(http.StripPrefix("/api/chain", chainProxy), s.config.InternalAuthToken)))
@@ -584,10 +583,12 @@ func (s *Server) setupRoutes() error {
 		// KNIRVCHAIN's /internal/* routes (dht, db, p2p received-block/tx, chain sync)
 		// have no credential check and are for node-local and peer traffic only.
 		// Answer 404 for every spelling of them before the prefix proxy below sees them.
-		r.PathPrefix("/api/chain/").MatcherFunc(isChainInternalRequest).HandlerFunc(http.NotFound)
+		// Each blocked attempt writes one chain_admin_audit line (outcome denied_blocked).
+		r.PathPrefix("/api/chain/").MatcherFunc(isChainInternalRequest).Handler(auditChainBlocked(s.logger))
 		// Routes that must never be reachable through the passthrough (the public
 		// event-bundle mint has its own session-authorised route; the faucet is test-only).
-		r.PathPrefix("/api/chain/").MatcherFunc(isChainBlockedRequest).HandlerFunc(http.NotFound)
+		// Answered 404 with one denied_blocked audit line; the chain is never called.
+		r.PathPrefix("/api/chain/").MatcherFunc(isChainBlockedRequest).Handler(auditChainBlocked(s.logger))
 		r.PathPrefix("/api/chain/").Handler(http.StripPrefix("/api/chain", chainProxy))
 
 		// Flat /chain/* redirect → /api/chain/* (Phase 2)
@@ -1898,10 +1899,8 @@ func (s *Server) handleNetworkMonitorServices(w http.ResponseWriter, r *http.Req
 func (s *Server) handleNetworkMonitorMetrics(w http.ResponseWriter, r *http.Request) {
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
-	var disk syscall.Statfs_t
 	diskData := map[string]interface{}{}
-	if err := syscall.Statfs(".", &disk); err == nil {
-		total, available := disk.Blocks*uint64(disk.Bsize), disk.Bavail*uint64(disk.Bsize)
+	if total, available, ok := diskUsage("."); ok {
 		diskData = map[string]interface{}{"total_bytes": total, "used_bytes": total - available, "available_bytes": available}
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -2416,11 +2415,16 @@ func (s *Server) handleCacheStatus(w http.ResponseWriter, r *http.Request) {
 // KNIRVCHAIN's /internal/* routes after the prefix is stripped. r.URL.Path is
 // already percent-decoded, so encoded spellings are covered. The remainder is
 // cleaned the way the chain's own mux cleans it, so dot segments and doubled
-// slashes resolve to the same answer. The match is case-insensitive.
+// slashes resolve to the same answer. The match is case-insensitive. A ";..."
+// suffix on a segment is dropped the same way the write gate key drops it, so
+// "/;x/internal/dht/x" matches. With no ';' in the path the gate key is exactly the
+// cleaned path, so the cheaper form is used and nothing new is allocated.
 func isChainInternalRequest(r *http.Request, _ *mux.RouteMatch) bool {
-	rest := strings.TrimPrefix(r.URL.Path, "/api/chain")
-	cleaned := path.Clean("/" + rest)
-	first := strings.SplitN(strings.TrimPrefix(strings.ToLower(cleaned), "/"), "/", 2)[0]
+	key := chainSubpathNormalised(r)
+	if strings.IndexByte(r.URL.Path, ';') >= 0 {
+		key = chainWriteGateKey(r)
+	}
+	first := strings.SplitN(strings.TrimPrefix(key, "/"), "/", 2)[0]
 	return first == "internal"
 }
 
@@ -2437,7 +2441,7 @@ var chainPoAuDGatedPaths = map[string]bool{
 // gated PoAuD routes, for any method and any spelling that normalises to it.
 // GET /poaud/status and GET /poaud/network-authors stay open.
 func isChainPoAuDGated(r *http.Request, _ *mux.RouteMatch) bool {
-	return chainPoAuDGatedPaths[chainSubpathNormalised(r)]
+	return chainPoAuDGatedPaths[chainWriteGateKey(r)]
 }
 
 // withChainInternalToken puts the gateway's internal token into the request
@@ -2456,15 +2460,20 @@ func withChainInternalToken(token string, next http.HandlerFunc) http.HandlerFun
 // chainBlockedPaths are KNIRVCHAIN routes that the public /api/chain/ passthrough
 // must not carry, as normalised /api/... paths. The gateway's session-authorised
 // /api/v1/event-bundles/mint route is the only public event-bundle mint entry.
+// /add_reflection is blocked because the chain only checks its internal token when
+// the chain's own token is configured, and no gateway caller uses it. Its chain path
+// is /add_reflection, not /api/..., so it is keyed on the chain-relative form.
 var chainBlockedPaths = map[string]bool{
 	"/api/v1/event-bundles/mint": true,
 	"/test/faucet":               true,
+	"/add_reflection":            true,
 }
 
 // isChainBlockedRequest reports whether an /api/chain/* request targets a route in
-// chainBlockedPaths, for any spelling that normalises to it. Answer 404, never proxy.
+// chainBlockedPaths, for any spelling that normalises to it (including a ";..." suffix,
+// as the write gate key does). Answer 404, never proxy.
 func isChainBlockedRequest(r *http.Request, _ *mux.RouteMatch) bool {
-	return chainBlockedPaths[chainSubpathNormalised(r)]
+	return chainBlockedPaths[chainWriteGateKey(r)]
 }
 
 // chainAdminWriteExact and chainAdminWritePrefixes are state-changing KNIRVCHAIN
@@ -2472,14 +2481,14 @@ func isChainBlockedRequest(r *http.Request, _ *mux.RouteMatch) bool {
 // method except GET, HEAD and OPTIONS is admin-gated on the normalised path. Reads
 // stay open: the arena reads /mcp/capability/list and /get through the gateway.
 var chainAdminWriteExact = map[string]bool{
-	"/validation-proofs/mint":   true,
-	"/ulora-bundles/mint":       true,
-	"/badge-credentials/mint":   true,
-	"/badge-credentials/revoke": true,
-	"/p2p/connect":              true,
-	"/nft/upload":               true,
-	"/nft/attach-capability":    true,
-	"/agent/capability/invoke":  true,
+	"/api/v1/validation-proofs/mint":   true,
+	"/api/v1/ulora-bundles/mint":       true,
+	"/api/v1/badge-credentials/mint":   true,
+	"/api/v1/badge-credentials/revoke": true,
+	"/p2p/connect":                     true,
+	"/nft/upload":                      true,
+	"/nft/attach-capability":           true,
+	"/agent/capability/invoke":         true,
 }
 
 var chainAdminWritePrefixes = []string{"/mcp/capability", "/agent/resource-capability"}
@@ -2491,7 +2500,7 @@ func isChainStateChangingGated(r *http.Request, _ *mux.RouteMatch) bool {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return false
 	}
-	p := chainSubpathNormalised(r)
+	p := chainWriteGateKey(r)
 	if chainAdminWriteExact[p] {
 		return true
 	}
@@ -2510,6 +2519,23 @@ func isChainStateChangingGated(r *http.Request, _ *mux.RouteMatch) bool {
 func chainSubpathNormalised(r *http.Request) string {
 	rest := strings.TrimPrefix(r.URL.Path, "/api/chain")
 	return strings.ToLower(path.Clean("/" + rest))
+}
+
+// chainWriteGateKey is the key the admin gate tables are matched on. It is
+// chainSubpathNormalised with any ";..." suffix dropped from each segment, so
+// "/validation-proofs/mint;x" is gated like "/validation-proofs/mint" instead of
+// slipping past the table to the chain. Only the state-changing gate and the
+// PoAuD gate use it; the read-only matchers keep chainSubpathNormalised.
+func chainWriteGateKey(r *http.Request) string {
+	segs := strings.Split(chainSubpathNormalised(r), "/")
+	for i, s := range segs {
+		if j := strings.IndexByte(s, ';'); j >= 0 {
+			segs[i] = s[:j]
+		}
+	}
+	// Stripping ';' can leave an empty trailing segment ("/mint/;x" -> "/mint/").
+	// Clean again so the key has no trailing slash or empty segment.
+	return path.Clean(strings.Join(segs, "/"))
 }
 
 // Chain P2P proxy handlers

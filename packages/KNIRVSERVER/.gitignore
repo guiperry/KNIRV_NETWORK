@@ -50,6 +50,7 @@ server.log
 
 
 docs/*
+!docs/upgrade_vlm_artifacts.md
 
 */tests/testdata/
 */tests/fixtures/

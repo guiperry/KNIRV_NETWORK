@@ -3,7 +3,7 @@
 # Core configuration
 mode: headless
 environment: development
-chain_id: knirv-server-devnet
+chain_id: knirv-1
 node_role: dve-manager
 testnet: false
 
@@ -70,7 +70,7 @@ roles:
 
 # Network Configuration
 network:
-  chain_id: "knirv-server-devnet"
+  chain_id: "knirv-1"
   p2p_port: 4001
   discovery_enabled: true
 

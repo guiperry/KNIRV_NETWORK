@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -21,10 +22,20 @@ import (
 )
 
 var (
-	socketPath       = flag.String("socket", "/var/run/knirv/oracle.sock", "Unix socket path (public listener, proxied by KNIRVGATEWAY)")
-	internalSocket   = flag.String("internal-socket", "/var/run/knirv/oracle-internal.sock", "Internal unix socket path (internal-only routes such as verifiers/register)")
-	dataDir          = flag.String("data-dir", "", "Oracle data directory")
-	configFile       = flag.String("config", "", "Config file path")
+	socketPath     = flag.String("socket", oracleLegacyPublicSocket, "Unix socket path (public listener, proxied by KNIRVGATEWAY)")
+	internalSocket = flag.String("internal-socket", oracleLegacyInternalSocket, "Internal unix socket path (internal-only routes such as verifiers/register)")
+	dataDir        = flag.String("data-dir", "", "Oracle data directory")
+	configFile     = flag.String("config", "", "Config file path")
+)
+
+const (
+	oracleLegacyPublicSocket   = "/var/run/knirv/oracle.sock"
+	oracleLegacyInternalSocket = "/var/run/knirv/oracle-internal.sock"
+	oracleSocketDirName        = "sockets"
+	oraclePublicSocketName     = "oracle.sock"
+	oracleInternalSocketName   = "oracle-internal.sock"
+	oracleInternalSocketEnv    = "ORACLE_INTERNAL_SOCKET_PATH"
+	oraclePublicSocketEnv      = "ORACLE_SOCKET_PATH"
 )
 
 // Version information (set by build flags)
@@ -69,7 +80,7 @@ func main() {
 	}
 
 	socketDir := filepath.Dir(*socketPath)
-	if err := os.MkdirAll(socketDir, 0755); err != nil {
+	if err := ensureOracleSocketDir(socketDir); err != nil {
 		log.Fatalf("Failed to create socket directory: %v", err)
 	}
 
@@ -81,7 +92,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to create socket listener: %v", err)
 	}
-	if err := os.Chmod(*socketPath, 0600); err != nil {
+	if err := setOracleSocketPermissions(*socketPath); err != nil {
 		log.Printf("Warning: failed to set socket permissions: %v", err)
 	}
 
@@ -119,11 +130,11 @@ func main() {
 	// client (DEC-1 rule 2 — not publicly exposed).
 	internalMux := http.NewServeMux()
 	oracleRoutes.RegisterInternalRoutes(internalMux)
-	resolvedInternalSocket, err := resolveSocketPath(*internalSocket)
+	resolvedInternalSocket, err := resolveOracleSocketPath(*internalSocket, oracleInternalSocketEnv, oracleInternalSocketName, oracleLegacyInternalSocket)
 	if err != nil {
 		log.Fatalf("Failed to resolve internal socket path: %v", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(resolvedInternalSocket), 0755); err != nil {
+	if err := ensureOracleSocketDir(filepath.Dir(resolvedInternalSocket)); err != nil {
 		log.Fatalf("Failed to create internal socket directory: %v", err)
 	}
 	if err := os.Remove(resolvedInternalSocket); err != nil && !os.IsNotExist(err) {
@@ -133,7 +144,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to create internal socket listener: %v", err)
 	}
-	if err := os.Chmod(resolvedInternalSocket, 0600); err != nil {
+	if err := setOracleSocketPermissions(resolvedInternalSocket); err != nil {
 		log.Printf("Warning: failed to set internal socket permissions: %v", err)
 	}
 	log.Printf("Oracle internal routes listening on %s", resolvedInternalSocket)
@@ -161,20 +172,49 @@ func main() {
 }
 
 func resolveSocketPath(currentFlag string) (string, error) {
-	if currentFlag != "" && currentFlag != "/var/run/knirv/oracle.sock" {
-		return currentFlag, nil
-	}
+	return resolveOracleSocketPath(currentFlag, oraclePublicSocketEnv, oraclePublicSocketName, oracleLegacyPublicSocket)
+}
 
-	if envPath := os.Getenv("ORACLE_SOCKET_PATH"); envPath != "" {
+// resolveOracleSocketPath is the single source of truth for Oracle socket paths.
+// The legacy /var/run/knirv defaults are no longer used as live paths: they only
+// identify an untouched flag so the env override or the shared app-data socket
+// directory can win. Both public and internal sockets live in <app-data>/sockets.
+func resolveOracleSocketPath(currentFlag, envName, name, legacy string) (string, error) {
+	if flagPath := strings.TrimSpace(currentFlag); flagPath != "" && flagPath != legacy {
+		return flagPath, nil
+	}
+	if envPath := strings.TrimSpace(os.Getenv(envName)); envPath != "" {
 		return envPath, nil
 	}
-
 	appDataDir, err := getOSAppDataDir()
 	if err != nil {
 		return "", err
 	}
+	return filepath.Join(appDataDir, oracleSocketDirName, name), nil
+}
 
-	return filepath.Join(appDataDir, "sockets", "oracle.sock"), nil
+// ensureOracleSocketDir creates the socket directory with mode 0700 when this
+// code creates it. An existing directory is shared with the other services'
+// sockets (arena, agent-control, backend), so its mode is left as it is.
+func ensureOracleSocketDir(dir string) error {
+	info, err := os.Stat(dir)
+	switch {
+	case err == nil:
+		if !info.IsDir() {
+			return fmt.Errorf("socket path %s exists and is not a directory", dir)
+		}
+		return nil
+	case !os.IsNotExist(err):
+		return err
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	return os.Chmod(dir, 0700)
+}
+
+func setOracleSocketPermissions(path string) error {
+	return os.Chmod(path, 0600)
 }
 
 func handleHealth(o *oracle.Oracle) http.HandlerFunc {

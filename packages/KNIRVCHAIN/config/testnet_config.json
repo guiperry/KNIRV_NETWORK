@@ -1,7 +1,7 @@
 {
   "node_name": "KNIRV-ORACLE-TESTNET",
   "port": 1317,
-  "p2p_port": 26656,
+  "p2p_port": 4001,
   "wallet_port": 0,
   "chain_id": "knirv-testnet-1",
   "shared_database_path": "./data/testnet/blockchain.db",
@@ -24,7 +24,7 @@
   },
     "api_port": 1317,
     "rpc_port": 26657,
-    "p2p_port": 26656,
+    "p2p_port": 4001,
     "validators": 3,
     "initial_nrn": 1000000000000,
     "disable_xion_bridge": true,

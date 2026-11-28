@@ -5,10 +5,8 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -17,6 +15,7 @@ import (
 type Host struct {
 	CPUCores int  // physical cores (the "cpu cores" field of /proc/cpuinfo)
 	HasAVX2  bool // CPU advertises AVX2
+	CPUFlags []string
 	RAMTotal uint64
 	RAMAvail uint64 // MemAvailable: what a new process can take without swapping
 	GPUName  string // empty when no NVIDIA GPU answers nvidia-smi
@@ -34,6 +33,7 @@ func ProbeHost(dataDir string) Host {
 	var h Host
 	if b, err := readFile("/proc/cpuinfo"); err == nil {
 		h.CPUCores, h.HasAVX2 = parseCPUInfo(b)
+		h.CPUFlags = parseCPUFlags(b)
 	}
 	if b, err := readFile("/proc/meminfo"); err == nil {
 		h.RAMTotal, h.RAMAvail = parseMeminfo(b)
@@ -154,20 +154,4 @@ func probeNvidia() (name, computeCap string, total, free uint64) {
 		return "", "", 0, 0
 	}
 	return name, computeCap, total, free
-}
-
-// diskFree returns the free bytes on the filesystem that holds path, or 0 if unknown.
-func diskFree(path string) uint64 {
-	var st syscall.Statfs_t
-	dir := path
-	for dir != "" && dir != "/" {
-		if err := syscall.Statfs(dir, &st); err == nil {
-			return st.Bavail * uint64(st.Bsize)
-		}
-		dir = filepath.Dir(dir)
-	}
-	if err := syscall.Statfs("/", &st); err == nil {
-		return st.Bavail * uint64(st.Bsize)
-	}
-	return 0
 }

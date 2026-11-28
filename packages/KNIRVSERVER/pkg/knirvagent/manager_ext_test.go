@@ -3,6 +3,7 @@ package knirvagent
 import (
 	"errors"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -52,7 +53,10 @@ func TestManager_InnerAgentClient_NotRunning(t *testing.T) {
 }
 
 func TestManager_GetSocketPathForDVE_FallsBackToSocketFile(t *testing.T) {
-	socketDir := t.TempDir()
+	// A short dir: t.TempDir() embeds the test name, and a unix socket path is limited to 108 bytes.
+	socketDir, err := os.MkdirTemp("", "kvsock")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
 	mgr := NewManager(&ManagerConfig{
 		StartTimeout: 1 * time.Second,
 		StopTimeout:  1 * time.Second,

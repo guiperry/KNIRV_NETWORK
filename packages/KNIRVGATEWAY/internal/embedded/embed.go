@@ -33,7 +33,6 @@ type GatewayConfig struct {
 func DefaultConfig() *GatewayConfig {
 	return &GatewayConfig{
 		Port:            8080,
-		ChainID:         "testnet",
 		Mode:            "oracle_nest",
 		AutoOpenBrowser: false,
 	}
@@ -86,10 +85,7 @@ func (g *Gateway) Start() error {
 		return err
 	}
 
-	os.Setenv("KNIRV_MODE", g.cfg.Mode)
-	os.Setenv("CHAIN_ID", g.cfg.ChainID)
-
-	coreCfg, err := config.Load()
+	coreCfg, err := g.loadCoreConfig()
 	if err != nil {
 		return err
 	}
@@ -113,6 +109,12 @@ func (g *Gateway) Start() error {
 	go g.handleSignals()
 
 	return nil
+}
+
+// loadCoreConfig resolves the gateway's core configuration without starting it.
+func (g *Gateway) loadCoreConfig() (*config.Config, error) {
+	os.Setenv("KNIRV_MODE", g.cfg.Mode)
+	return config.Load()
 }
 
 func (g *Gateway) handleSignals() {

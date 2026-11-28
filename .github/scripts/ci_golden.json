@@ -1,0 +1,138 @@
+{
+  "knirvserver-tests.yml": {
+    "job": {
+      "env": {
+        "KNIRV_REQUIRE_GATEWAY_LINK": "1"
+      },
+      "name": "KNIRVSERVER launcher (gateway link required)",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 30
+    },
+    "job_id": "launcher",
+    "steps": [
+      {
+        "id": "checkout#1",
+        "step": {
+          "uses": "actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5",
+          "with": {
+            "persist-credentials": false,
+            "submodules": "recursive"
+          }
+        }
+      },
+      {
+        "id": "checkout#2",
+        "step": {
+          "uses": "actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5",
+          "with": {
+            "path": "KNIRV_CORP",
+            "persist-credentials": false,
+            "repository": "knirvcorp/KNIRV_CORP",
+            "token": "${{ secrets.KNIRV_NETWORK_READ_TOKEN || github.token }}"
+          }
+        }
+      },
+      {
+        "id": "lint",
+        "step": {
+          "name": "CI self-check (workflow lint, no secrets)",
+          "run": "sha256sum -c - <<'EOF'\n1fc78424fd22f7c0b9fec8c2f8d3029f3558f9ff6058399dbd08f57ff6816410  .github/scripts/lint_ci.sh\n30daa29651c547d3569ea47277b7c77d852f132aff187a69a12740839ba90c28  .github/scripts/lint_ci_selftest.sh\n<GOLDEN_SHA256>  .github/scripts/ci_golden.json\nEOF\nbash .github/scripts/lint_ci.sh .github/workflows/knirvserver-tests.yml\n"
+        }
+      },
+      {
+        "id": "selftest",
+        "step": {
+          "name": "CI self-test (lint mutants, no secrets)",
+          "run": "bash .github/scripts/lint_ci_selftest.sh"
+        }
+      },
+      {
+        "id": "setup-go",
+        "step": {
+          "uses": "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff",
+          "with": {
+            "go-version": "1.26.0"
+          }
+        }
+      },
+      {
+        "id": "rust",
+        "step": {
+          "uses": "dtolnay/rust-toolchain@stable",
+          "with": {
+            "targets": "wasm32-wasip1",
+            "toolchain": "1.94.1"
+          }
+        }
+      },
+      {
+        "id": "wasm",
+        "step": {
+          "name": "build SDK core knirv_core.wasm (CI build; digest must equal the SDK stamp)",
+          "run": "set -euo pipefail\nstamp=go-package/internal/core/stamp.go\nstamped=$(grep -oP '^\\s*Digest\\s*=\\s*\"\\K[^\"]+' \"$stamp\" || true)\n[ -n \"$stamped\" ] || { echo \"::error::cannot read Digest from $stamp\" >&2; exit 1; }\nbash scripts/build_core_canonical.sh\nversion=$(grep -oP '^\\s*Version\\s*=\\s*\"\\K[^\"]+' \"$stamp\")\nbuilt=$(cut -d' ' -f1 \"dist/$version/knirv_core.wasm.sha256\")\necho \"knirv_core.wasm sha256=$built SDK stamp=$stamped\"\nif [ \"$built\" != \"$stamped\" ]; then\n  echo \"::error::canonical-build knirv_core.wasm ($built) differs from the SDK stamp ($stamped). The gate is working; nothing was re-stamped (owner decision).\" >&2\n  exit 1\nfi\n",
+          "working-directory": "packages/KNIRVSDK"
+        }
+      },
+      {
+        "id": "make",
+        "step": {
+          "env": {
+            "KNIRVSERVER_BACKEND_DIR": "${{ github.workspace }}/KNIRV_CORP/packages/server/backend_server"
+          },
+          "name": "build embedded validation chain (go:embed input)",
+          "run": "make validation-chain-build",
+          "working-directory": "packages/KNIRVSERVER"
+        }
+      },
+      {
+        "id": "guard",
+        "step": {
+          "name": "presence guard (gateway-link tests must be compiled in)",
+          "run": "list=$(go test -list '.*' ./internal/launcher/) || { echo \"::error::go test -list ./internal/launcher/ failed\" >&2; exit 1; }\nfail=0\nfor t in TestGatewayLinkMetaChecks TestGatewayPredicateFingerprintPinned TestOperatorExportedTunnelTokenE2E TestLauncherRefusesSupersetOfGateway; do\n  if ! grep -qxF -- \"$t\" <<< \"$list\"; then\n    echo \"::error::missing test $t: not in go test -list ./internal/launcher/. The gateway-link sources/tests may be untracked (check git ls-files), so the gate would not run.\" >&2\n    fail=1\n  fi\ndone\nexit $fail\n",
+          "working-directory": "packages/KNIRVSERVER"
+        }
+      },
+      {
+        "id": "vet",
+        "step": {
+          "name": "go vet (launcher)",
+          "run": "go vet ./internal/launcher/",
+          "working-directory": "packages/KNIRVSERVER"
+        }
+      },
+      {
+        "id": "gotest",
+        "step": {
+          "name": "go test (launcher, gateway link required)",
+          "run": "go test -count=1 -timeout 900s ./internal/launcher/",
+          "working-directory": "packages/KNIRVSERVER"
+        }
+      }
+    ],
+    "workflow": {
+      "name": "KNIRVSERVER launcher tests (gateway link required)",
+      "on": {
+        "pull_request": {
+          "paths": [
+            "packages/KNIRVSERVER/**",
+            "packages/KNIRVGATEWAY/internal/cloudflare/**",
+            "packages/KNIRVSDK/go-package/**",
+            ".github/workflows/knirvserver-tests.yml"
+          ]
+        },
+        "push": {
+          "paths": [
+            "packages/KNIRVSERVER/**",
+            "packages/KNIRVGATEWAY/internal/cloudflare/**",
+            "packages/KNIRVSDK/go-package/**",
+            ".github/workflows/knirvserver-tests.yml"
+          ]
+        },
+        "workflow_dispatch": null
+      },
+      "permissions": {
+        "contents": "read"
+      }
+    }
+  }
+}

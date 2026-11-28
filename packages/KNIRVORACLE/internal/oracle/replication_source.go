@@ -34,10 +34,18 @@ type ReplicationSource struct {
 	nonces   map[string]int64
 	lastPull map[string]int64
 	interval time.Duration
+
+	// loop tracks the periodic run goroutine so Stop can wait for it to exit.
+	loop sync.WaitGroup
 }
 
 // Replication returns the source (nil on a node that never produced one).
 func (o *Oracle) Replication() *ReplicationSource { return o.replication }
+
+// replicationTickInterval is the periodic head interval given to a new source.
+// Production never changes it (30 seconds); only tests override it, so a Stop
+// test can drive the loop without waiting half a minute per tick.
+var replicationTickInterval = 30 * time.Second
 
 // initReplicationSource builds the signer and loads the persisted head chain.
 // It runs for active and standby nodes: a standby re-serves the root-signed
@@ -50,7 +58,7 @@ func (o *Oracle) initReplicationSource() error {
 		epoch:    1,
 		nonces:   map[string]int64{},
 		lastPull: map[string]int64{},
-		interval: 30 * time.Second,
+		interval: replicationTickInterval,
 	}
 
 	if o.config.ReplicationSigner != nil {
@@ -137,6 +145,10 @@ func (s *ReplicationSource) produceHeadLocked(onlyChanged bool) (replication.Sig
 	// state and audit leaf together, in that same order, so a head cannot
 	// pair a newer state root with an older MMR root.
 	s.oracle.ledgerMu.Lock()
+	if s.oracle.ledger == nil {
+		s.oracle.ledgerMu.Unlock()
+		return replication.SignedHead{}, false, fmt.Errorf("replication: no state ledger to produce a head from")
+	}
 	mmrSize, mmrRoot, height := s.oracle.replicationCheckpointView()
 	stateLogSize := uint64(s.oracle.ledger.Len())
 	stateRoot := s.oracle.stateRoot
@@ -196,6 +208,30 @@ func (s *ReplicationSource) ProduceHeadIfChanged() (replication.SignedHead, bool
 	return s.produceHeadLocked(true)
 }
 
+// startLoop runs the periodic loop in its own goroutine. Adding to the
+// WaitGroup here, before the goroutine starts, lets Stop wait for it.
+func (s *ReplicationSource) startLoop() {
+	s.loop.Add(1)
+	go func() {
+		defer s.loop.Done()
+		s.run()
+	}()
+}
+
+// stopLoop blocks until the periodic loop has exited. Callers cancel the
+// oracle context first, so the loop cannot start a new tick after this returns.
+func (s *ReplicationSource) stopLoop() {
+	s.loop.Wait()
+}
+
+// stopReplicationLoop waits for the periodic loop; nodes that never produced a
+// source (or standby nodes, which never start the loop) return at once.
+func (o *Oracle) stopReplicationLoop() {
+	if o.replication != nil {
+		o.replication.stopLoop()
+	}
+}
+
 // run publishes state changes that do not pass through checkpoint admission.
 func (s *ReplicationSource) run() {
 	ticker := time.NewTicker(s.interval)
@@ -205,6 +241,11 @@ func (s *ReplicationSource) run() {
 		case <-s.oracle.ctx.Done():
 			return
 		case <-ticker.C:
+			// select picks at random when the context and the ticker are both
+			// ready, so a tick can arrive after cancellation. Do not produce then.
+			if s.oracle.ctx.Err() != nil {
+				return
+			}
 			if _, _, err := s.ProduceHeadIfChanged(); err != nil {
 				s.logger.Warn("periodic replication head not produced", zap.Error(err))
 			}

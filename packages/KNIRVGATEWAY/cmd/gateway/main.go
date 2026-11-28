@@ -19,23 +19,16 @@ import (
 	"go.uber.org/zap"
 )
 
+// canStartCloudflareTunnel delegates to cloudflare.CanStartTunnel, the predicate
+// DecideTunnelStart uses. It stays here for main_test.go.
 func canStartCloudflareTunnel(apiToken, zoneID, tunnelToken string) bool {
-	return tunnelToken != "" || (apiToken != "" && zoneID != "")
+	return cloudflare.CanStartTunnel(apiToken, zoneID, tunnelToken)
 }
 
+// canOwnCloudflareTunnel delegates to cloudflare.TunnelOwnerAllowed. It stays
+// here for main_test.go.
 func canOwnCloudflareTunnel(cfg *config.Config) bool {
-	mode := strings.ToLower(strings.TrimSpace(cfg.NetworkMode))
-	isRoot := strings.EqualFold(cfg.ChainNodeRole, "root")
-	isBootnode := cfg.ChainIsBootnode || strings.EqualFold(cfg.ChainNodeRole, "bootnode")
-
-	switch {
-	case isRoot:
-		return mode == "" || mode == "testnet" || mode == "production" || mode == "prod" || mode == "mainnet"
-	case isBootnode:
-		return mode == "" || mode == "testnet" || mode == "development" || mode == "dev" || mode == "devnet"
-	default:
-		return false
-	}
+	return cloudflare.TunnelOwnerAllowed(cfg)
 }
 
 type publicEndpoint struct {
@@ -263,67 +256,10 @@ func main() {
 	var tunnelRunners []*cloudflare.TunnelRunner
 	tunnelCtx, tunnelCancel := context.WithCancel(context.Background())
 
-	tunnelMode := strings.ToLower(strings.TrimSpace(cfg.NetworkMode))
-	var cfGatewayToken string
-	if tunnelMode == "production" || tunnelMode == "prod" || tunnelMode == "mainnet" {
-		cfGatewayToken = os.Getenv("CLOUDFLARE_MAINNET_TUNNEL_TOKEN")
-	} else {
-		cfGatewayToken = os.Getenv("CLOUDFLARE_TESTNET_TUNNEL_TOKEN")
-	}
-	cfOracleToken := os.Getenv("CLOUDFLARE_ORACLE_TUNNEL_TOKEN")
-	if cfGatewayToken == "" && cfOracleToken != "" {
-		// Migration compatibility for root keys created before the unified public
-		// gateway: use the former oracle token when no gateway token is present.
-		cfGatewayToken = cfOracleToken
-	}
-	if cfAPIToken := os.Getenv("CLOUDFLARE_API_TOKEN"); cfAPIToken != "" || cfGatewayToken != "" || cfOracleToken != "" {
-		if !canOwnCloudflareTunnel(cfg) {
-			logger.Info("Cloudflare Tunnel ownership denied for node role and network",
-				zap.String("role", cfg.ChainNodeRole),
-				zap.String("network", cfg.NetworkMode))
-		} else {
-			cfZone := os.Getenv("CLOUDFLARE_ZONE_ID")
-			if cfZone == "" && cfGatewayToken == "" && cfOracleToken == "" {
-				logger.Warn("CLOUDFLARE_API_TOKEN set but CLOUDFLARE_ZONE_ID missing — skipping Cloudflare Tunnels")
-			} else {
-				servicePort := cfg.Port
-				if servicePort == 0 {
-					servicePort = 8081
-				}
-
-				startTunnel := func(name, hostname string, port int, token string) {
-					if !canStartCloudflareTunnel(cfAPIToken, cfZone, token) {
-						logger.Warn("Cloudflare Tunnel skipped — tunnel token or API credentials required",
-							zap.String("hostname", hostname), zap.String("tunnel", name))
-						return
-					}
-					runner := cloudflare.NewTunnelRunner(cloudflare.TunnelRunnerConfig{
-						APIToken:    cfAPIToken,
-						ZoneID:      cfZone,
-						AccountID:   os.Getenv("CLOUDFLARE_ACCOUNT_ID"),
-						TunnelToken: token,
-						TunnelName:  name,
-						Hostname:    hostname,
-						ServicePort: port,
-					})
-					logger.Info("Starting Cloudflare Tunnel",
-						zap.String("hostname", hostname),
-						zap.String("tunnel", name),
-						zap.Int("port", port))
-					if err := runner.Run(tunnelCtx); err != nil {
-						logger.Warn("Cloudflare Tunnel failed",
-							zap.String("hostname", hostname), zap.Error(err))
-						return
-					}
-					tunnelRunners = append(tunnelRunners, runner)
-					logger.Info("Cloudflare Tunnel initialized",
-						zap.String("publicUrl", publicEndpoint.URL))
-				}
-
-				startTunnel(publicEndpoint.TunnelName, publicEndpoint.Hostname, servicePort, cfGatewayToken)
-			}
-		}
-	}
+	// The tunnel decision, its notes and the runner start live in
+	// startConfiguredTunnel (tunnel_wire.go), which is tested with a fake runner.
+	// Mainnet and testnet are separate Cloudflare Tunnels with separate connector tokens.
+	tunnelRunners = startConfiguredTunnel(tunnelCtx, logger, cfg, publicEndpoint, os.Getenv, cloudflare.NewTunnelRunner)
 
 	// Publish the HTTP API only after cloudflared has been initialized (or
 	// explicitly skipped because this is a credential-less local run). This

@@ -6,7 +6,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"syscall"
 )
 
 // errNotRegular is returned when a pid record path is not a regular file. The path is
@@ -42,40 +41,17 @@ func checkRunDirAs(dir string, uid int) error {
 	if !fi.IsDir() {
 		return fmt.Errorf("pidstop: run dir %s is not a directory; refusing", dir)
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
+	ownerUID, ok := fileOwnerUID(fi)
 	if !ok {
 		return fmt.Errorf("pidstop: cannot read the owner of run dir %s; refusing", dir)
 	}
-	if int(st.Uid) != uid {
-		return fmt.Errorf("pidstop: run dir %s is owned by uid %d, not %d; refusing", dir, st.Uid, uid)
+	if int(ownerUID) != uid {
+		return fmt.Errorf("pidstop: run dir %s is owned by uid %d, not %d; refusing", dir, ownerUID, uid)
 	}
 	if perm := fi.Mode().Perm(); perm&0022 != 0 {
 		return fmt.Errorf("pidstop: run dir %s has mode %04o (group or other write bit set); refusing", dir, perm)
 	}
 	return nil
-}
-
-// openNoFollow opens a pid record without following a symbolic link at the final path
-// element (O_NOFOLLOW). A link fails with ELOOP. The caller then checks the open file is
-// a regular file, so nothing is read through a link. O_NONBLOCK keeps the open from
-// waiting for a writer when the name is a FIFO: the open returns at once and the fstat
-// check refuses it. It has no effect on a regular file, so reads are unchanged.
-func openNoFollow(path string) (*os.File, error) {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
-	}
-	f := os.NewFile(uintptr(fd), path)
-	fi, err := f.Stat()
-	if err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() {
-		_ = f.Close()
-		return nil, errNotRegular
-	}
-	return f, nil
 }
 
 // readAll returns at most max bytes of f. A pid record is a few lines, so anything

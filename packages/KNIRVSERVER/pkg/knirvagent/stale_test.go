@@ -2,7 +2,6 @@ package knirvagent
 
 import (
 	"os/exec"
-	"syscall"
 	"testing"
 	"time"
 
@@ -58,7 +57,7 @@ func TestStaleAgentForeignRecordLeavesChildAlive(t *testing.T) {
 	if err := killStaleAgent(dir, staleSock); err != nil {
 		t.Fatalf("stale stop: %v", err)
 	}
-	if err := syscall.Kill(cmd.Process.Pid, 0); err != nil {
+	if !processAlive(cmd.Process) {
 		t.Fatal("child with a foreign record was signalled")
 	}
 }

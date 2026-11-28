@@ -1,4 +1,7 @@
 // Package launcher owns KNIRV-SERVER process orchestration.
+//
+// CI sets KNIRV_REQUIRE_GATEWAY_LINK=1 so the tunnel-token gateway link tests fail, not skip, when the
+// KNIRVGATEWAY source is absent (see tunnel_token_gateway_link_test.go).
 package launcher
 
 import (
@@ -664,7 +667,13 @@ func stopManagedProcess(name string, cmd *exec.Cmd) {
 	log.Printf("Stopped %s subprocess", name)
 }
 
-const defaultAgentControlSocketName = "knirvagent-control.sock"
+const defaultAgentControlSocketName = "agent-control.sock"
+
+const agentControlSocketEnvName = "AGENT_CONTROL_SOCKET_PATH"
+
+func agentControlSocketEnv(appDataDir string) string {
+	return agentControlSocketEnvName + "=" + defaultAgentControlSocketPath(appDataDir)
+}
 
 type agentSupervisor interface {
 	SetWorkspaceResolver(func(dveID string) (string, error))
@@ -3603,6 +3612,10 @@ func (app *ServerApp) startBackend() error {
 	}
 	log.Println("Stopping any stale backend_server recorded by an earlier launcher...")
 	killStaleBackend(runDir)
+	// A gateway token file left by an earlier launcher run is removed before this run starts.
+	if err := removeGatewayTunnelTokenFile(runDir); err != nil {
+		log.Printf("WARN: stale gateway tunnel token dir not removed: %v", err)
+	}
 	if !waitForPortFreeMain(4001, 8*time.Second) {
 		log.Println("Warning: P2P port 4001 still occupied after kill — proceeding anyway")
 	}
@@ -3705,14 +3718,17 @@ func (app *ServerApp) startBackend() error {
 	// translates the reviewed YAML configuration into that child's contract.
 	env = append(env, ollamaHarnessEnv()...)
 
-	// Only inject testnet defaults in testnet mode.
-	// Auth is always required — testnet.yaml has no auth_required flag to disable it,
-	// so this must not set KNIRV_SECURITY_AUTH_REQUIRED=false either.
 	if app.config.Testnet {
-		env = append(env,
-			"KNIRV_SECURITY_JWT_SECRET=testnet-jwt-secret-change-this-in-production",
-			"KNIRV_JWT_SECRET=testnet-jwt-secret-change-this-in-production",
+		testnetJWT, err := testnetJWTEnv(
+			os.Getenv("KNIRV_JWT_SECRET"),
+			viper.GetString("security.jwt_secret"),
+			viper.GetString("auth.jwt_secret"),
+			os.Getenv("KNIRV_TESTNET_EPHEMERAL_JWT"),
 		)
+		if err != nil {
+			return err
+		}
+		env = append(env, testnetJWT...)
 	}
 
 	// Propagate paths to bundled binaries so the backend does not rely on CWD
@@ -3731,6 +3747,7 @@ func (app *ServerApp) startBackend() error {
 			fmt.Sprintf("KNIRV_ORACLE_BINARY_DIR=%s", binDir),
 			fmt.Sprintf("KNIRV_KNIRVCLI_PATH=%s", filepath.Join(binDir, "knirvshell")),
 			fmt.Sprintf("KNIRV_ARENA_SOCKET_PATH=%s", filepath.Join(appDataDir, "sockets", "arena.sock")),
+			agentControlSocketEnv(appDataDir),
 		)
 		// ulorad is standalone: only this outer launcher translates the
 		// platform token and paths into its generic service contract.
@@ -3800,6 +3817,7 @@ func (app *ServerApp) startBackend() error {
 	var rootCreds *bootkey.RootKeyCloudflareCreds
 	var bootContent *bootkey.Content
 	var keyLoadErr error
+	var tunnelCands tunnelTokenCandidates
 
 	if rootKeyPath != "" {
 		// Pass the resolved key path using both names understood by the two
@@ -3834,14 +3852,12 @@ func (app *ServerApp) startBackend() error {
 			if rootCreds.CloudflareAccountID != "" {
 				env = append(env, "CLOUDFLARE_ACCOUNT_ID="+rootCreds.CloudflareAccountID)
 			}
-			if rootCreds.CloudflareMainnetTunnelToken != "" {
-				env = append(env, "CLOUDFLARE_MAINNET_TUNNEL_TOKEN="+rootCreds.CloudflareMainnetTunnelToken)
-			}
-			if rootCreds.CloudflareTestnetTunnelToken != "" {
-				env = append(env, "CLOUDFLARE_TESTNET_TUNNEL_TOKEN="+rootCreds.CloudflareTestnetTunnelToken)
-			}
-			if rootCreds.CloudflareOracleTunnelTok != "" {
-				env = append(env, "CLOUDFLARE_ORACLE_TUNNEL_TOKEN="+rootCreds.CloudflareOracleTunnelTok)
+			// Tunnel tokens never enter the child environment. They reach the gateway only
+			// through the token file written in startBackend (applyGatewayTunnelTokenEnv).
+			tunnelCands = tunnelTokenCandidates{
+				Mainnet: rootCreds.CloudflareMainnetTunnelToken,
+				Testnet: rootCreds.CloudflareTestnetTunnelToken,
+				Oracle:  rootCreds.CloudflareOracleTunnelTok,
 			}
 			log.Println("[KEY] Cloudflare credentials loaded from root.key")
 
@@ -3876,14 +3892,11 @@ func (app *ServerApp) startBackend() error {
 			if bootContent.CloudflareAccountID != "" {
 				env = append(env, "CLOUDFLARE_ACCOUNT_ID="+bootContent.CloudflareAccountID)
 			}
-			if bootContent.CloudflareMainnetTunnelToken != "" {
-				env = append(env, "CLOUDFLARE_MAINNET_TUNNEL_TOKEN="+bootContent.CloudflareMainnetTunnelToken)
-			}
-			if bootContent.CloudflareTestnetTunnelToken != "" {
-				env = append(env, "CLOUDFLARE_TESTNET_TUNNEL_TOKEN="+bootContent.CloudflareTestnetTunnelToken)
-			}
-			if bootContent.CloudflareOracleTunnelToken != "" {
-				env = append(env, "CLOUDFLARE_ORACLE_TUNNEL_TOKEN="+bootContent.CloudflareOracleTunnelToken)
+			// Tunnel tokens never enter the child environment (see the root.key branch).
+			tunnelCands = tunnelTokenCandidates{
+				Mainnet: bootContent.CloudflareMainnetTunnelToken,
+				Testnet: bootContent.CloudflareTestnetTunnelToken,
+				Oracle:  bootContent.CloudflareOracleTunnelToken,
 			}
 			log.Printf("Boot node detected: registration_id=%s", bootContent.RegistrationID)
 
@@ -3964,11 +3977,18 @@ func (app *ServerApp) startBackend() error {
 	env = factualityEmbeddingEnv(env, viper.GetViper())
 	// Strip KNIRV_BAO_TOKEN from the final backend env (Q87); buildBackendEnv already
 	// strips the base, this covers anything appended after it.
+	env, tunnelTokenPath, tunnelTokenErr := applyGatewayTunnelTokenEnv(env, networkMode, tunnelCands, runDir)
+	if tunnelTokenErr != nil {
+		log.Printf("ERROR: gateway tunnel token file not written: %v; the gateway starts without a tunnel token (no environment fallback)", tunnelTokenErr)
+	} else if tunnelTokenPath != "" {
+		log.Print(gatewayTunnelTokenNotice(tunnelTokenPath, selectGatewayTunnelToken(networkMode, tunnelCands)))
+	}
 	app.backendCmd.Env = childEnv(env)
 	app.backendCmd.Stdout = os.Stdout
 	app.backendCmd.Stderr = os.Stderr
 
 	if err := startBackendChild(runDir, app.backendCmd); err != nil {
+		_ = removeGatewayTunnelTokenFile(runDir)
 		return fmt.Errorf("failed to start unified backend: %w", err)
 	}
 
@@ -3980,13 +4000,10 @@ func (app *ServerApp) startBackend() error {
 
 	if app.config.BackendSocket != "" {
 		healthURL = "http://localhost/health"
-		client = &http.Client{
-			Timeout:   2 * time.Second,
-			Transport: unixSocketTransport(app.config.BackendSocket),
-		}
+		client = newBackendHealthClient(unixSocketTransport(app.config.BackendSocket))
 	} else {
 		healthURL = fmt.Sprintf("http://localhost:%d/health", app.config.BackendPort)
-		client = &http.Client{Timeout: 2 * time.Second}
+		client = newBackendHealthClient(nil)
 	}
 
 	// backend_server starts KNIRVGATEWAY synchronously as part of its own Start()
@@ -4001,35 +4018,37 @@ func (app *ServerApp) startBackend() error {
 	// valid first-run path and can be adjusted by an operator when needed.
 	backendHealthTimeout := configuredBackendHealthTimeout()
 	deadline := time.Now().Add(backendHealthTimeout)
-	started := time.Now()
-	lastStageLog := time.Time{}
+	// Readiness is a dependency snapshot built from real observations. The
+	// backend /health answer is one required row. Optional rows (VLM, root
+	// registry) are logged on change and never block. Nothing is printed on a
+	// timer: a line is written only when a row or the aggregate changes.
+	readiness := newReadinessTracker(time.Now, log.Printf)
+	_ = readiness.Observe(readinessBackendComponent, true, ReadinessStarting, "waiting for backend health endpoint")
 	for time.Now().Before(deadline) {
-		resp, err := client.Get(healthURL)
-		if err == nil {
-			resp.Body.Close()
-			if resp.StatusCode < 500 {
-				if app.config.BackendSocket != "" {
-					log.Printf("Backend ready on socket %s", app.config.BackendSocket)
-				} else {
-					log.Printf("Backend ready on port %d", app.config.BackendPort)
-				}
-				return nil
-			}
+		// The internal token makes the backend include its component rows. A
+		// 503 with status "starting" is still starting, not failed.
+		probe := probeBackendHealth(client, healthURL, app.internalAuthToken)
+		healthy, reason := backendHealthReadiness(probe)
+		if healthy {
+			_ = readiness.Observe(readinessBackendComponent, true, ReadinessReady, "health endpoint ok")
+		} else {
+			_ = readiness.Observe(readinessBackendComponent, true, ReadinessStarting, reason)
 		}
-		// The backend spawns KNIRVARENA, KNIRVORACLE, KNIRVGRAPH, KNIRVCHAIN,
-		// KNIRVGATEWAY and its Cloudflare tunnel before its own /health comes
-		// up — often 30s+ with no output at all. Emit rolling boot-stage stats
-		// (once the hold is meaningful) so the gap reads as work in progress
-		// instead of a hang. Line-based on purpose: the backend streams its own
-		// logs to this same terminal, and an in-place bar would corrupt them.
-		elapsed := time.Since(started)
-		if elapsed > 3*time.Second && time.Since(lastStageLog) >= 4*time.Second {
-			log.Printf("  ⏳ KNIRV backend still starting — %s (%s elapsed)", backendBootStage(elapsed), formatElapsedStat(elapsed))
-			lastStageLog = time.Now()
+		if probe.HasComponents {
+			observeBackendComponents(readiness, probe.Components)
+		}
+		app.observeReadinessSources(readiness)
+		if healthy && readiness.Ready() {
+			if app.config.BackendSocket != "" {
+				log.Printf("Backend ready on socket %s", app.config.BackendSocket)
+			} else {
+				log.Printf("Backend ready on port %d", app.config.BackendPort)
+			}
+			return nil
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	return fmt.Errorf("unified backend did not become healthy within %s", backendHealthTimeout)
+	return fmt.Errorf("unified backend did not become healthy within %s (not ready: %s)", backendHealthTimeout, readiness.BlockingSummary())
 }
 
 const defaultBackendHealthTimeout = 8 * time.Minute
@@ -4070,34 +4089,6 @@ func ollamaHarnessEnv() []string {
 	return out
 }
 
-// backendBootStage maps elapsed backend-boot time onto the subsystem startup
-// sequence the backend performs before its own /health endpoint responds. The
-// windows mirror observed KNIRVSERVER start timings (see KNIRVSERVER startup
-// logs): services come up in a predictable order but the exact delays vary.
-func backendBootStage(elapsed time.Duration) string {
-	switch {
-	case elapsed < 5*time.Second:
-		return "configuring runtime environment"
-	case elapsed < 20*time.Second:
-		return "extracting services (KNIRVARENA, KNIRVORACLE)"
-	case elapsed < 35*time.Second:
-		return "starting KNIRVGRAPH / KNIRVCHAIN"
-	case elapsed < 55*time.Second:
-		return "establishing Cloudflare tunnel via KNIRVGATEWAY"
-	case elapsed < 90*time.Second:
-		return "registering API routes and arena bundle"
-	case elapsed < 120*time.Second:
-		return "warming chain/checkpoint infrastructure"
-	default:
-		return "still booting (slow network or first-run provisioning)"
-	}
-}
-
-// formatElapsedStat renders elapsed seconds compactly for status lines.
-func formatElapsedStat(d time.Duration) string {
-	return fmt.Sprintf("%.0fs", d.Seconds())
-}
-
 func backendCommandArgs(configFile string, autoStartModels, autoStartPipeline, autoStartDirect, autoStartDirectJitter, autoStartLlama bool, llamaSocket string) []string {
 	args := make([]string, 0, 6)
 	if configFile != "" {
@@ -4130,6 +4121,14 @@ func mustAppDataDir() string {
 
 // stopBackend stops the unified backend service
 func (app *ServerApp) stopBackend() {
+	// The gateway token file lives only while this launcher's backend runs.
+	if runDir, err := runDirFn(); err == nil {
+		defer func() {
+			if err := removeGatewayTunnelTokenFile(runDir); err != nil {
+				log.Printf("WARN: gateway tunnel token dir not removed on stop: %v", err)
+			}
+		}()
+	}
 	if app.backendCmd != nil && app.backendCmd.Process != nil {
 		pid := app.backendCmd.Process.Pid
 		log.Printf("Stopping unified backend (PID: %d)", pid)
@@ -4365,10 +4364,9 @@ func (app *ServerApp) Start() (err error) {
 	}
 	for _, service := range requiredServices {
 		if err := service.start(context.Background()); err != nil {
-			if production {
-				return fmt.Errorf("required production service %s failed: %w", service.name, err)
+			if err := handleBootStartFailure(service.name, err, production); err != nil {
+				return err
 			}
-			log.Printf("Warning: %s was not started: %v", service.name, err)
 		}
 	}
 

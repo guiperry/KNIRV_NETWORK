@@ -12,14 +12,18 @@ package launcher
 // configured trusted root identity and immutable root registry id; the launcher
 // only ever reaches the Worker over HTTPS outbound.
 //
-// Signing (owner decision N12.4, 2026-11-12): root registry records are signed
-// through OpenBao when it is available. rootRegistrySigner prefers the OpenBao
-// RemoteSigner for the `root-owner` plugin key, verified to hold the same public key
-// as the root.key owner identity. If OpenBao is unavailable, sealed, lacks the key, or
-// returns a different key, it falls back to the in-process legacy LocalSigner built
-// from the decrypted root key and logs a WARN naming the reason. The legacy fallback
-// is never silent: the signing source is logged on every publish. The key is never
-// written to env vars, args, files, or logs.
+// Signing (owner decision N12.4, 2026-11-12; InitOps3): root registry records
+// are signed through the OpenBao RemoteSigner for the `root-owner` plugin key,
+// verified to hold the same public key as the root.key owner identity. There is NO
+// legacy-local fallback: if OpenBao is absent, degraded, unauthenticated,
+// unreachable, or holds a different key, publishing fails closed with a clear
+// degraded reason. The key is never written to env vars, args, files, or logs.
+// Only configuration-permanent conditions are persisted as terminal DEGRADED state
+// (HTTP 500 / code 1101, OpenBao disabled or unconfigured, no launcher token,
+// root-owner key mismatch), so a restart does not hammer the Worker with the same
+// invalid signer. Transient failures (OpenBao not Ready, socket or transport
+// errors, timeouts, registry 5xx) are retried in-process with a bounded backoff and
+// are retried again at the next boot; they are never persisted as terminal.
 //
 // If the node is not ROOT it publishes nothing for the root id.
 
@@ -69,12 +73,20 @@ var registryHTTPClient = &http.Client{Timeout: 15 * time.Second}
 // malformed or hostile response cannot exhaust memory.
 const maxRegistryRespBytes = 4 * 1024
 
-func defaultPublisherNoncePath() string {
-	dir, err := getAppDataDir()
-	if err != nil {
-		return filepath.Join(os.TempDir(), "knirv-root-registry-nonce")
+// publisherNoncePathIn returns the nonce path inside the app data dir, or "" when
+// the dir cannot be resolved; nextPublisherNonce then fails closed. There is no
+// os.TempDir fallback: a predictable shared path would let another local user
+// pre-create the nonce file.
+func publisherNoncePathIn(dir string, err error) string {
+	if err != nil || dir == "" {
+		return ""
 	}
 	return filepath.Join(dir, "root_registry_nonce")
+}
+
+func defaultPublisherNoncePath() string {
+	dir, err := getAppDataDir()
+	return publisherNoncePathIn(dir, err)
 }
 
 // deriveRootRegistryID returns the immutable root registry id: a fixed genesis
@@ -318,61 +330,83 @@ var openRootOwnerBaoSigner = func(ctx context.Context, socket, token string) (kn
 	return secrets.NewBaoProvider(socket, token).Signer(ctx, rootOwnerBaoSignerName)
 }
 
-// rootRegistrySigner selects the signer for root registry records. legacy is the
-// in-process LocalSigner over the decrypted root.key (the legacy fallback). It returns
-// the OpenBao RemoteSigner for root-owner when that key is reachable and holds the
-// same public key as legacy; otherwise it returns legacy. The second return value
-// names the source ("openbao" or "legacy-local") for logging.
+// rootRegistrySigner selects the signer for root registry records. owner is the
+// SDK LocalSigner built from the decrypted root.key; it is used only to verify the
+// OpenBao remote identity, never to sign a registry record. The function returns
+// an error instead of any local fallback: the OpenBao RemoteSigner for root-owner
+// is mandatory and must hold the same public key as owner. The source is
+// "openbao" on success and empty on failure.
 //
 // The OpenBao path authenticates with the launcher's in-process token
 // (KNIRV_BAO_TOKEN), the same credential the launcher already uses to mint child
 // role secret-ids. A narrower root-owner-only token is a follow-up (needs the live
 // vault and AppRole provisioning).
-func (app *ServerApp) rootRegistrySigner(ctx context.Context, legacy knirvsigning.RemoteSigner) (knirvsigning.RemoteSigner, string) {
+func (app *ServerApp) rootRegistrySigner(ctx context.Context, owner knirvsigning.RemoteSigner) (knirvsigning.RemoteSigner, string, error) {
+	// fail reports a signer error. permanent is true only for configuration-permanent
+	// conditions; every other failure is transient and is not persisted.
+	fail := func(reason string, permanent bool) (knirvsigning.RemoteSigner, string, error) {
+		log.Printf("[REGISTRY] DEGRADED root registry signing: fail closed (%s)", reason)
+		return nil, "", &registrySignerError{Reason: reason, Permanent: permanent}
+	}
 	if app == nil || app.bao == nil {
-		log.Printf("[REGISTRY] WARN root registry signing: legacy-local fallback (OpenBao manager not configured)")
-		return legacy, "legacy-local"
+		// The OpenBao manager is built only when the OpenBao secrets backend is
+		// enabled, so a missing manager is a configuration condition.
+		return fail("OpenBao manager not configured", true)
 	}
 	st := app.bao.Health()
 	if st.State != knirvbao.Ready {
-		log.Printf("[REGISTRY] WARN root registry signing: legacy-local fallback (OpenBao state %s)", st.State)
-		return legacy, "legacy-local"
+		// Absent or Degraded at boot is transient: OpenBao may still be starting,
+		// restarting or stopping.
+		reason := strings.TrimSpace(st.Reason)
+		if reason == "" {
+			reason = string(st.State)
+		}
+		return fail(fmt.Sprintf("OpenBao state %s: %s", st.State, reason), false)
 	}
 	token := strings.TrimSpace(baoAdminToken())
 	if token == "" {
-		log.Printf("[REGISTRY] WARN root registry signing: legacy-local fallback (no OpenBao token in launcher)")
-		return legacy, "legacy-local"
+		// The launcher token is read once from the environment and .env before any
+		// publish starts and is not set later in the process, so a missing token is
+		// a configuration condition, not a momentary boot state.
+		return fail("no OpenBao token in launcher", true)
 	}
 	bctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	remote, err := openRootOwnerBaoSigner(bctx, app.bao.Socket(), token)
 	if err != nil {
-		log.Printf("[REGISTRY] WARN root registry signing: legacy-local fallback (OpenBao root-owner unavailable: %v)", err)
-		return legacy, "legacy-local"
+		// Socket, transport and timeout errors are transient.
+		return fail(fmt.Sprintf("OpenBao root-owner unavailable: %v", err), false)
 	}
-	if !bytes.Equal(remote.PublicKey(), legacy.PublicKey()) {
-		log.Printf("[REGISTRY] WARN root registry signing: legacy-local fallback (OpenBao root-owner public key does not match root.key; not used)")
-		return legacy, "legacy-local"
+	if remote == nil {
+		return fail("OpenBao root-owner signer is nil", false)
 	}
-	return remote, "openbao"
+	if !bytes.Equal(remote.PublicKey(), owner.PublicKey()) {
+		return fail("OpenBao root-owner public key does not match root.key; not used", true)
+	}
+	return remote, "openbao", nil
 }
 
 // publishRootRegistryRecord derives the root registry id, builds and signs the
-// RegistryRecord (through OpenBao when available, see rootRegistrySigner), and POSTs
-// it to the Worker's signed registration endpoint. It returns nil on success. The
-// Worker URL must be HTTPS except for an explicit loopback test endpoint.
+// RegistryRecord through the mandatory OpenBao RemoteSigner (see
+// rootRegistrySigner), and POSTs it to the Worker's signed registration endpoint.
+// It returns nil on success. The Worker URL must be HTTPS except for an explicit
+// loopback test endpoint.
 func (app *ServerApp) publishRootRegistryRecord(ctx context.Context, rootPrivKeyHex string) error {
 	priv, err := decodeRootPrivateKey(rootPrivKeyHex)
 	if err != nil {
 		return fmt.Errorf("decode root key: %w", err)
 	}
-	// Legacy in-process signer; the key is never written to env/args/files/logs.
-	legacy, err := knirvsigning.NewLocalSigner(priv)
+	// SDK owner signer: used to derive the root id and verify the Bao key, never
+	// to sign the registry record. The key is never written to env/args/files/logs.
+	owner, err := knirvsigning.NewLocalSigner(priv)
 	if err != nil {
 		return fmt.Errorf("root signer: %w", err)
 	}
-	ownerPub := legacy.PublicKey()
-	signer, source := app.rootRegistrySigner(ctx, legacy)
+	ownerPub := owner.PublicKey()
+	signer, source, err := app.rootRegistrySigner(ctx, owner)
+	if err != nil {
+		return err
+	}
 	log.Printf("[REGISTRY] root registry record signing source: %s", source)
 	rootRegistryID := deriveRootRegistryID(ownerPub)
 
@@ -426,7 +460,9 @@ func (app *ServerApp) publishRootRegistryRecord(ctx context.Context, rootPrivKey
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxRegistryRespBytes))
-		return fmt.Errorf("registry rejected root record (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		// Keep only the numeric classification code: response bodies are
+		// untrusted and are never echoed into logs.
+		return &registryRejectionError{StatusCode: resp.StatusCode, Code: parseRegistryErrorCode(b)}
 	}
 	// Drain and discard any remaining body within the read bound.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxRegistryRespBytes))
@@ -454,23 +490,48 @@ func registryRegisterURL() (string, error) {
 
 // publishRootRegistryWithRetry publishes the root registry record asynchronously
 // with bounded retries and exponential backoff, so a stalled or temporarily
-// unreachable Worker cannot block node startup. It stops on context cancel.
+// unreachable Worker cannot block node startup. A configuration-permanent failure
+// (HTTP 500 / code 1101, OpenBao unconfigured, no token, key mismatch) stops after
+// the first attempt and is persisted as terminal DEGRADED state. A transient
+// failure that exhausts the in-process attempts is logged and NOT persisted, so
+// the next boot retries. It stops on context cancel.
 func (app *ServerApp) publishRootRegistryWithRetry(ctx context.Context, rootPrivKeyHex string) {
-	const maxAttempts = 3
-	backoff := time.Second
-	for attempt := 0; attempt < maxAttempts; attempt++ {
-		if err := app.publishRootRegistryRecord(ctx, rootPrivKeyHex); err != nil {
-			log.Printf("Warning: root tx-chain registry record not published (attempt %d/%d): %v", attempt+1, maxAttempts, err)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-			}
-			backoff *= 2
-			continue
-		}
-		log.Printf("[REGISTRY] Published root tx-chain registry record")
+	st, err := rootRegistryRegistrationStatus()
+	if err != nil {
+		log.Printf("[REGISTRY] DEGRADED registration failed: %v (not retried; operator must clear state file %q)", err, rootRegistryStatePathF())
 		return
+	}
+	if st != nil && st.State == rootRegistryStateDegraded {
+		log.Printf("[REGISTRY] DEGRADED registration remains failed: %s (attempts %d; state file %q; not retried)", st.Reason, st.Attempts, rootRegistryStatePathF())
+		return
+	}
+	backoff := rootRegistryRetryBackoff
+	for attempt := 1; attempt <= rootRegistryMaxAttempts; attempt++ {
+		err := app.publishRootRegistryRecord(ctx, rootPrivKeyHex)
+		if err == nil {
+			log.Printf("[REGISTRY] Published root tx-chain registry record")
+			return
+		}
+		class := classifyRegistryError(err)
+		reason := registryFailureReason(err, class)
+		log.Printf("Warning: root tx-chain registry record not published (attempt %d/%d): %v", attempt, rootRegistryMaxAttempts, err)
+		if class == registryFailurePermanent {
+			if werr := recordRootRegistryDegraded(reason, attempt); werr != nil {
+				log.Printf("[REGISTRY] could not persist degraded registration state: %v", werr)
+			}
+			log.Printf("[REGISTRY] DEGRADED registration failed: %s (terminal, configuration; state file %q; attempts %d/%d; not retried on restart)", reason, rootRegistryStatePathF(), attempt, rootRegistryMaxAttempts)
+			return
+		}
+		if attempt == rootRegistryMaxAttempts {
+			log.Printf("[REGISTRY] DEGRADED registration not published: %s (transient; attempts %d/%d; not persisted, retried at next boot)", reason, attempt, rootRegistryMaxAttempts)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		backoff *= 2
 	}
 }
 

@@ -4,7 +4,7 @@
 # Operational Mode
 mode: headless
 environment: testnet
-chain_id: knirv-server-testnet
+chain_id: knirv-testnet-1
 node_role: dve-manager
 testnet: true
 
@@ -117,7 +117,7 @@ roles:
 
 # Network Configuration
 network:
-  chain_id: "knirv-server-testnet"
+  chain_id: "knirv-testnet-1"
   p2p_port: 4001
   discovery_enabled: true
 

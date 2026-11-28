@@ -45,6 +45,8 @@ const (
 	Stopped
 	// Killed: the child ignored SIGTERM, so SIGKILL was sent.
 	Killed
+	// Refused: the run dir or the pid file is not trusted, or the platform cannot signal a record. Nothing was signalled and nothing was removed.
+	Refused
 )
 
 // Ops are the side effects StopRecorded uses. DefaultOps wires them to the real
@@ -63,7 +65,7 @@ type Ops struct {
 
 // DefaultOps returns the production implementation.
 func DefaultOps() Ops {
-	return Ops{Signal: syscall.Kill, Argv0: procArgv0, StartTime: procStartTime, Sleep: time.Sleep}
+	return Ops{Signal: killSignal, Argv0: procArgv0, StartTime: procStartTime, Sleep: time.Sleep}
 }
 
 // CheckName reports whether name is a plain file name for a pid record: non-empty,
@@ -182,6 +184,10 @@ func owned(rec record, ops Ops) bool {
 func StopRecorded(path string, ops Ops) (Outcome, error) {
 	if ops.Signal == nil || ops.Argv0 == nil || ops.StartTime == nil || ops.Sleep == nil {
 		return NotRecorded, errors.New("pidstop: incomplete Ops")
+	}
+	// Windows has no /proc identity check and no kill(2): refuse before any record is read or removed.
+	if err := refuseUnsupported(); err != nil {
+		return Refused, err
 	}
 	rec, err := read(path)
 	if err != nil {

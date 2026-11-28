@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -18,11 +19,19 @@ const (
 	oracleKeyPasswordEnv     = "ORACLE_KEY_PASSWORD"
 	oracleKeyPasswordFileEnv = "ORACLE_KEY_PASSWORD_FILE"
 	oracleKeyPasswordFileMax = 4096
+	// oracleKeyPasswordDefaultFile is the documented root-owned password file.
+	// It lets sudo launches avoid placing either a password or a file path in
+	// the command line. An explicitly configured file still takes precedence.
+	oracleKeyPasswordDefaultFile = "/etc/knirv/oracle.pass"
 )
 
 // oracleKeyPasswordEUID returns the effective uid that must own the password file. It is a
 // variable so tests can exercise the ownership refusal without root.
 var oracleKeyPasswordEUID = os.Geteuid
+
+// oracleKeyPasswordDefaultPath is a variable only so tests can exercise the
+// no-environment launch path without touching /etc.
+var oracleKeyPasswordDefaultPath = func() string { return oracleKeyPasswordDefaultFile }
 
 // resolveOracleKeyPasswordFile is called once at startup, after the shared environment (.env)
 // is loaded, so the file form works from the process environment or from .env.
@@ -34,14 +43,17 @@ var oracleKeyPasswordEUID = os.Geteuid
 // argv. When only ORACLE_KEY_PASSWORD is set, one warning says the environment form is visible
 // to other local users. Neither the value nor the file contents are ever logged.
 func resolveOracleKeyPasswordFile() error {
-	path := os.Getenv(oracleKeyPasswordFileEnv)
+	path, configured := os.LookupEnv(oracleKeyPasswordFileEnv)
 	envSet := os.Getenv(oracleKeyPasswordEnv) != ""
+	usingDefault := false
 
 	if path == "" {
 		if envSet {
 			log.Printf("[KEY] WARNING: ORACLE_KEY_PASSWORD came from the environment; it is visible to other local users through process listings and shell history. Prefer ORACLE_KEY_PASSWORD_FILE.")
+			return nil
 		}
-		return nil
+		path = oracleKeyPasswordDefaultPath()
+		usingDefault = !configured && path != ""
 	}
 
 	if envSet {
@@ -50,12 +62,23 @@ func resolveOracleKeyPasswordFile() error {
 
 	password, err := readOracleKeyPasswordFile(path)
 	if err != nil {
+		// The conventional file is optional: nodes without a root.key, and
+		// first-run testnet nodes, remain usable. Once it exists, however, any
+		// unsafe ownership/mode/type or read error is fatal rather than silently
+		// starting a root node with locked credentials.
+		if usingDefault && errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
 	if err := os.Setenv(oracleKeyPasswordEnv, password); err != nil {
 		return fmt.Errorf("ORACLE_KEY_PASSWORD_FILE: cannot set %s for child services: %w", oracleKeyPasswordEnv, err)
 	}
-	log.Printf("[KEY] ORACLE_KEY_PASSWORD loaded from ORACLE_KEY_PASSWORD_FILE (value not logged)")
+	if usingDefault {
+		log.Printf("[KEY] ORACLE_KEY_PASSWORD loaded from canonical password file (value not logged)")
+	} else {
+		log.Printf("[KEY] ORACLE_KEY_PASSWORD loaded from ORACLE_KEY_PASSWORD_FILE (value not logged)")
+	}
 	return nil
 }
 

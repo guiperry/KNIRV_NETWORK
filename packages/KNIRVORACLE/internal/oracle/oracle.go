@@ -123,7 +123,20 @@ func NormalizeMode(mode string) (string, error) {
 // OracleConfig contains configuration for the oracle.
 type OracleConfig struct {
 	// Chain configuration
-	ChainID   string        `json:"chain_id"`
+	// ChainID is the Oracle chain identifier (ORACLE_CHAIN_ID; default "knirvoracle-1").
+	// Verified readers: the NRN token ledger's chain check (oracle.go:1188), the
+	// governance/registry chain binding (oracle.go:305, 315, 1460), rollup action
+	// digests (oracle.go:617), and the replication head (replication_source.go:147).
+	// Both ChainID and NetworkID are kept by owner decision (DocQ316). Changing
+	// either is an on-wire change and needs owner approval.
+	ChainID string `json:"chain_id"`
+	// NetworkID labels the network this Oracle serves (ORACLE_NETWORK_ID; default
+	// "knirv-testnet", forced to "knirv-mainnet" in production network mode, see
+	// config.go:29-39). Verified readers: config validation (config.go:283), the
+	// startup log (oracle.go:523), the status output (oracle.go:1371) and the
+	// replication head (replication_source.go:146). KNIRVORACLE does not compare it
+	// to a stored value. Both ChainID and NetworkID are kept by owner decision
+	// (DocQ316). Changing it is an on-wire change and needs owner approval.
 	NetworkID string        `json:"network_id"`
 	BlockTime time.Duration `json:"block_time"`
 
@@ -219,6 +232,8 @@ func DefaultOracleConfig() *OracleConfig {
 	maxSupply, _ := new(big.Int).SetString("10000000000", 10)
 
 	return &OracleConfig{
+		// ChainID is the Oracle consensus/signing domain; NetworkID selects
+		// the deployed network. These deliberately remain distinct.
 		ChainID:   "knirvoracle-1",
 		NetworkID: "knirv-testnet",
 		Mode:      ModeActive,
@@ -240,10 +255,11 @@ func DefaultOracleConfig() *OracleConfig {
 		OwnerPrivateKey: "",
 		ContractAddress: "",
 		// xiond is supervised by KNIRVSERVER and exposed through KNIRVGATEWAY.
-		XionRPC:        "http://127.0.0.1:8080/xion/rpc",
-		P2PListenAddr:  "/ip4/0.0.0.0/tcp/26656",
-		BootstrapPeers: []string{},
-		// KNIRVGATEWAY is the sole libp2p/DHT/GossipSub owner.
+		XionRPC: "http://127.0.0.1:8080/xion/rpc",
+		// KNIRVGATEWAY is the sole libp2p/DHT/GossipSub owner. Oracle has no
+		// libp2p listen address; in particular it no longer claims tcp/26656.
+		P2PListenAddr:       "",
+		BootstrapPeers:      []string{},
 		DHTEnabled:          false,
 		GossipSubEnabled:    false,
 		ValidatorMode:       false,
@@ -515,7 +531,7 @@ func NewOracle(config *OracleConfig, logger *zap.Logger) (*Oracle, error) {
 		if _, err := oracle.replication.ProduceHead(); err != nil {
 			oracle.logger.Warn("initial replication head not produced", zap.Error(err))
 		}
-		go oracle.replication.run()
+		oracle.replication.startLoop()
 	}
 
 	logger.Info("Oracle initialized",
@@ -858,10 +874,11 @@ func (o *Oracle) Stop() error {
 	o.logger.Info("Stopping Oracle services", zap.String("mode", o.Mode()))
 
 	if o.Mode() == ModeStandby {
+		o.cancel()
+		o.stopReplicationLoop()
 		if o.ledger != nil {
 			o.ledger.Close()
 		}
-		o.cancel()
 		return nil
 	}
 
@@ -875,11 +892,14 @@ func (o *Oracle) Stop() error {
 	o.consensusEngine.Stop()
 	o.economicsEngine.Stop()
 
+	// Cancel and drain the periodic replication loop before the ledger closes,
+	// so no tick can produce a head against a closed ledger.
+	o.cancel()
+	o.stopReplicationLoop()
+
 	if o.ledger != nil {
 		o.ledger.Close()
 	}
-
-	o.cancel()
 
 	o.logger.Info("Oracle services stopped")
 

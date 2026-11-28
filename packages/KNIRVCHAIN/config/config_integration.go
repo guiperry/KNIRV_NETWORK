@@ -75,7 +75,7 @@ func setDefaultConfig(v *viper.Viper) {
 	// Node settings
 	v.SetDefault("node.name", "KNIRVCHAIN Node")
 	v.SetDefault("node.role", string(RoleClient))
-	v.SetDefault("node.chain_id", "KNIRVCHAIN-testnet")
+	v.SetDefault("node.chain_id", "knirv-testnet-1")
 
 	// Network settings
 	v.SetDefault("network.port", 8080)

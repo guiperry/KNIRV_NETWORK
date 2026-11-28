@@ -58,6 +58,9 @@ func startOracle(t *testing.T, cfg *OracleConfig) *Oracle {
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
+	// Stop the periodic replication loop at test end; otherwise its ticker
+	// outlives the test and can fire during a later test in the package.
+	t.Cleanup(func() { _ = o.Stop() })
 	return o
 }
 

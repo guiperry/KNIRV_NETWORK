@@ -32,6 +32,32 @@ embedded_assets_dir="$embedded_dir/assets"
 [ -f "$stamp" ] || { echo "sync-knirvbao-core: cannot find SDK stamp at $stamp" >&2; exit 1; }
 [ -f "$core_go" ] || { echo "sync-knirvbao-core: cannot find $core_go" >&2; exit 1; }
 [ -f "$embedded_go" ] || { echo "sync-knirvbao-core: cannot find $embedded_go" >&2; exit 1; }
+# Refuse a symlink at any component of a destination path below the server
+# root. This covers both wasm assets (plain cp follows a symlinked destination),
+# both pin files, and the parent dirs that hold the pin rewrites' temp files.
+# Every check runs before any mkdir/cp/mktemp, so refusal writes nothing.
+# Symlinks at or above the server root, and a swap after this check, are out
+# of scope.
+refuse_symlink_chain() {
+  local path=$1 rel part cur
+  local -a parts
+  rel=${path#"$server_dir"/}
+  [ "$rel" != "$path" ] || { echo "sync-knirvbao-core: destination $path is outside $server_dir" >&2; exit 1; }
+  cur=$server_dir
+  IFS=/ read -r -a parts <<< "$rel"
+  for part in "${parts[@]}"; do
+    [ -n "$part" ] || continue
+    cur="$cur/$part"
+    if [ -L "$cur" ]; then
+      echo "sync-knirvbao-core: refusing symlink $cur" >&2
+      exit 1
+    fi
+  done
+}
+refuse_symlink_chain "$core_go"
+refuse_symlink_chain "$embedded_go"
+refuse_symlink_chain "$assets_dir/knirv_core.wasm"
+refuse_symlink_chain "$embedded_assets_dir/knirv_core.wasm"
 
 version=$(grep -oP 'Version\s*=\s*"\K[^"]+' "$stamp")
 digest=$(grep -oP 'Digest\s*=\s*"\K[^"]+' "$stamp")
@@ -57,24 +83,37 @@ if [ "$mode" = "sync" ]; then
   cp "$wasm_src" "$embedded_assets_dir/knirv_core.wasm"
 
   # Rewrite the two pin constants without touching anything else in core.go.
-  tmp=$(mktemp)
+  # Rewrites are not atomic across both files, but temp files stay beside their
+  # destination and are removed if a later step fails.
+  # Mode retention is verified by the chmod restores below. `stat -L` resolves
+  # a regular file; symlinks are refused above, so -L is equivalent to stat -c
+  # here rather than being tested in its own right.
+  core_go_mode=$(stat -Lc %a "$core_go")
+  core_tmp=
+  embedded_tmp=
+  trap 'rm -f "$core_tmp" "$embedded_tmp"' EXIT
+  core_tmp=$(mktemp "$plugin_dir/.core.go.XXXXXX")
+  embedded_tmp=$(mktemp "$embedded_dir/.embedded.go.XXXXXX")
   awk -v v="$version" -v d="$digest" '
     /^const embeddedCoreVersion = / { print "const embeddedCoreVersion = \"" v "\""; next }
     /^const embeddedCoreDigest = /  { print "const embeddedCoreDigest = \"" d "\"";  next }
     { print }
-  ' "$core_go" > "$tmp"
-  mv "$tmp" "$core_go"
+  ' "$core_go" > "$core_tmp"
+  mv "$core_tmp" "$core_go"
+  chmod "$core_go_mode" "$core_go"
 
   # Keep the launcher-side core pin in lockstep with the plugin. The launcher
   # needs the core before it can discover root.key / boot.key, so it cannot rely
   # on the plugin's nested Go module at runtime.
-  tmp=$(mktemp)
+  embedded_go_mode=$(stat -Lc %a "$embedded_go")
   awk -v v="$version" -v d="$digest" '
     /^[[:space:]]*SDKCoreVersion[[:space:]]*=/ { print "\tSDKCoreVersion = \"" v "\""; next }
     /^[[:space:]]*SDKCoreDigest[[:space:]]*=/  { print "\tSDKCoreDigest  = \"" d "\""; next }
     { print }
-  ' "$embedded_go" > "$tmp"
-  mv "$tmp" "$embedded_go"
+  ' "$embedded_go" > "$embedded_tmp"
+  mv "$embedded_tmp" "$embedded_go"
+  chmod "$embedded_go_mode" "$embedded_go"
+  trap - EXIT
 fi
 
 # A successful copy is insufficient: fail the build unless every generated

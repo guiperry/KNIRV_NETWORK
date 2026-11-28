@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"os/exec"
-	"syscall"
 	"testing"
 	"time"
 
@@ -59,7 +58,7 @@ func TestStaleForeignRecordLeavesChildAlive(t *testing.T) {
 	if err := killStaleGateway(dir); err != nil {
 		t.Fatalf("stale stop: %v", err)
 	}
-	if err := syscall.Kill(cmd.Process.Pid, 0); err != nil {
+	if err := signalProbe(cmd.Process.Pid); err != nil {
 		t.Fatal("child with a foreign record was signalled")
 	}
 }

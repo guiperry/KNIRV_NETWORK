@@ -5,7 +5,7 @@
 # Operational Mode
 mode: headless  # headless | gui
 environment: production  # production | development | staging
-chain_id: knirv-server-mainnet
+chain_id: knirv-mainnet
 node_role: dve-manager
 testnet: false
 
@@ -132,7 +132,7 @@ roles:
 
 # Network Configuration
 network:
-  chain_id: "knirv-server-mainnet"
+  chain_id: "knirv-mainnet"
   p2p_port: 4001
   discovery_enabled: true
 
@@ -367,7 +367,7 @@ chain:
   # Lowering-only override of the role derived from this node's key file
   # (root.key → Root, boot.key → Bootnode, neither → Client).
   role: "client"
-  chain_id: "knirv-server-mainnet"
+  chain_id: "knirv-mainnet"
   start_timeout: 30
   stop_timeout: 10
 

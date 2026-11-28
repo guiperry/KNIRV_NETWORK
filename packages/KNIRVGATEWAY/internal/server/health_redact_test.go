@@ -87,7 +87,7 @@ func TestHealthAdminJWTCallerGetsFullBody(t *testing.T) {
 	secret := "health-test-jwt-secret-" + healthTestInternalToken
 	t.Setenv("KNIRV_JWT_SECRET", secret)
 	tok := signAdminToken(t, jwt.SigningMethodHS256, secret, jwt.MapClaims{
-		"role": "admin",
+		"role": "admin", "sub": "test-admin",
 		"exp":  time.Now().Add(time.Hour).Unix(),
 	})
 	assertFull(t, callHealth(t, healthTestServer(), map[string]string{"Authorization": "Bearer " + tok}))
@@ -99,13 +99,13 @@ func TestHealthNonAdminOrForgedJWTIsRedacted(t *testing.T) {
 	s := healthTestServer()
 
 	userTok := signAdminToken(t, jwt.SigningMethodHS256, secret, jwt.MapClaims{
-		"role": "user",
+		"role": "user", "sub": "test-admin",
 		"exp":  time.Now().Add(time.Hour).Unix(),
 	})
 	assertRedacted(t, callHealth(t, s, map[string]string{"Authorization": "Bearer " + userTok}))
 
 	forgedTok := signAdminToken(t, jwt.SigningMethodHS256, secret+"-other", jwt.MapClaims{
-		"role": "admin",
+		"role": "admin", "sub": "test-admin",
 		"exp":  time.Now().Add(time.Hour).Unix(),
 	})
 	assertRedacted(t, callHealth(t, s, map[string]string{"Authorization": "Bearer " + forgedTok}))

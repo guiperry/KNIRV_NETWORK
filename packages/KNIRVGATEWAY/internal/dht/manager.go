@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -244,9 +245,7 @@ func NewDHTManager(cfg *Config) (*DHTManager, error) {
 	log.Printf("[%s][%s] Discovery Manager initialized. PeerID: %s (ClientOnly: %t)",
 		nodeRole, chainID, h.ID().String(), cfg.ChainClientOnly)
 
-	for _, addr := range h.Addrs() {
-		log.Printf("[%s][%s] Listening on: %s/p2p/%s", nodeRole, chainID, addr.String(), h.ID().String())
-	}
+	logListeningAddresses(h.Addrs(), nodeRole, chainID, h.ID().String())
 
 	dm := &DHTManager{
 		host:                h,
@@ -283,6 +282,44 @@ func NewDHTManager(cfg *Config) (*DHTManager, error) {
 	}
 
 	return dm, nil
+}
+
+func logListeningAddresses(addrs []multiaddr.Multiaddr, nodeRole, chainID, peerID string) {
+	routable, hidden := routableListeningAddresses(addrs)
+	for _, addr := range routable {
+		log.Printf("[%s][%s] Listening on: %s/p2p/%s", nodeRole, chainID, addr, peerID)
+	}
+	if hidden > 0 {
+		log.Printf("[%s][%s] Listening summary: %d non-routable addresses hidden", nodeRole, chainID, hidden)
+	}
+}
+
+func routableListeningAddresses(addrs []multiaddr.Multiaddr) ([]string, int) {
+	routable := make([]string, 0, len(addrs))
+	hidden := 0
+	for _, addr := range addrs {
+		if isRoutableListenAddress(addr) {
+			routable = append(routable, addr.String())
+			continue
+		}
+		hidden++
+	}
+	return routable, hidden
+}
+
+func isRoutableListenAddress(addr multiaddr.Multiaddr) bool {
+	for _, proto := range []int{multiaddr.P_IP4, multiaddr.P_IP6} {
+		value, err := addr.ValueForProtocol(proto)
+		if err != nil {
+			continue
+		}
+		ip, err := netip.ParseAddr(value)
+		if err != nil {
+			return false
+		}
+		return (ip.IsGlobalUnicast() || ip.IsLinkLocalUnicast()) && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast()
+	}
+	return false
 }
 
 // Start initializes the DHT and starts all services.

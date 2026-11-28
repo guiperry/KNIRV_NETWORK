@@ -134,7 +134,7 @@ func TestChainInfoPrivilegedUnchanged(t *testing.T) {
 	// Admin JWT.
 	secret := randomHex(t)
 	t.Setenv("KNIRV_JWT_SECRET", secret)
-	claims := jwt.MapClaims{"role": "admin", "exp": time.Now().Add(time.Hour).Unix()}
+	claims := jwt.MapClaims{"role": "admin", "sub": "test-admin", "exp": time.Now().Add(time.Hour).Unix()}
 	bearer := "Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, claims)
 	r = doInfo(t, ts, http.MethodGet, "/api/chain/info", map[string]string{"Authorization": bearer})
 	if r.code != http.StatusOK {

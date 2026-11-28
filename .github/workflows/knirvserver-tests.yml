@@ -1,0 +1,118 @@
+name: KNIRVSERVER launcher tests (gateway link required)
+
+# The launcher's gateway-link tests (tunnel_token_gateway_link_test.go) compare the
+# KNIRVSERVER launcher predicate with the KNIRVGATEWAY sources at
+# packages/KNIRVGATEWAY/internal/cloudflare. With KNIRV_REQUIRE_GATEWAY_LINK=1 a
+# missing source FAILS the test instead of skipping it. Only the exact value "1"
+# enables this. The sources are reached through the sibling package directory, so
+# this job must run from a full KNIRV_NETWORK checkout. The go.mod replace of
+# knirv-sdk-go points at packages/KNIRVSDK/go-package, a submodule, so the checkout
+# fetches submodules.
+
+on:
+  pull_request:
+    paths:
+      - 'packages/KNIRVSERVER/**'
+      - 'packages/KNIRVGATEWAY/internal/cloudflare/**'
+      - 'packages/KNIRVSDK/go-package/**'
+      - '.github/workflows/knirvserver-tests.yml'
+  push:
+    paths:
+      - 'packages/KNIRVSERVER/**'
+      - 'packages/KNIRVGATEWAY/internal/cloudflare/**'
+      - 'packages/KNIRVSDK/go-package/**'
+      - '.github/workflows/knirvserver-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  launcher:
+    name: KNIRVSERVER launcher (gateway link required)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KNIRV_REQUIRE_GATEWAY_LINK: '1'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      # The validation chain crate lives in the sibling KNIRV_CORP repo (under
+      # backend_server); the KNIRVSERVER Makefile resolves it through
+      # KNIRVSERVER_BACKEND_DIR, set on the build step below.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: knirvcorp/KNIRV_CORP
+          token: ${{ secrets.KNIRV_NETWORK_READ_TOKEN || github.token }}
+          path: KNIRV_CORP
+          persist-credentials: false
+      - name: CI self-check (workflow lint, no secrets)
+        run: |
+          sha256sum -c - <<'EOF'
+          1fc78424fd22f7c0b9fec8c2f8d3029f3558f9ff6058399dbd08f57ff6816410  .github/scripts/lint_ci.sh
+          30daa29651c547d3569ea47277b7c77d852f132aff187a69a12740839ba90c28  .github/scripts/lint_ci_selftest.sh
+          a96cb0274f37885088855c9fda6213161bc64ed657484e1379cf2ff9502678f3  .github/scripts/ci_golden.json
+          EOF
+          bash .github/scripts/lint_ci.sh .github/workflows/knirvserver-tests.yml
+      - name: CI self-test (lint mutants, no secrets)
+        run: bash .github/scripts/lint_ci_selftest.sh
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.26.0'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.94.1
+          targets: wasm32-wasip1
+      # Builds the SDK core that verify-sdk-core and sync-knirvbao-core.sh read. The build is
+      # scripts/build_core_canonical.sh: it copies core/ and bindings/wasi/ to one fixed absolute
+      # path, builds with the pinned toolchain (1.94.1, the release toolchain) and writes
+      # dist/<version>/knirv_core.wasm and its .sha256 record. The step then fails unless the
+      # digest equals the SDK stamp. The stamp is NOT yet the canonical digest (owner re-stamp
+      # is pending: until then this step fails by design, and CI stays off).
+      - name: build SDK core knirv_core.wasm (CI build; digest must equal the SDK stamp)
+        run: |
+          set -euo pipefail
+          stamp=go-package/internal/core/stamp.go
+          stamped=$(grep -oP '^\s*Digest\s*=\s*"\K[^"]+' "$stamp" || true)
+          [ -n "$stamped" ] || { echo "::error::cannot read Digest from $stamp" >&2; exit 1; }
+          bash scripts/build_core_canonical.sh
+          version=$(grep -oP '^\s*Version\s*=\s*"\K[^"]+' "$stamp")
+          built=$(cut -d' ' -f1 "dist/$version/knirv_core.wasm.sha256")
+          echo "knirv_core.wasm sha256=$built SDK stamp=$stamped"
+          if [ "$built" != "$stamped" ]; then
+            echo "::error::canonical-build knirv_core.wasm ($built) differs from the SDK stamp ($stamped). The gate is working; nothing was re-stamped (owner decision)." >&2
+            exit 1
+          fi
+        working-directory: packages/KNIRVSDK
+      # Produces pkg/embedded/validationchain/bin/validationchain, the one go:embed
+      # input of ./internal/launcher/ that is gitignored and so absent from a fresh
+      # checkout. The other embed inputs (knirvbao/bin/*, transactionchain/bundle/*)
+      # match tracked files and need no build step.
+      - name: build embedded validation chain (go:embed input)
+        run: make validation-chain-build
+        working-directory: packages/KNIRVSERVER
+        env:
+          KNIRVSERVER_BACKEND_DIR: ${{ github.workspace }}/KNIRV_CORP/packages/server/backend_server
+      # Fails loudly if the gateway-link tests are not compiled in. Without this a
+      # fresh checkout (gateway sources or launcher tests untracked) passes green
+      # with the gate silently absent. Check git status / git ls-files if it fires.
+      - name: presence guard (gateway-link tests must be compiled in)
+        run: |
+          list=$(go test -list '.*' ./internal/launcher/) || { echo "::error::go test -list ./internal/launcher/ failed" >&2; exit 1; }
+          fail=0
+          for t in TestGatewayLinkMetaChecks TestGatewayPredicateFingerprintPinned TestOperatorExportedTunnelTokenE2E TestLauncherRefusesSupersetOfGateway; do
+            if ! grep -qxF -- "$t" <<< "$list"; then
+              echo "::error::missing test $t: not in go test -list ./internal/launcher/. The gateway-link sources/tests may be untracked (check git ls-files), so the gate would not run." >&2
+              fail=1
+            fi
+          done
+          exit $fail
+        working-directory: packages/KNIRVSERVER
+      - name: go vet (launcher)
+        run: go vet ./internal/launcher/
+        working-directory: packages/KNIRVSERVER
+      - name: go test (launcher, gateway link required)
+        run: go test -count=1 -timeout 900s ./internal/launcher/
+        working-directory: packages/KNIRVSERVER

@@ -51,7 +51,7 @@ func newChainGateServer(t *testing.T) (*httptest.Server, *chainStub) {
 
 func chainGateToken(t *testing.T, secret string, role string) string {
 	t.Helper()
-	claims := jwt.MapClaims{"role": role, "exp": time.Now().Add(time.Hour).Unix()}
+	claims := jwt.MapClaims{"role": role, "sub": "test-admin", "exp": time.Now().Add(time.Hour).Unix()}
 	return "Bearer " + signAdminToken(t, jwt.SigningMethodHS256, secret, claims)
 }
 

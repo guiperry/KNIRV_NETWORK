@@ -195,15 +195,23 @@ func writeLoopKNIRVGraph(t *testing.T) string {
 	return path
 }
 
-// The pid file holds only the number, with a trailing newline.
+// The pid file holds "<pid>\n<start>\n": the pid, then the start time (0 when the
+// process is not readable, e.g. the pid is not live or /proc is absent).
 func TestPIDFileRoundTrip(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "run", "knirvgraph.pid")
 	if err := writePIDFile(p, 4242); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(p)
-	if strings.TrimSpace(string(raw)) != strconv.Itoa(4242) {
-		t.Fatalf("pid file content %q", raw)
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(lines) != 2 || lines[0] != strconv.Itoa(4242) {
+		t.Fatalf("pid file content %q, want \"4242\\n<start>\\n\"", raw)
+	}
+	// Pin the start time to what procStartTime reports for pid 4242: its value when that pid
+	// is live, or 0 when it is not (writePIDFile records 0 then, as procStartTime returns 0).
+	wantStart, _ := procStartTime(4242)
+	if lines[1] != strconv.FormatUint(wantStart, 10) {
+		t.Fatalf("pid file start time %q, want %d", lines[1], wantStart)
 	}
 	if got, ok := readPIDFile(p); !ok || got != 4242 {
 		t.Fatalf("read = %d, %v", got, ok)

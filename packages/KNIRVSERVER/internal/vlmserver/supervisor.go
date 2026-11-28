@@ -43,10 +43,14 @@ type Config struct {
 	StartupTimeout time.Duration
 	// StableAfter is how long a server must stay healthy before its restart counter
 	// resets (default 2m).
-	StableAfter    time.Duration
-	RestartBackoff []time.Duration // default 10s, 30s, 2m, 5m
-	StopTimeout    time.Duration   // default 20s
-	Logf           func(format string, args ...any)
+	StableAfter         time.Duration
+	MaxArtifactFailures int
+	RestartBackoff      []time.Duration // default 10s, 30s, 2m, 5m
+	StopTimeout         time.Duration   // default 20s
+	Logf                func(format string, args ...any)
+	// StatusChange receives only meaningful state transitions. It lets the
+	// launcher publish warm-up without turning every /health 503 into an event.
+	StatusChange func(state, note string)
 }
 
 // Supervisor keeps one llama-server running with the planned arguments.
@@ -61,6 +65,10 @@ type Supervisor struct {
 	cmd      *exec.Cmd
 	cmdDone  chan struct{}
 	stopping bool
+
+	runOnceFn func(context.Context) (time.Duration, error)
+	sleep     func(context.Context, time.Duration) bool
+	now       func() time.Time
 }
 
 // New fills defaults and returns a Supervisor that has not started anything yet.
@@ -97,6 +105,9 @@ func New(cfg Config) *Supervisor {
 	}
 	if cfg.RestartBackoff == nil {
 		cfg.RestartBackoff = []time.Duration{10 * time.Second, 30 * time.Second, 2 * time.Minute, 5 * time.Minute}
+	}
+	if cfg.MaxArtifactFailures <= 0 {
+		cfg.MaxArtifactFailures = MaxArtifactMissingFailures
 	}
 	if cfg.StopTimeout <= 0 {
 		cfg.StopTimeout = 20 * time.Second
@@ -176,10 +187,37 @@ func (s *Supervisor) Status() map[string]any {
 	return doc
 }
 
+func (s *Supervisor) StartupStatus() StartupStatus {
+	out := ReadStartupStatus(s.cfg.DataDir)
+	s.mu.Lock()
+	state, note := s.state, s.note
+	plan := s.plan
+	s.mu.Unlock()
+	if state != "" {
+		out.State = state
+	}
+	if state == StateDegraded && note != "" {
+		out.Reason = note
+		out.Persistent = true
+	}
+	if out.Backend == "" && plan != nil {
+		out.Backend = plan.Mode
+	}
+	return out
+}
+
 func (s *Supervisor) setState(state, note string) {
 	s.mu.Lock()
+	if s.state == state && s.note == note {
+		s.mu.Unlock()
+		return
+	}
 	s.state, s.note = state, note
+	change := s.cfg.StatusChange
 	s.mu.Unlock()
+	if change != nil {
+		change(state, note)
+	}
 }
 
 // Run blocks until ctx ends, keeping the server up. It returns ctx.Err().
@@ -191,13 +229,35 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
+	if degraded, err := loadDegraded(s.cfg.DataDir); err == nil {
+		s.setState(StateDegraded, degraded.Reason)
+		s.cfg.Logf("VLM is degraded; it will not restart until explicit reprovision: %s", degraded.Reason)
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		s.cfg.Logf("warning: could not read VLM degraded state: %v; continuing startup", err)
+	}
+
+	runOnce := s.runOnceFn
+	if runOnce == nil {
+		runOnce = s.runOnce
+	}
+	sleep := s.sleep
+	if sleep == nil {
+		sleep = sleepCtx
+	}
+	now := s.now
+	if now == nil {
+		now = time.Now
+	}
+
 	failures := 0
+	artifactFailures := 0
 	for {
 		if ctx.Err() != nil {
 			s.setState("stopped", "")
 			return ctx.Err()
 		}
-		readyFor, err := s.runOnce(ctx)
+		readyFor, err := runOnce(ctx)
 		if ctx.Err() != nil {
 			s.stopChild()
 			s.setState("stopped", "")
@@ -205,6 +265,28 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 		if readyFor >= s.cfg.StableAfter {
 			failures = 0
+			artifactFailures = 0
+		}
+		var missing *ArtifactMissingError
+		if errors.As(err, &missing) {
+			artifactFailures++
+			if artifactFailures >= s.cfg.MaxArtifactFailures {
+				reason := degradedReason(missing.Variants)
+				st := degradedState{
+					Version:    degradedStateVersion,
+					State:      StateDegraded,
+					Reason:     reason,
+					Variants:   missing.Variants,
+					Attempts:   artifactFailures,
+					ObservedAt: now().UTC(),
+				}
+				if perr := persistDegraded(s.cfg.DataDir, st); perr != nil {
+					s.cfg.Logf("warning: could not persist VLM degraded state: %v", perr)
+				}
+				s.setState(StateDegraded, reason)
+				s.cfg.Logf("VLM terminal state: %s", reason)
+				return nil
+			}
 		}
 		failures++
 		wait := s.backoff(failures)
@@ -214,7 +296,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 		s.setState("restarting", fmt.Sprintf("%s; restarting in %s", msg, wait))
 		s.cfg.Logf("%s; restarting in %s (restart %d)", msg, wait, failures)
-		if !sleepCtx(ctx, wait) {
+		if !sleep(ctx, wait) {
 			s.stopChild()
 			s.setState("stopped", "")
 			return ctx.Err()
@@ -291,7 +373,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Duration, error) {
 
 	cmd := exec.Command(bin, args...)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = newProcessGroupAttr()
 	if err := cmd.Start(); err != nil {
 		return 0, fmt.Errorf("start llama-server: %w", err)
 	}
@@ -300,7 +382,7 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Duration, error) {
 	s.mu.Lock()
 	s.cmd, s.cmdDone = cmd, done
 	s.mu.Unlock()
-	s.setState("starting", fmt.Sprintf("loading %s", s.cfg.ModelName))
+	s.setState("warming", fmt.Sprintf("loading %s", s.cfg.ModelName))
 
 	if err := s.waitHealthy(ctx, done); err != nil {
 		s.stopChild()
@@ -327,6 +409,7 @@ func (s *Supervisor) waitHealthy(ctx context.Context, exited <-chan struct{}) er
 		if s.healthy() {
 			return nil
 		}
+		s.setState("warming", fmt.Sprintf("loading %s", s.cfg.ModelName))
 		if time.Now().After(deadline) {
 			return fmt.Errorf("not healthy after %s", s.cfg.StartupTimeout)
 		}
@@ -389,13 +472,13 @@ func (s *Supervisor) stopChild() {
 		return
 	}
 	pgid := cmd.Process.Pid
-	_ = syscall.Kill(-pgid, syscall.SIGTERM)
+	_ = signalProcessGroup(pgid, syscall.SIGTERM)
 	select {
 	case <-done:
 		return
 	case <-time.After(s.cfg.StopTimeout):
 	}
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	_ = signalProcessGroup(pgid, syscall.SIGKILL)
 	<-done
 }
 
@@ -444,16 +527,53 @@ func (s *Supervisor) resolveServer(ctx context.Context, host Host) (string, erro
 	if p := os.Getenv("KNIRV_VLM_LLAMA_SERVER"); p != "" {
 		return ResolveBinary("", s.cfg.DataDir)
 	}
+
+	now := s.now
+	if now == nil {
+		now = time.Now
+	}
+	record := func(spec BuildSpec) {
+		if err := recordBackendChoice(s.cfg.DataDir, spec, now()); err != nil {
+			s.cfg.Logf("warning: could not persist VLM backend choice: %v", err)
+		}
+	}
+
 	nvcc := FindNVCC()
 	spec := ChooseBuild(host, nvcc)
-	s.setState("building", "llama-server: "+spec.Variant)
+	if recorded, err := loadBackendChoice(s.cfg.DataDir); err == nil {
+		// A recorded CPU choice stays sticky only while the CUDA artifact is absent. Once
+		// a verified CUDA artifact exists, the host gets CUDA again.
+		if !recorded.CUDA && spec.CUDA && !hasBuild(s.cfg.DataDir, spec) {
+			s.cfg.Logf("using recorded CPU backend %s (%s)", recorded.Variant, recorded.Reason)
+			spec = ChooseCPU(host)
+		}
+	}
+	if spec.CUDA {
+		state, err := readProvisioningState(s.cfg.DataDir)
+		if err != nil {
+			s.cfg.Logf("CUDA artifact provisioning state is invalid (%v); trying CPU artifact", err)
+			spec = ChooseCPU(host)
+		}
+		if spec.CUDA && state.Key == CacheKey(spec) && !mayProvision(state, now()) {
+			s.cfg.Logf("CUDA artifact provisioning deferred; trying CPU artifact")
+			spec = ChooseCPU(host)
+		}
+	}
+	record(spec)
+	s.setState("provisioning", "llama-server artifact: "+spec.Variant)
 	dir, err := EnsureBuild(ctx, s.cfg.DataDir, spec, s.cfg.Logf)
+	wantedCUDA := spec.CUDA
+	var cudaMissing *ArtifactMissingError
 	if err != nil && spec.CUDA {
-		s.cfg.Logf("warning: CUDA build failed (%v); retrying with the CPU build", err)
+		if errors.As(err, &cudaMissing) {
+			cudaMissing = &ArtifactMissingError{Variants: append([]string(nil), cudaMissing.Variants...), CacheKeys: append([]string(nil), cudaMissing.CacheKeys...)}
+		}
+		s.cfg.Logf("warning: CUDA artifact unavailable (%v); trying CPU artifact; use vlm-provision to retry CUDA", err)
 		// Do not call ChooseBuild(host, "") here. That intentionally retains the
 		// CUDA variant so a runtime-only host can reuse a prebuilt CUDA binary, and
 		// therefore used to retry with CUDAHome="" forever.
 		spec = ChooseCPU(host)
+		record(spec)
 		dir, err = EnsureBuild(ctx, s.cfg.DataDir, spec, s.cfg.Logf)
 	}
 	if err != nil {
@@ -461,6 +581,15 @@ func (s *Supervisor) resolveServer(ctx context.Context, host Host) (string, erro
 		if p, perr := ResolveBinary("", s.cfg.DataDir); perr == nil {
 			s.cfg.Logf("warning: no build for this host (%v); using %s", err, p)
 			return p, nil
+		}
+		if wantedCUDA && cudaMissing != nil {
+			var cpuMissing *ArtifactMissingError
+			if errors.As(err, &cpuMissing) {
+				return "", &ArtifactMissingError{
+					Variants:  append(append([]string(nil), cudaMissing.Variants...), cpuMissing.Variants...),
+					CacheKeys: append(append([]string(nil), cudaMissing.CacheKeys...), cpuMissing.CacheKeys...),
+				}
+			}
 		}
 		return "", err
 	}

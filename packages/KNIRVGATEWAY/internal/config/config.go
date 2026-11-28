@@ -49,6 +49,10 @@ type Config struct {
 	TunnelRegistryRelayPort   int
 	TunnelRegistrySTUNPort    int
 
+	// CloudflaredTokenFile is the absolute path to a file that holds the
+	// cloudflared tunnel token (TUNNEL_TOKEN_FILE). Empty = unset.
+	CloudflaredTokenFile string
+
 	// Operator Registry
 	OperatorRegistryEnabled bool
 	OperatorRegistryPort    int
@@ -197,14 +201,11 @@ func Load() (*Config, error) {
 	_ = godotenv.Load(".env")
 
 	networkMode := resolveNetworkMode()
-	defaultChainID := "knirv-1"
-	if strings.EqualFold(networkMode, "testnet") {
-		defaultChainID = "knirv-testnet-1"
-	}
+	defaultChainID := defaultChainIDForMode(networkMode)
 	cfg := &Config{
 		Port:                       getEnvInt("PORT", 8080),
 		SocketPath:                 getEnv("SOCKET_PATH", ""),
-		ChainID:                    getEnv("KNIRV_CHAIN_ID", defaultChainID),
+		ChainID:                    CanonicalChainID(getEnv("KNIRV_CHAIN_ID", defaultChainID)),
 		PublicHost:                 getEnv("PUBLIC_HOST", "localhost"),
 		DisableDHT:                 getEnvBool("DISABLE_DHT", false),
 		DHTPort:                    getEnvInt("DHT_PORT", 0), // 0 means auto-select
@@ -221,6 +222,7 @@ func Load() (*Config, error) {
 		TunnelRegistryControlPort:  getEnvInt("TUNNEL_REGISTRY_CONTROL_PORT", 3003),
 		TunnelRegistryRelayPort:    getEnvInt("TUNNEL_REGISTRY_PUBLIC_RELAY_PORT", 3004),
 		TunnelRegistrySTUNPort:     getEnvInt("TUNNEL_REGISTRY_STUN_PORT", 3005),
+		CloudflaredTokenFile:       getEnv("TUNNEL_TOKEN_FILE", ""),
 		OperatorRegistryEnabled:    getEnvBool("OPERATOR_REGISTRY_ENABLED", false), // Disabled by default
 		OperatorRegistryPort:       getEnvInt("OPERATOR_REGISTRY_PORT", 3006),
 		WebGUIEnabled:              getEnvBool("WEBGUI_ENABLED", true),
@@ -280,6 +282,10 @@ func Load() (*Config, error) {
 		BridgeHomeserverDomain:     getEnv("BRIDGE_HOMESERVER_DOMAIN", ""),
 	}
 
+	if err := applyChainRoleClientOnly(cfg); err != nil {
+		return nil, err
+	}
+
 	production := strings.EqualFold(networkMode, "production") || strings.EqualFold(networkMode, "prod") || strings.EqualFold(networkMode, "mainnet")
 	if cfg.SessionSecret == "" {
 		if production {
@@ -327,12 +333,107 @@ func getEnvBool(key string, defaultValue bool) bool {
 // testnet tunnels.
 func resolveNetworkMode() string {
 	if mode := os.Getenv("KNIRV_NETWORK_MODE"); mode != "" {
-		return mode
+		return foldKnownNetworkMode(mode)
 	}
 	if getEnvBool("KNIRV_TESTNET", false) {
 		return "testnet"
 	}
 	return "production"
+}
+
+// foldKnownNetworkMode lower-cases and trims an explicit KNIRV_NETWORK_MODE
+// that names one of the four deployment classes, matching KNIRVORACLE's mode
+// rule. Any other value is returned verbatim, as before.
+func foldKnownNetworkMode(raw string) string {
+	folded := strings.ToLower(strings.TrimSpace(raw))
+	switch folded {
+	case "production", "testnet", "development", "enterprise":
+		return folded
+	}
+	return raw
+}
+
+// Canonical chain IDs. ChainIDMainnet is the production default; ChainIDTestnet
+// is the canonical testnet ID shared with KNIRVCHAIN, KNIRVSERVER and the SDK.
+const (
+	ChainIDMainnet = "knirv-mainnet"
+	ChainIDTestnet = "knirv-testnet-1"
+	// chainIDLegacyDefault is the pre-InitOps7b production default. It is kept
+	// only so non-production, non-testnet modes keep their existing value.
+	chainIDLegacyDefault = "knirv-1"
+)
+
+// chainIDAliases records alternate spellings of the testnet chain ID. They
+// are recorded, never deleted: an explicit KNIRV_CHAIN_ID equal to an alias is
+// rewritten to the canonical ID by CanonicalChainID.
+var chainIDAliases = map[string]string{
+	"knirv-server-testnet": ChainIDTestnet,
+	"testnet":              ChainIDTestnet,
+}
+
+// CanonicalChainID maps a recorded alias to its canonical chain ID. Any other
+// value (including the production IDs) is returned unchanged.
+func CanonicalChainID(id string) string {
+	if canonical, ok := chainIDAliases[strings.TrimSpace(id)]; ok {
+		return canonical
+	}
+	return id
+}
+
+// defaultChainIDForMode returns the chain ID used when KNIRV_CHAIN_ID is unset.
+// Testnet gets the testnet ID; production (the resolved default when no mode
+// is set) gets the production ID. Other explicit modes keep the legacy value.
+func defaultChainIDForMode(networkMode string) string {
+	switch {
+	case strings.EqualFold(networkMode, "testnet"):
+		return ChainIDTestnet
+	case strings.EqualFold(networkMode, "production"),
+		strings.EqualFold(networkMode, "prod"),
+		strings.EqualFold(networkMode, "mainnet"):
+		return ChainIDMainnet
+	default:
+		return chainIDLegacyDefault
+	}
+}
+
+// applyChainRoleClientOnly enforces that a Root node is never ClientOnly.
+//
+//   - CHAIN_CLIENT_ONLY unset: the default follows the role (Root => false,
+//     every other role => true).
+//   - CHAIN_CLIENT_ONLY explicitly true with CHAIN_NODE_ROLE=Root: refused at
+//     load. A Root that skips self-announce and mDNS is a contradictory config,
+//     so the gateway fails loudly instead of silently overriding it.
+//   - CHAIN_CLIENT_ONLY explicitly false with Root: accepted.
+func applyChainRoleClientOnly(cfg *Config) error {
+	isRoot := strings.EqualFold(strings.TrimSpace(cfg.ChainNodeRole), "root")
+	raw := os.Getenv("CHAIN_CLIENT_ONLY")
+	if raw == "" {
+		cfg.ChainClientOnly = !isRoot
+		return nil
+	}
+	clientOnly, err := parseChainClientOnly(raw)
+	if err != nil {
+		return err
+	}
+	if isRoot && clientOnly {
+		return fmt.Errorf("CHAIN_NODE_ROLE=Root cannot be combined with CHAIN_CLIENT_ONLY=true: unset CHAIN_CLIENT_ONLY or set it to false")
+	}
+	cfg.ChainClientOnly = clientOnly
+	return nil
+}
+
+// parseChainClientOnly parses CHAIN_CLIENT_ONLY case-insensitively and ignores
+// surrounding spaces. Any other value is refused at load, so a spelling such
+// as TRUE or True cannot slip past the Root refusal as false. Other boolean
+// env vars keep the strict getEnvBool parsing.
+func parseChainClientOnly(raw string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "1", "yes", "on":
+		return true, nil
+	case "false", "0", "no", "off":
+		return false, nil
+	}
+	return false, fmt.Errorf("CHAIN_CLIENT_ONLY=%q is not a recognised boolean: use true/false, 1/0, yes/no or on/off", raw)
 }
 
 func getEnvArray(key string, defaultValue []string) []string {

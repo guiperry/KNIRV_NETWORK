@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"encoding/hex"
+	"strings"
 	"testing"
 
 	knirvsigning "github.com/guiperry/knirv-sdk-go/signing"
@@ -22,27 +23,34 @@ func legacyRootSignerForTest(t *testing.T) knirvsigning.RemoteSigner {
 	return s
 }
 
-// TestRootRegistrySignerFallsBackWithoutBao: with no OpenBao manager the root
-// registry record must be signed by the named legacy-local source, never silently.
-func TestRootRegistrySignerFallsBackWithoutBao(t *testing.T) {
-	legacy := legacyRootSignerForTest(t)
+// TestRootRegistrySignerFailsClosedWithoutBao: with no OpenBao manager the root
+// registry signer must fail closed; there is no legacy-local fallback.
+func TestRootRegistrySignerFailsClosedWithoutBao(t *testing.T) {
+	owner := legacyRootSignerForTest(t)
+	buf := captureRootSignerLog(t)
 	app := &ServerApp{}
-	got, source := app.rootRegistrySigner(context.Background(), legacy)
-	if source != "legacy-local" {
-		t.Fatalf("source = %q, want legacy-local", source)
+	got, source, err := app.rootRegistrySigner(context.Background(), owner)
+	if err == nil {
+		t.Fatal("rootRegistrySigner returned nil with no OpenBao manager; fail closed required")
 	}
-	if got != legacy {
-		t.Fatal("expected the legacy signer to be returned on fallback")
+	if got != nil || source == "legacy-local" {
+		t.Fatalf("signer=%v source=%q; neither may be a legacy fallback", got, source)
+	}
+	if !strings.Contains(err.Error(), "OpenBao manager not configured") {
+		t.Fatalf("reason not surfaced: %v", err)
+	}
+	if !strings.Contains(buf.String(), "fail closed") || strings.Contains(buf.String(), "legacy-local fallback") {
+		t.Fatalf("log must say fail closed, not fallback: %q", buf.String())
 	}
 }
 
 // TestRootRegistrySignerNilApp covers a nil receiver (defensive: launcher paths may
-// run before the app is fully wired) and still falls back to the legacy signer.
+// run before the app is fully wired) and must also fail closed.
 func TestRootRegistrySignerNilApp(t *testing.T) {
-	legacy := legacyRootSignerForTest(t)
+	owner := legacyRootSignerForTest(t)
 	var app *ServerApp
-	got, source := app.rootRegistrySigner(context.Background(), legacy)
-	if source != "legacy-local" || got != legacy {
-		t.Fatalf("nil app: source=%q got=%v", source, got)
+	got, source, err := app.rootRegistrySigner(context.Background(), owner)
+	if err == nil || got != nil || source == "legacy-local" {
+		t.Fatalf("nil app: err=%v signer=%v source=%q", err, got, source)
 	}
 }

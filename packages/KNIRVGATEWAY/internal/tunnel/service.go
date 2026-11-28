@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 // Service manages the tunnel registry functionality
@@ -118,6 +119,13 @@ func (s *Service) startPruning() {
 	}()
 }
 
+func pruneSummaryLevel(prunedCount, skippedCount int) zapcore.Level {
+	if prunedCount == 0 && skippedCount == 0 {
+		return zapcore.DebugLevel
+	}
+	return zapcore.InfoLevel
+}
+
 // stopPruning stops the periodic connection pruning
 func (s *Service) stopPruning() {
 	if s.pruneTicker != nil {
@@ -133,8 +141,6 @@ func (s *Service) pruneInactiveConnections() {
 	prunedCount := 0
 	skippedCount := 0
 	activeCount := 0
-
-	s.logger.Info("Running inactive connection pruning")
 
 	connectionRegistryMu.Lock()
 	defer connectionRegistryMu.Unlock()
@@ -173,6 +179,9 @@ func (s *Service) pruneInactiveConnections() {
 		}
 	}
 
+	level := pruneSummaryLevel(len(connectionsToPrune), skippedCount)
+	s.logger.Log(level, "Running inactive connection pruning")
+
 	// Prune the identified connections
 	for _, connectionID := range connectionsToPrune {
 		info := connectionRegistry[connectionID]
@@ -196,7 +205,7 @@ func (s *Service) pruneInactiveConnections() {
 		prunedCount++
 	}
 
-	s.logger.Info("Connection pruning completed",
+	s.logger.Log(level, "Connection pruning completed",
 		zap.Int("active", activeCount),
 		zap.Int("pruned", prunedCount),
 		zap.Int("skipped", skippedCount))

@@ -132,7 +132,7 @@ func ApplyTestnetDefaults(cfg *Config) {
 			cfg.Testnet.RPCPort = 26657
 		}
 		if cfg.Testnet.P2PPort == 0 {
-			cfg.Testnet.P2PPort = 26656
+			cfg.Testnet.P2PPort = 4001
 		}
 		if cfg.Testnet.Validators == 0 {
 			cfg.Testnet.Validators = 3
@@ -148,6 +148,9 @@ func ApplyTestnetDefaults(cfg *Config) {
 		cfg.ChainID = cfg.Testnet.ChainID
 		cfg.Port = uint64(cfg.Testnet.APIPort)
 		cfg.P2PPort = uint64(cfg.Testnet.P2PPort)
+		if cfg.IsRoot {
+			cfg.ClientOnly = false
+		}
 		cfg.Testnet.DisableXIONBridge = true
 		cfg.Testnet.SimplifiedConsensus = true
 

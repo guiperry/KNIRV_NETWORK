@@ -115,7 +115,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	// Own process group: a terminal Ctrl+C then reaches only the launcher, which
 	// stops ulorad through Stop, and Stop can signal the whole group.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = newProcessGroupAttr()
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start ulorad: %w", err)
 	}
@@ -166,7 +166,7 @@ func (m *Manager) killGroup(sig syscall.Signal) {
 	if m.cmd == nil || m.cmd.Process == nil {
 		return
 	}
-	if err := syscall.Kill(-m.cmd.Process.Pid, sig); err != nil {
+	if err := signalGroup(m.cmd.Process.Pid, sig); err != nil {
 		_ = m.cmd.Process.Signal(sig)
 	}
 }

@@ -11,7 +11,9 @@ import (
 // childEnv returns the environment for a launcher-owned child process: base (or the
 // launcher's own os.Environ() when base is nil) with every KNIRV_BAO_TOKEN entry removed
 // (Q87). The launcher's ambient admin token is never inherited by any child it spawns.
-// Neither input is modified.
+// Every CLOUDFLARE_*_TUNNEL_TOKEN name is removed as well (F2): the gateway receives its tunnel
+// token only through TUNNEL_TOKEN_FILE, so no other child (xion, text-embedder, IPFS, ...) may see
+// one. There is no documented exception. Neither input is modified.
 func childEnv(base []string, extra ...string) []string {
 	if base == nil {
 		base = os.Environ()
@@ -19,7 +21,7 @@ func childEnv(base []string, extra ...string) []string {
 	env := make([]string, 0, len(base)+len(extra))
 	env = append(env, base...)
 	env = append(env, extra...)
-	return StripBaoAdminToken(env)
+	return stripEnvNames(StripBaoAdminToken(env), tunnelTokenEnvNames...)
 }
 
 // newChildCmd is the single constructor for launcher-owned child commands. It builds the

@@ -286,10 +286,13 @@ func TestDownloadIdleWatchdogKeepsActiveSlowBody(t *testing.T) {
 	requireHTTPS = false
 	t.Cleanup(func() { requireHTTPS = true })
 	oldIdle := bodyIdleTimeout
-	bodyIdleTimeout = 300 * time.Millisecond
+	// Margins are wide so scheduler stalls on a loaded machine do not trip the
+	// watchdog: each gap is 200 ms against a 1 s idle limit (5x), and the whole
+	// body takes about 2 s, so a watchdog that ignored activity would still fire.
+	bodyIdleTimeout = 1 * time.Second
 	t.Cleanup(func() { bodyIdleTimeout = oldIdle })
 
-	payload := bytes.Repeat([]byte("a"), 50)
+	payload := bytes.Repeat([]byte("a"), 100)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
 		for i := 0; i < len(payload); i += 10 {
@@ -297,7 +300,7 @@ func TestDownloadIdleWatchdogKeepsActiveSlowBody(t *testing.T) {
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
-			time.Sleep(120 * time.Millisecond) // each gap is under the idle limit
+			time.Sleep(200 * time.Millisecond) // each gap is well under the idle limit
 		}
 	}))
 	defer srv.Close()
@@ -309,7 +312,7 @@ func TestDownloadIdleWatchdogKeepsActiveSlowBody(t *testing.T) {
 	if err := download(context.Background(), srv.Client(), f, path, func(string, ...any) {}); err != nil {
 		t.Fatalf("an active body must not be aborted by the idle watchdog: %v", err)
 	}
-	if elapsed := time.Since(start); elapsed <= 300*time.Millisecond {
+	if elapsed := time.Since(start); elapsed <= 1*time.Second {
 		t.Fatalf("download finished in %s; it must outlast the idle limit to prove activity resets it", elapsed)
 	}
 	got, err := os.ReadFile(path)
@@ -343,6 +346,32 @@ func TestResolveBinaryErrorsWithAHint(t *testing.T) {
 	t.Setenv("KNIRV_VLM_LLAMA_SERVER", "")
 	if _, err := ResolveBinary("", t.TempDir()); err == nil || !strings.Contains(err.Error(), "KNIRV_VLM_LLAMA_SERVER") {
 		t.Fatalf("want a hint naming the env var, got %v", err)
+	}
+}
+
+func TestWarmupPublishesOneStatusForRepeated503Polls(t *testing.T) {
+	var events []string
+	var polls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if polls.Add(1) <= 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	host, portText, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, _ := strconv.Atoi(portText)
+	s := New(Config{Host: host, Port: port, StartupTimeout: 5 * time.Second, StatusChange: func(state, note string) { events = append(events, state+":"+note) }})
+	if err := s.waitHealthy(context.Background(), make(chan struct{})); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(events, ","), "warming:loading "+MiniCPMModelName; got != want {
+		t.Fatalf("503 polls emitted %q, want %q", got, want)
 	}
 }
 
@@ -469,5 +498,5 @@ func killGroup(pid int) error {
 	if pid <= 0 {
 		return fmt.Errorf("refusing to signal process group %d", pid)
 	}
-	return syscall.Kill(-pid, syscall.SIGKILL)
+	return signalProcessGroup(pid, syscall.SIGKILL)
 }

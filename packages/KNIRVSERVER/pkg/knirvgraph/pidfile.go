@@ -177,26 +177,48 @@ func waitForProcessExit(rec pidRecord, name string, deadline time.Duration) bool
 	}
 }
 
+// stopCheck is the platform gate killStaleGraph consults before it reads a record. It is
+// stopSupported in production; tests replace it to drive the unsupported-platform path on linux.
+var stopCheck = stopSupported
+
 // killStaleGraph stops a KNIRVGRAPH left behind by an earlier run. It signals only
 // the pid recorded in pidFile, and only while that pid is still the same process:
 // named binaryName and started at the recorded time. A reused pid, a dev instance,
 // a record without a start time, or another owner's child is never signalled. The
-// pid file is removed either way.
-func killStaleGraph(pidFile, binaryName string) {
+// pid file is removed either way, except on platforms that cannot stop a process
+// (stopSupported): there it returns the error and leaves the record in place.
+func killStaleGraph(pidFile, binaryName string) error {
 	if pidFile == "" || binaryName == "" {
-		return
+		return nil
+	}
+	// With no pid file there is nothing to stop on any platform, so startup must not fail.
+	// The platform check runs before the record is parsed: a record written on a platform
+	// that cannot stop processes (Windows writes start 0, which readPIDRecord rejects) must
+	// fail closed and be kept, not be deleted as if it were garbage.
+	//
+	// Windows operator note (fail closed, no code change): writePIDFile runs on every start
+	// but removePIDFileFor runs only on a clean stop. So after a crash of KNIRVGRAPH on
+	// Windows the record stays, stopCheck fails, and every later Start returns "pid file
+	// kept" until someone deletes the record by hand: <app data dir>/run/knirvgraph.pid
+	// (see pidFilePath). Nothing is signalled, because Windows has no /proc identity check.
+	if _, err := os.Lstat(pidFile); err != nil {
+		return nil
+	}
+	if err := stopCheck(); err != nil {
+		return err
 	}
 	rec, ok := readPIDRecord(pidFile)
 	if !ok {
 		_ = os.Remove(pidFile)
-		return
+		return nil
 	}
 	if isOwnedChild(rec, binaryName) {
-		_ = syscall.Kill(rec.pid, syscall.SIGTERM)
+		_ = signalChild(rec.pid, syscall.SIGTERM)
 		if !waitForProcessExit(rec, binaryName, time.Second) {
-			_ = syscall.Kill(rec.pid, syscall.SIGKILL)
+			_ = signalChild(rec.pid, syscall.SIGKILL)
 			waitForProcessExit(rec, binaryName, 2*time.Second)
 		}
 	}
 	_ = os.Remove(pidFile)
+	return nil
 }

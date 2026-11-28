@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -36,8 +37,24 @@ func newAdminD1Client(logger *zap.Logger) *d1.Client {
 		databaseID = defaultD1DatabaseID
 	}
 
-	logger.Info("Admin D1 endpoints enabled", zap.String("account_id", creds.AccountID), zap.String("database_id", databaseID))
+	logAdminD1Enabled(logger, creds.AccountID, databaseID)
 	return d1.NewClient(creds.AccountID, databaseID, creds.APIToken)
+}
+
+func redactD1Identifier(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "<unset>"
+	}
+	sum := sha256.Sum256([]byte(value))
+	return fmt.Sprintf("sha256:%x", sum[:4])
+}
+
+func logAdminD1Enabled(logger *zap.Logger, accountID, databaseID string) {
+	logger.Info("Admin D1 endpoints enabled",
+		zap.String("account_id", redactD1Identifier(accountID)),
+		zap.String("database_id", redactD1Identifier(databaseID)),
+	)
 }
 
 func (s *Server) requireD1(w http.ResponseWriter) bool {

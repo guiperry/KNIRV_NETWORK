@@ -194,3 +194,4 @@ packages/KNIRVSERVER/pkg/embedded/knirvbao/plugin/assets/knirv_core.wasm
 /.ua/intermediate
 /.ua/tmp
 packages/KNIRVSERVER/pkg/embedded/validationchain/bin/validationchain.prebuilt.bak
+packages/KNIRVSERVER/vlm-provision

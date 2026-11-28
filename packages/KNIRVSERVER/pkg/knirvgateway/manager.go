@@ -155,6 +155,10 @@ type ManagerConfig struct {
 	Stdout                   io.Writer
 	Stderr                   io.Writer
 	EnvOverrides             map[string]string // extra env vars (e.g. Cloudflare creds from root.key)
+	// TunnelTokens are the Cloudflare tunnel tokens for the gateway. They are never placed in
+	// the gateway's environment: the selected one is handed over in a 0600 file named by
+	// TUNNEL_TOKEN_FILE (see tunnel_token_file.go).
+	TunnelTokens TunnelTokenCandidates
 }
 
 type PortConfig struct {
@@ -360,6 +364,32 @@ func (m *Manager) Start(ctx context.Context) error {
 	// credential before the authoritative override.
 	env = withEnvOverrides(env, m.config.EnvOverrides)
 
+	// Tunnel tokens reach the gateway only as a 0600 file named by TUNNEL_TOKEN_FILE.
+	// Remove a token file left by an earlier run first. There is no environment fallback:
+	// when the file cannot be written the gateway starts without a tunnel token. The error
+	// names paths and error kinds only, never a token.
+	gatewayRunDir := filepath.Join(getGatewayAppDataDir(), "run")
+	if err := removeTunnelTokenFiles(gatewayRunDir); err != nil {
+		m.logger.Warn("could not remove a stale KNIRVGATEWAY tunnel token file", zap.Error(err))
+	}
+	// The decision is made by gatewayTokenEnv: fail closed when KNIRV_NETWORK_MODE is not set
+	// and the gateway's working directory has .env files that may set the mode (dotEnvModeGate).
+	// No token file is written then. Otherwise the mode is resolved as KNIRVGATEWAY resolves it
+	// (gatewayNetworkMode).
+	workDir, _ := os.Getwd()
+	env, tokenNotice, dotEnvFound, tokenErr := gatewayTokenEnv(env, os.Getenv, workDir, m.config.TunnelTokens, gatewayRunDir)
+	if len(dotEnvFound) > 0 {
+		m.logger.Error("KNIRVGATEWAY starts without a tunnel token: the network mode is not set in this environment (KNIRV_NETWORK_MODE) and the gateway working directory has .env files that may set it; set KNIRV_NETWORK_MODE for the backend",
+			zap.Strings("files", dotEnvFound))
+	}
+	if tokenNotice != "" {
+		m.logger.Warn(tokenNotice)
+	}
+	if tokenErr != nil {
+		m.logger.Error("KNIRVGATEWAY starts without a tunnel token: the token file could not be written; there is no environment fallback",
+			zap.Error(tokenErr))
+	}
+
 	env = append(env, fmt.Sprintf("PORT=%d", gatewayPort))
 
 	args := []string{}
@@ -376,9 +406,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	} else {
 		m.cmd.Stderr = os.Stderr
 	}
-	m.cmd.SysProcAttr = &syscall.SysProcAttr{
-		Setpgid: true,
-	}
+	m.cmd.SysProcAttr = newProcessGroupAttr()
 
 	if err := m.cmd.Start(); err != nil {
 		return fmt.Errorf("failed to start KNIRVGATEWAY: %w", err)
@@ -481,6 +509,13 @@ func (m *Manager) Stop(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	// The gateway reads its token file once at start, so the file is removed on every stop path.
+	defer func() {
+		if err := removeTunnelTokenFiles(filepath.Join(getGatewayAppDataDir(), "run")); err != nil {
+			m.logger.Warn("could not remove the KNIRVGATEWAY tunnel token file", zap.Error(err))
+		}
+	}()
+
 	if !m.running || m.cmd == nil || m.cmd.Process == nil {
 		return nil
 	}
@@ -490,7 +525,7 @@ func (m *Manager) Stop(ctx context.Context) error {
 	if err := m.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		m.logger.Warn("Failed to send SIGTERM, forcing kill",
 			zap.Error(err))
-		syscall.Kill(-m.cmd.Process.Pid, syscall.SIGKILL)
+		killProcessGroup(m.cmd.Process.Pid)
 	}
 
 	done := make(chan error, 1)
@@ -509,7 +544,7 @@ func (m *Manager) Stop(ctx context.Context) error {
 		return nil
 	case <-time.After(m.config.StopTimeout):
 		m.logger.Warn("Timeout waiting for graceful shutdown, forcing kill")
-		syscall.Kill(-m.cmd.Process.Pid, syscall.SIGKILL)
+		killProcessGroup(m.cmd.Process.Pid)
 		select {
 		case <-done:
 		case <-time.After(2 * time.Second):

@@ -273,7 +273,9 @@ func (m *Manager) Start() error {
 		appDataDir = getAppDataDir()
 	}
 	m.pidFile = pidFilePath(appDataDir)
-	killStaleGraph(m.pidFile, filepath.Base(m.binaryPath))
+	if err := killStaleGraph(m.pidFile, filepath.Base(m.binaryPath)); err != nil {
+		return fmt.Errorf("failed to stop a stale KNIRVGRAPH: %w", err)
+	}
 	if !waitForPortFree(m.config.Port, 5*time.Second) {
 		m.logger.Warn("Port not free, proceeding anyway", zap.Int("port", m.config.Port))
 	}

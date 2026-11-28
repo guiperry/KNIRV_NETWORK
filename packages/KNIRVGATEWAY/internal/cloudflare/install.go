@@ -25,8 +25,10 @@ const latestReleaseURL = "https://api.github.com/repos/cloudflare/cloudflared/re
 
 // Seams for tests.
 var (
-	httpGet       = http.Get
-	versionOutput = func(path string) (string, error) {
+	httpGet                  = http.Get
+	findCloudflaredForBoot   = findCloudflared
+	updateCloudflaredForBoot = updateCloudflared
+	versionOutput            = func(path string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, path, "--version").CombinedOutput()
@@ -34,17 +36,27 @@ var (
 	}
 )
 
-// EnsureCloudflared returns the path to cloudflared, installing it if missing
-// and updating it when a newer release exists. A failed check or update keeps
-// the working binary, so an offline host still starts. CLOUDFLARED_PATH pins an
-// explicit binary and CLOUDFLARED_UPDATE=0 disables the check.
+// EnsureCloudflared returns the path to cloudflared without contacting the
+// network or spawning the binary during normal boot. Installation and update
+// are maintenance operations enabled only by KNIRV_CLOUDFLARED_AUTO_UPDATE=1.
+// This keeps a boot from silently changing the executable it is about to run.
 func EnsureCloudflared() (string, error) {
-	p, err := findCloudflared()
+	autoUpdate := os.Getenv("KNIRV_CLOUDFLARED_AUTO_UPDATE") == "1"
+	state := "disabled"
+	if autoUpdate {
+		state = "enabled"
+	}
+	log.Printf("[cloudflare] cloudflared auto update %s", state)
+
+	p, err := findCloudflaredForBoot()
 	if err != nil {
+		if !autoUpdate {
+			return "", fmt.Errorf("cloudflared not found; install a pinned cloudflared binary or set KNIRV_CLOUDFLARED_AUTO_UPDATE=1 for an explicit maintenance operation: %w", err)
+		}
 		return installCloudflared()
 	}
-	if os.Getenv("CLOUDFLARED_PATH") == "" && os.Getenv("CLOUDFLARED_UPDATE") != "0" {
-		return updateCloudflared(p), nil
+	if autoUpdate && os.Getenv("CLOUDFLARED_PATH") == "" {
+		return updateCloudflaredForBoot(p), nil
 	}
 	return p, nil
 }

@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -36,7 +35,7 @@ func f7CopyNamed(t *testing.T, src, name string) string {
 func f7Start(t *testing.T, bin string, args ...string) *f7Child {
 	t.Helper()
 	cmd := exec.Command(bin, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = newTestGroupAttr()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +45,7 @@ func f7Start(t *testing.T, bin string, args ...string) *f7Child {
 		close(c.done)
 	}()
 	t.Cleanup(func() {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		killTestGroup(cmd)
 		<-c.done
 	})
 	return c

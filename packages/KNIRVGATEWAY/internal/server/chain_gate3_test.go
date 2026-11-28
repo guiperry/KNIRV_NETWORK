@@ -223,10 +223,10 @@ func TestChainGate3_DedicatedEventBundleRouteUnchanged(t *testing.T) {
 var chainAdminWriteCases = []struct {
 	method, path, want string
 }{
-	{http.MethodPost, "/api/chain/validation-proofs/mint", "POST /validation-proofs/mint"},
-	{http.MethodPost, "/api/chain/ulora-bundles/mint", "POST /ulora-bundles/mint"},
-	{http.MethodPost, "/api/chain/badge-credentials/mint", "POST /badge-credentials/mint"},
-	{http.MethodPost, "/api/chain/badge-credentials/revoke", "POST /badge-credentials/revoke"},
+	{http.MethodPost, "/api/chain/api/v1/validation-proofs/mint", "POST /api/v1/validation-proofs/mint"},
+	{http.MethodPost, "/api/chain/api/v1/ulora-bundles/mint", "POST /api/v1/ulora-bundles/mint"},
+	{http.MethodPost, "/api/chain/api/v1/badge-credentials/mint", "POST /api/v1/badge-credentials/mint"},
+	{http.MethodPost, "/api/chain/api/v1/badge-credentials/revoke", "POST /api/v1/badge-credentials/revoke"},
 	{http.MethodPost, "/api/chain/p2p/connect", "POST /p2p/connect"},
 	{http.MethodPost, "/api/chain/mcp/capability/invoke", "POST /mcp/capability/invoke"},
 	{http.MethodPost, "/api/chain/mcp/capability/prepare_registration", "POST /mcp/capability/prepare_registration"},
@@ -294,13 +294,14 @@ func TestChainGate3_StateChangingSpellingsGated(t *testing.T) {
 	ts, stub := newGate3Server(t, gate3GatewayTok)
 
 	spellings := []string{
-		"/api/chain/validation-proofs/mint/",
-		"/api/chain/validation-proofs%2Fmint",
-		"/api/chain//validation-proofs/mint",
-		"/api/chain/./validation-proofs/mint",
-		"/api/chain/x/../validation-proofs/mint",
-		"/api/chain/VALIDATION-PROOFS/MINT",
-		"/api/chain/%76alidation-proofs/mint",
+		"/api/chain/api/v1/validation-proofs/mint/",
+		"/api/chain/api/v1/validation-proofs%2Fmint",
+		"/api/chain//api/v1/validation-proofs/mint",
+		"/api/chain/./api/v1/validation-proofs/mint",
+		"/api/chain/x/../api/v1/validation-proofs/mint",
+		"/api/chain/API/V1/VALIDATION-PROOFS/MINT",
+		"/api/chain/api/v1/%76alidation-proofs/mint",
+		"/api/chain/api/v1/validation-proofs/mint;x",
 		"/api/chain/mcp/capability/invoke/",
 		"/api/chain/MCP/Capability/Invoke",
 		"/api/chain/mcp%2Fcapability%2Finvoke",
@@ -352,7 +353,6 @@ func TestChainGate3_PeerAndOtherRoutesUnchanged(t *testing.T) {
 	cases := []struct{ method, path, want string }{
 		{http.MethodPost, "/api/chain/transaction", "POST /transaction"},
 		{http.MethodPost, "/api/chain/block", "POST /block"},
-		{http.MethodPost, "/api/chain/add_reflection", "POST /add_reflection"},
 		{http.MethodGet, "/api/chain/txn_pool", "GET /txn_pool"},
 	}
 	for _, c := range cases {
@@ -404,7 +404,7 @@ func TestChainGate3_UnsetGatewayTokenHeaderAbsent(t *testing.T) {
 		method, path, auth string
 	}{
 		{http.MethodPost, "/api/chain/poaud/enable", chainGateToken(t, secret, "admin")},
-		{http.MethodPost, "/api/chain/validation-proofs/mint", chainGateToken(t, secret, "admin")},
+		{http.MethodPost, "/api/chain/api/v1/validation-proofs/mint", chainGateToken(t, secret, "admin")},
 		{http.MethodGet, "/api/chain/poaud/status", ""},
 		{http.MethodPost, "/api/chain/transaction", ""},
 	}

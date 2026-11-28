@@ -412,7 +412,7 @@ func (tc *TransactionChain) Start(ctx context.Context, socketPath, internalAuthT
 	)
 	tc.cmd.Stdout = os.Stdout
 	tc.cmd.Stderr = os.Stderr
-	tc.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	tc.cmd.SysProcAttr = newProcessGroupAttr()
 
 	if err := tc.cmd.Start(); err != nil {
 		return fmt.Errorf("failed to start transaction chain: %w", err)
@@ -451,7 +451,7 @@ func (tc *TransactionChain) monitorProcess(destDir, nodeBin string) {
 		tc.cmd.Env = append(nodeToolEnv(nodeBin), fmt.Sprintf("SOCKET_PATH=%s", tc.socketPath))
 		tc.cmd.Stdout = os.Stdout
 		tc.cmd.Stderr = os.Stderr
-		tc.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		tc.cmd.SysProcAttr = newProcessGroupAttr()
 
 		if err := tc.cmd.Start(); err != nil {
 			tc.restartMu.Unlock()
@@ -475,7 +475,7 @@ func (tc *TransactionChain) Stop() error {
 	tc.cancelFunc()
 
 	if tc.cmd != nil && tc.cmd.Process != nil {
-		syscall.Kill(-tc.cmd.Process.Pid, syscall.SIGTERM)
+		signalProcessGroup(tc.cmd.Process.Pid, syscall.SIGTERM)
 	}
 	_ = os.Remove(tc.socketPath)
 

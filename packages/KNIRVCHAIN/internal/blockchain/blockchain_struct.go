@@ -743,7 +743,6 @@ func init() {
 	trueGenesisBlock.Timestamp = genesisTimestamp
 	// Set the BlockHash for the genesis block deterministically
 	trueGenesisBlock.BlockHash = trueGenesisBlock.Hash()
-	agentlog.LogInfo(fmt.Sprintf("Initialized deterministic Genesis Block. Hash: %s", hex.EncodeToString(trueGenesisBlock.BlockHash)))
 }
 
 type BlockchainStruct struct {
@@ -1467,6 +1466,7 @@ func CreateNewBlockchain(genesisBlock *Block, dbKeyForChain string, nodeMinersAd
 			agentlog.LogInfo(fmt.Sprintf("Creating new blockchain for %s using deterministic Genesis (fallback).", dbKeyForChain))
 		}
 
+		agentlog.LogInfo(fmt.Sprintf("Initialized deterministic Genesis Block. Hash: %s", hex.EncodeToString(genesis.BlockHash)))
 		blockchainStruct.Blocks = append(blockchainStruct.Blocks, genesis)
 		blockchainStruct.ChainAddress = dbKeyForChain      // This is the DB key, usually ChainID
 		blockchainStruct.ChainID = dbKeyForChain           // Set ChainID to the dbKey

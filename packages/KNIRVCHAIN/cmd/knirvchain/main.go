@@ -54,6 +54,24 @@ type LevelDB = database.LevelDB
 
 type P2PConsensusManager = p2p.P2PConsensusManager
 
+func logViperConfigResult(nodeRole config.Role, loadedConfigPath string) {
+	if nodeRole == config.Root {
+		log.Println("[INFO] Root using configuration directly from constants (no config file operations).")
+		return
+	}
+	if loadedConfigPath != "" {
+		log.Printf("Successfully loaded config from: %s", loadedConfigPath)
+		return
+	}
+	log.Println("[DEBUG] No config file found; using defaults.")
+}
+
+func logFinalBlockchainDatabasePath(path string) {
+	if path != "" {
+		log.Printf("Final BlockchainDatabasePath: %s", path)
+	}
+}
+
 // configureCheckpointRuntime is intentionally a no-op: KNIRVCHAIN is
 // sovereign and no longer submits checkpoints to KNIRVORACLE. The merkle
 // source is now the embedded Validation Chain (KNIRVSERVER's
@@ -515,10 +533,8 @@ func main() {
 	cfg, loadedConfigPath, viperErr = config.LoadConfigurationViper(nodeRole, *cliConfigPath)
 	if viperErr != nil {
 		log.Fatalf("Error loading configuration via Viper: %v", viperErr)
-	} else if nodeRole == config.Root {
-		log.Println("[INFO] Root using configuration directly from constants (no config file operations).")
 	} else {
-		log.Printf("Successfully loaded config from: %s", loadedConfigPath)
+		logViperConfigResult(nodeRole, loadedConfigPath)
 	}
 	if cfg == nil {
 		log.Fatalf("Configuration could not be loaded or initialized.")
@@ -836,10 +852,7 @@ func main() {
 	// It considers the role and existing cfg.BlockchainDatabasePath.
 	// If dbPathFlag was set, it would have overridden cfg.BlockchainDatabasePath before resolveDynamicPathsViper.
 	applyEmbeddedRuntimeOverrides(cfg)
-	log.Printf("Final BlockchainDatabasePath after Viper and flag processing: %s", cfg.BlockchainDatabasePath)
-	if cfg.BlockchainDatabasePath != "" {
-		log.Printf("Final BlockchainDatabasePath: %s", cfg.BlockchainDatabasePath)
-	}
+	logFinalBlockchainDatabasePath(cfg.BlockchainDatabasePath)
 
 	// Set ChainID for the main node if not in dev mode
 	if !cfg.IsPeer {
