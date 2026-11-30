@@ -2,12 +2,33 @@ package tunnel
 
 import (
 	"context"
+	"os"
 	"sync"
 	"time"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
+
+// leaseTTLEnv names the environment variable that overrides DefaultNodeLeaseTTL.
+// It takes a Go duration string (for example "30m"). A value that does not
+// parse, or is not positive, is logged and the default is used.
+const leaseTTLEnv = "KNIRV_TUNNEL_LEASE_TTL"
+
+func leaseTTLFromEnv(logger *zap.Logger) time.Duration {
+	raw := os.Getenv(leaseTTLEnv)
+	if raw == "" {
+		return DefaultNodeLeaseTTL
+	}
+	ttl, err := time.ParseDuration(raw)
+	if err != nil || ttl <= 0 {
+		logger.Warn("Ignoring invalid tunnel lease TTL; using default",
+			zap.String("env", leaseTTLEnv),
+			zap.Duration("default", DefaultNodeLeaseTTL))
+		return DefaultNodeLeaseTTL
+	}
+	return ttl
+}
 
 // Service manages the tunnel registry functionality
 type Service struct {
@@ -27,6 +48,7 @@ type Service struct {
 // NewService creates a new tunnel service
 func NewService(config *Config, logger *zap.Logger) *Service {
 	registryManager := NewRegistryManager(logger)
+	registryManager.SetLeaseTTL(leaseTTLFromEnv(logger))
 	tunnelManager := NewTunnelManager(logger)
 
 	handler := NewHandler(registryManager, tunnelManager, config, logger)
@@ -136,6 +158,14 @@ func (s *Service) stopPruning() {
 
 // pruneInactiveConnections removes inactive connections
 func (s *Service) pruneInactiveConnections() {
+	// Lease expiry runs on the prune tick, so a lapsed registration is released
+	// up to one prune interval (15 minutes) after its lease ends.
+	if s.registryManager != nil {
+		if released := s.registryManager.ExpireLeases(); released > 0 {
+			s.logger.Info("Released expired node registrations", zap.Int("count", released))
+		}
+	}
+
 	now := time.Now()
 	maxInactiveTime := 60 * time.Minute // 1 hour
 	prunedCount := 0

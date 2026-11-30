@@ -44,7 +44,7 @@ func startRecordedSleep(t *testing.T, runDir, name string) (*exec.Cmd, <-chan st
 // TestStopRecordedStopsOwnChildWithSIGTERM covers killSignal end to end: the recorded child
 // is stopped by SIGTERM (not SIGKILL) and its pid file is removed.
 func TestStopRecordedStopsOwnChildWithSIGTERM(t *testing.T) {
-	cmd, done, path := startRecordedSleep(t, t.TempDir(), "child")
+	cmd, done, path := startRecordedSleep(t, privateRunTempDir(t), "child")
 	out, err := StopRecorded(path, DefaultOps())
 	if err != nil {
 		t.Fatalf("StopRecorded error: %v", err)
@@ -69,8 +69,8 @@ func TestStopRecordedStopsOwnChildWithSIGTERM(t *testing.T) {
 // TestStopRecordedNeverSignalsAForeignPid: a record whose binary does not match the live
 // process at that pid is stale. Nothing is signalled and the file is removed.
 func TestStopRecordedNeverSignalsAForeignPid(t *testing.T) {
-	cmd, done, _ := startRecordedSleep(t, t.TempDir(), "foreign")
-	path := filepath.Join(t.TempDir(), "foreign.pid")
+	cmd, done, _ := startRecordedSleep(t, privateRunTempDir(t), "foreign")
+	path := filepath.Join(privateRunTempDir(t), "foreign.pid")
 	if err := Record(path, cmd.Process.Pid, "/not/the/binary/this/child/runs"); err != nil {
 		t.Fatalf("Record: %v", err)
 	}

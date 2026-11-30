@@ -116,6 +116,14 @@ type Deployer struct {
 	mu           sync.Mutex
 	results      []PhaseResult
 	logWriter    io.Writer
+	transport    *remoteTransport // test seam; nil in production
+}
+
+// remoteTransport replaces the SSH session for unit tests. When Deployer.transport
+// is set, runRemoteCommand and uploadFile use it and never dial SSH.
+type remoteTransport struct {
+	run    func(cmd string) (string, error)
+	upload func(remotePath string, content []byte) error
 }
 
 // NewDeployer creates a new deployer instance
@@ -280,6 +288,31 @@ collectResults:
 	d.addResult(*result)
 
 	return result, nil
+}
+
+// hasherBindArg returns the " -bind <ip>" argument appended to the hasher-server
+// start command. hasher-server refuses to start without -bind when the device
+// has zero or several private IPv4 addresses, so the deployer always passes the
+// address it already dials over SSH. The value is parsed as a literal IP and
+// re-rendered canonically before it is interpolated into the sh -c string, so
+// no hostname, wildcard, public address or shell metacharacter can reach it.
+func hasherBindArg(deviceIP string) (string, error) {
+	s := deviceIP
+	if strings.TrimSpace(s) == "" {
+		return "", fmt.Errorf("device IP is empty; refusing to start hasher-server without -bind")
+	}
+	// No trimming: any whitespace makes the value non-literal and is refused.
+	ip := net.ParseIP(s)
+	if ip == nil {
+		return "", fmt.Errorf("device IP %q is not a literal IP address; refusing to start hasher-server", s)
+	}
+	if ip.IsUnspecified() {
+		return "", fmt.Errorf("device IP %s is a wildcard address; refusing to start hasher-server", s)
+	}
+	if !ip.IsLoopback() && !ip.IsPrivate() {
+		return "", fmt.Errorf("device IP %s is not a private address; refusing to start hasher-server", s)
+	}
+	return " -bind " + ip.String(), nil
 }
 
 // probeHost checks if a host is an ASIC device
@@ -862,35 +895,42 @@ lsmod | grep bitmain || echo "No bitmain modules"
 					directFlag += " --direct-jitter"
 					d.log("Direct jitter requested: starting hasher-server with --direct-jitter")
 				}
-				startCmd := fmt.Sprintf("sh -c '%s --port=8888 --trace=true%s > %s/hasher-server.log 2>&1 &' && echo 'SERVER_START_PID:$!' && sleep 1", remoteServerPath, directFlag, d.config.RemoteDir)
-				startOutput, _ := d.runRemoteCommand(startCmd)
-				output.WriteString("Started hasher-server: " + startOutput + "\n")
-				d.log("sh -c '... & ' command executed to start hasher-server.") // Give hasher-server more time to initialize and start listening
-				d.log("Waiting for hasher-server to initialize...")
-				d.runRemoteCommand("sleep 3") // Initial wait
-
-				// Verify the process is actually running and get its PID
-				d.log("Verifying hasher-server process...")
-				psOutput, _ := d.runRemoteCommand("ps w | grep hasher-server | grep -v grep || echo 'PROCESS_NOT_FOUND'")
-				if strings.Contains(psOutput, "PROCESS_NOT_FOUND") {
-					output.WriteString("WARNING: hasher-server process not found after startup\n")
-					d.log("WARNING: hasher-server process not found after startup.")
+				bindArg, bindErr := hasherBindArg(d.activeDevice.IPAddress)
+				if bindErr != nil {
+					// Do not start hasher-server without an explicit LAN bind.
+					output.WriteString("hasher-server not started: " + bindErr.Error() + "\n")
+					d.log("hasher-server not started: %v", bindErr)
 				} else {
-					output.WriteString("hasher-server process confirmed running:\n" + psOutput + "\n")
-					d.log("hasher-server process confirmed running.")
+					startCmd := fmt.Sprintf("sh -c '%s --port=8888 --trace=true%s%s > %s/hasher-server.log 2>&1 &' && echo 'SERVER_START_PID:$!' && sleep 1", remoteServerPath, directFlag, bindArg, d.config.RemoteDir)
+					startOutput, _ := d.runRemoteCommand(startCmd)
+					output.WriteString("Started hasher-server: " + startOutput + "\n")
+					d.log("sh -c '... & ' command executed to start hasher-server.") // Give hasher-server more time to initialize and start listening
+					d.log("Waiting for hasher-server to initialize...")
+					d.runRemoteCommand("sleep 3") // Initial wait
 
-					// Additional wait to ensure server is fully initialized
-					d.log("Giving hasher-server additional time to bind to port...")
-					d.runRemoteCommand("sleep 2")
-
-					// Check if port 8888 is listening
-					portOutput, _ := d.runRemoteCommand("netstat -ln | grep :8888 || echo 'PORT_NOT_BOUND'")
-					if strings.Contains(portOutput, "PORT_NOT_BOUND") {
-						output.WriteString("WARNING: hasher-server not listening on port 8888 yet\n")
-						d.log("WARNING: hasher-server not listening on port 8888 yet.")
+					// Verify the process is actually running and get its PID
+					d.log("Verifying hasher-server process...")
+					psOutput, _ := d.runRemoteCommand("ps w | grep hasher-server | grep -v grep || echo 'PROCESS_NOT_FOUND'")
+					if strings.Contains(psOutput, "PROCESS_NOT_FOUND") {
+						output.WriteString("WARNING: hasher-server process not found after startup\n")
+						d.log("WARNING: hasher-server process not found after startup.")
 					} else {
-						output.WriteString("hasher-server confirmed listening on port 8888\n" + portOutput + "\n")
-						d.log("hasher-server confirmed listening on port 8888.")
+						output.WriteString("hasher-server process confirmed running:\n" + psOutput + "\n")
+						d.log("hasher-server process confirmed running.")
+
+						// Additional wait to ensure server is fully initialized
+						d.log("Giving hasher-server additional time to bind to port...")
+						d.runRemoteCommand("sleep 2")
+
+						// Check if port 8888 is listening
+						portOutput, _ := d.runRemoteCommand("netstat -ln | grep :8888 || echo 'PORT_NOT_BOUND'")
+						if strings.Contains(portOutput, "PORT_NOT_BOUND") {
+							output.WriteString("WARNING: hasher-server not listening on port 8888 yet\n")
+							d.log("WARNING: hasher-server not listening on port 8888 yet.")
+						} else {
+							output.WriteString("hasher-server confirmed listening on port 8888\n" + portOutput + "\n")
+							d.log("hasher-server confirmed listening on port 8888.")
+						}
 					}
 				}
 			}
@@ -944,8 +984,8 @@ func (d *Deployer) RunProvisionWithBinary(binaryContent []byte) (*PhaseResult, e
 
 	d.log("Provisioning device %s...", d.activeDevice.IPAddress)
 
-	// Connect if not connected
-	if d.sshClient == nil {
+	// Connect if not connected (a test transport replaces SSH, so no dial)
+	if d.sshClient == nil && d.transport == nil {
 		if err := d.Connect(); err != nil {
 			result.Error = err.Error()
 			result.Duration = time.Since(start).Seconds()
@@ -1146,9 +1186,16 @@ echo "=== CGMINER START COMPLETE ==="
 
 	// Start hasher-server with proper initialization using a subshell for BusyBox compatibility
 	d.log("Starting hasher-server using sh -c '... & '...")
-	startCmd := fmt.Sprintf("sh -c '%s --port=8888 --trace=true > %s/hasher-server.log 2>&1 &' && echo 'SERVER_START_PID:$!' && sleep 1", remoteServerPath, d.config.RemoteDir)
-	startOutput, _ := d.runRemoteCommand(startCmd)
-	output.WriteString("Started hasher-server: " + startOutput + "\n")
+	bindArg, bindErr := hasherBindArg(d.activeDevice.IPAddress)
+	if bindErr != nil {
+		// Do not start hasher-server without an explicit LAN bind.
+		output.WriteString("hasher-server not started: " + bindErr.Error() + "\n")
+		d.log("hasher-server not started: %v", bindErr)
+	} else {
+		startCmd := fmt.Sprintf("sh -c '%s --port=8888 --trace=true%s > %s/hasher-server.log 2>&1 &' && echo 'SERVER_START_PID:$!' && sleep 1", remoteServerPath, bindArg, d.config.RemoteDir)
+		startOutput, _ := d.runRemoteCommand(startCmd)
+		output.WriteString("Started hasher-server: " + startOutput + "\n")
+	}
 	d.log("sh -c '... & ' command executed to start hasher-server.")
 
 	// --- TEMPORARY DEBUG INSTRUMENTATION ---
@@ -1169,8 +1216,12 @@ echo "=== CGMINER START COMPLETE ==="
 
 	waitStart := time.Now()
 	outcome := "TIMEOUT"
+	if bindErr != nil {
+		// The start was refused above, so there is nothing to wait for.
+		outcome = "NOT_STARTED"
+	}
 	var psOutput, portOutput string
-	for time.Since(waitStart) < asicMaxWait {
+	for outcome == "TIMEOUT" && time.Since(waitStart) < asicMaxWait {
 		psOutput, _ = d.runRemoteCommand("ps w | grep hasher-server | grep -v grep || echo 'PROCESS_NOT_FOUND'")
 		if strings.Contains(psOutput, "PROCESS_NOT_FOUND") {
 			outcome = "CRASHED"
@@ -1188,6 +1239,9 @@ echo "=== CGMINER START COMPLETE ==="
 	elapsed := time.Since(waitStart).Round(time.Second)
 
 	switch outcome {
+	case "NOT_STARTED":
+		output.WriteString("hasher-server verification skipped: it was not started (see above)\n")
+		d.log("hasher-server verification skipped: it was not started.")
 	case "READY":
 		output.WriteString(fmt.Sprintf("hasher-server confirmed listening on port 8888 after %s\n%s\n", elapsed, portOutput))
 		d.log("hasher-server confirmed listening on port 8888 after %s.", elapsed)
@@ -1513,6 +1567,9 @@ echo "Communication test complete."
 
 // runRemoteCommand executes a command on the remote device
 func (d *Deployer) runRemoteCommand(cmd string) (string, error) {
+	if d.transport != nil {
+		return d.transport.run(cmd)
+	}
 	if d.sshClient == nil {
 		return "", fmt.Errorf("not connected")
 	}
@@ -1529,6 +1586,9 @@ func (d *Deployer) runRemoteCommand(cmd string) (string, error) {
 
 // uploadFile uploads content to a remote file
 func (d *Deployer) uploadFile(remotePath string, content []byte) error {
+	if d.transport != nil {
+		return d.transport.upload(remotePath, content)
+	}
 	if d.sshClient == nil {
 		return fmt.Errorf("not connected")
 	}

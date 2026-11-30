@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/guiperry/text-embedder/pkg/embed"
 )
 
 func TestNewApp(t *testing.T) {
@@ -98,6 +100,12 @@ func TestAppConfiguration(t *testing.T) {
 	// Test that storage directory was created
 	if app.storage == nil {
 		t.Error("Expected storage to be initialized")
+	}
+	if app.config.Embedding.Endpoint != "" {
+		t.Errorf("default text embedder endpoint = %q, want in-process", app.config.Embedding.Endpoint)
+	}
+	if app.config.Embedding.Model != embed.ModelID || app.config.Embedding.Dimension != embed.Dims {
+		t.Errorf("default embedding configuration = %q/%d, want %q/%d", app.config.Embedding.Model, app.config.Embedding.Dimension, embed.ModelID, embed.Dims)
 	}
 }
 

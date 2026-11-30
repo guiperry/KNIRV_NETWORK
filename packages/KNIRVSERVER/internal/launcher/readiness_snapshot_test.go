@@ -66,10 +66,36 @@ func TestReadinessRequiredPendingBlocks(t *testing.T) {
 func TestReadinessRequiredDegradedBlocks(t *testing.T) {
 	r, _, _ := newTestReadiness(readinessT0)
 	mustObserve(t, r, "backend", true, ReadinessReady, "ok")
-	mustObserve(t, r, "text-embedder", true, ReadinessDegraded, "required-but-unavailable")
+	mustObserve(t, r, "knirvchain", true, ReadinessDegraded, "required-but-unavailable")
 	if r.Ready() {
 		t.Fatalf("a required degraded row must keep readiness false")
 	}
+}
+
+// text-embedder is not launched by KNIRVSERVER, so it is not a declared row and a
+// missing or degraded text-embedder observation must never keep readiness false.
+func TestReadinessMissingTextEmbedderDoesNotBlock(t *testing.T) {
+	if _, declared := readinessExpectedComponentByName("text-embedder"); declared {
+		t.Fatal("text-embedder must not be a declared readiness component")
+	}
+	if readinessRequiredFor("text-embedder") {
+		t.Fatal("readinessRequiredFor(text-embedder) = true, want false")
+	}
+	r, _, _ := newTestReadiness(readinessT0)
+	mustObserve(t, r, "backend", true, ReadinessReady, "ok")
+	mustObserve(t, r, "text-embedder", false, ReadinessDegraded, "not configured")
+	if !r.Ready() {
+		t.Fatalf("a missing text-embedder row must not block readiness")
+	}
+}
+
+func readinessExpectedComponentByName(name string) (readinessExpectation, bool) {
+	for _, exp := range readinessExpectedComponents {
+		if exp.Name == name {
+			return exp, true
+		}
+	}
+	return readinessExpectation{}, false
 }
 
 func TestReadinessRequiredDisabledDoesNotBlock(t *testing.T) {

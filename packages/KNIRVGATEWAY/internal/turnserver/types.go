@@ -55,7 +55,6 @@ type MintingStats struct {
 type TurnServerConfig struct {
 	UDPPort      int
 	TCPPort      int
-	APIPort      int
 	Realm        string
 	AuthSecret   string
 	PublicIP     string
@@ -67,7 +66,6 @@ type TurnServerStatus struct {
 	Running      bool      `json:"running"`
 	UDPPort      int       `json:"udp_port"`
 	TCPPort      int       `json:"tcp_port"`
-	APIPort      int       `json:"api_port"`
 	Realm        string    `json:"realm"`
 	SessionCount int64     `json:"session_count"`
 	ActiveRelays int64     `json:"active_relays"`

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -31,8 +32,18 @@ func killStaleChain(runDir string) error {
 	if runDir == "" {
 		return nil
 	}
-	_, err := pidstop.StopNamed(runDir, chainRecord)
-	return err
+	// No pid file: nothing was recorded, so there is nothing to refuse (StopRecorded returns NotRecorded on a missing file before its platform gate).
+	if _, serr := os.Lstat(filepath.Join(runDir, chainRecord+".pid")); os.IsNotExist(serr) {
+		return nil
+	}
+	outcome, err := pidstop.StopNamed(runDir, chainRecord)
+	if outcome == pidstop.Refused {
+		return fmt.Errorf("stale KNIRVCHAIN record cannot be stopped; not starting a second instance: %w", err)
+	}
+	if err != nil {
+		log.Printf("KNIRVCHAIN: stale pid record not usable: %v", err)
+	}
+	return nil
 }
 
 func waitForPortFree(port int, deadline time.Duration) bool {
@@ -218,7 +229,7 @@ func (m *Manager) Start(ctx context.Context) error {
 
 	m.logger.Info("Killing any stale KNIRVCHAIN processes", zap.String("binary", m.config.BinaryPath))
 	if err := killStaleChain(filepath.Join(getChainAppDataDir(), "run")); err != nil {
-		m.logger.Warn("stale KNIRVCHAIN pid record not usable", zap.Error(err))
+		return err
 	}
 
 	if m.config.SocketPath == "" && !waitForPortFree(m.config.Port, 5*time.Second) {

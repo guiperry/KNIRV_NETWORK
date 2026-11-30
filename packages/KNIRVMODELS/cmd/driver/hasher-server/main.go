@@ -42,6 +42,7 @@ var (
 	autoReboot    = flag.Bool("auto-reboot", true, "automatically reboot on fatal device errors")
 	directMode    = flag.Bool("direct", false, "skip CGMiner and drive the ASIC directly over raw USB (no stratum pool, no CGMiner); mutually exclusive in effect with CGMiner mode")
 	directJitter  = flag.Bool("direct-jitter", false, "allow 80-byte ComputeHash requests to use ASIC nonce search (requires -direct)")
+	bindAddr      = flag.String("bind", "", "LAN IPv4 address to listen on (env "+device.LANBindEnv+"; unset = the single private IPv4 of this host; wildcard and public addresses are refused)")
 )
 
 // recoveryUnaryInterceptor recovers a panic inside any unary RPC handler and
@@ -102,10 +103,14 @@ func ensureCGMinerRunning() error {
 	// Stop only a CGMiner this server started (its pid record). A CGMiner it did not
 	// start is never killed by name; if one is still holding the device, the start
 	// below fails and the caller gets that error.
-	if out, err := pidstop.StopNamed(*runDir, cgminerRecord); err != nil {
+	outcome, err := stopStaleDeviceChild(*runDir, cgminerRecord)
+	if outcome == pidstop.Refused {
+		return err
+	}
+	if err != nil {
 		log.Printf("Warning: CGMiner pid record not usable: %v", err)
-	} else if out != pidstop.NotRecorded {
-		log.Printf("Stopped the CGMiner this server started earlier (%v)", out)
+	} else if outcome != pidstop.NotRecorded {
+		log.Printf("Stopped the CGMiner this server started earlier (%v)", outcome)
 	}
 	time.Sleep(2 * time.Second)
 
@@ -313,6 +318,44 @@ const (
 	hasherRecord  = "hasher-server"
 )
 
+// stopRecordedChild and exitFn are variables so the tests can stub the stop and the exit.
+var (
+	stopRecordedChild = pidstop.StopNamed
+	exitFn            = os.Exit
+)
+
+// stopStaleDeviceChild stops the child recorded under name in runDir. A refused record is
+// returned as an error wrapping the cause, with outcome Refused. For any other outcome the
+// caller logs the result with its own wording.
+func stopStaleDeviceChild(runDir, name string) (pidstop.Outcome, error) {
+	outcome, err := stopRecordedChild(runDir, name)
+	if outcome == pidstop.Refused {
+		return outcome, fmt.Errorf("%s pid record in %s was refused: %w", name, runDir, err)
+	}
+	return outcome, err
+}
+
+// claimHasherRecord stops the previous hasher-server recorded in runDir, then records this
+// process in its place so a later -stop can find it. It returns false when the previous
+// record is refused; the caller must then exit without taking the device. Any other outcome
+// is logged and the claim continues.
+func claimHasherRecord(runDir string) bool {
+	outcome, err := stopStaleDeviceChild(runDir, hasherRecord)
+	if outcome == pidstop.Refused {
+		log.Printf("ERROR: hasher-server not started: %v", err)
+		return false
+	}
+	if err != nil {
+		log.Printf("Warning: previous hasher-server record not usable: %v", err)
+	} else if outcome != pidstop.NotRecorded {
+		log.Printf("Stopped the previous recorded hasher-server (%v)", outcome)
+	}
+	if err := pidstop.RecordSelf(runDir, hasherRecord); err != nil {
+		log.Printf("Warning: could not record hasher-server pid: %v", err)
+	}
+	return true
+}
+
 func main() {
 	flag.Parse()
 
@@ -327,15 +370,25 @@ func main() {
 		os.Exit(0)
 	}
 
+	// Resolve the LAN bind address before anything touches the device or stops a
+	// previous instance, so a refused configuration changes nothing.
+	lanBind, err := device.ResolveLANBind(*bindAddr)
+	if err != nil {
+		log.Printf("hasher-server: %v", err)
+		exitFn(1)
+		return
+	}
+	if err := device.SetLANBindAddr(lanBind); err != nil {
+		log.Printf("hasher-server: %v", err)
+		exitFn(1)
+		return
+	}
+
 	// A previous instance recorded by this server is stopped before this one takes the
 	// device. Then this process records itself, so a later -stop can find it.
-	if out, err := pidstop.StopNamed(*runDir, hasherRecord); err != nil {
-		log.Printf("Warning: previous hasher-server record not usable: %v", err)
-	} else if out != pidstop.NotRecorded {
-		log.Printf("Stopped the previous recorded hasher-server (%v)", out)
-	}
-	if err := pidstop.RecordSelf(*runDir, hasherRecord); err != nil {
-		log.Printf("Warning: could not record hasher-server pid: %v", err)
+	if !claimHasherRecord(*runDir) {
+		exitFn(1)
+		return
 	}
 
 	log.Printf("Hasher Server starting on port %d...", *port)
@@ -395,8 +448,11 @@ func main() {
 	// Enable reflection for debugging
 	reflection.Register(grpcServer)
 
-	// Listen on TCP port (bind to all interfaces to accept remote connections)
-	addr := fmt.Sprintf("0.0.0.0:%d", *port)
+	// Listen on the resolved LAN address only (never a wildcard or public address)
+	addr, err := listenAddrFor(lanBind, *port)
+	if err != nil {
+		log.Fatalf("Failed to resolve listen address: %v", err)
+	}
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		log.Fatalf("Failed to listen: %v", err)

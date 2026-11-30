@@ -49,15 +49,15 @@ type readinessExpectation struct {
 }
 
 // readinessExpectedComponents is the declared dependency list. Required means
-// the component is required in testnet. text-embedder follows the boot
-// classification table. graph, chain, gateway, and tunnel are required by the
-// owner's readiness directive. IPFS and Xion are optional.
+// the component is required in testnet. graph, chain, gateway, and tunnel are
+// required by the owner's readiness directive. IPFS and Xion are optional.
+// text-embedder is not launched by KNIRVSERVER (embeddings are in-process), so
+// it is not declared and cannot block readiness.
 var readinessExpectedComponents = []readinessExpectation{
 	{Name: "knirvgraph", Required: true},
 	{Name: "knirvchain", Required: true},
 	{Name: "gateway", Required: true},
 	{Name: "tunnel", Required: true},
-	{Name: "text-embedder", Required: true},
 	{Name: "ipfs", Required: false},
 	{Name: "xion", Required: false},
 }

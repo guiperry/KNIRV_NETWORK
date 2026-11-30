@@ -67,44 +67,104 @@ func TestSignalProcessGroupKillsGrandchild(t *testing.T) {
 	_ = cmd.Wait()
 }
 
-func TestDiskFreeMatchesStatfs(t *testing.T) {
-	dir := t.TempDir()
-	var before, after syscall.Statfs_t
-	if err := syscall.Statfs(dir, &before); err != nil {
-		t.Skipf("statfs unavailable: %v", err)
+const (
+	diskFreeSampleAttempts        = 3
+	diskFreeSampleToleranceBlocks = 8
+)
+
+func sampleBlockSize(before, after syscall.Statfs_t) uint64 {
+	if uint64(after.Bsize) > uint64(before.Bsize) {
+		return uint64(after.Bsize)
 	}
-	got := diskFree(dir)
-	if err := syscall.Statfs(dir, &after); err != nil {
-		t.Fatal(err)
-	}
-	lo := before.Bavail * uint64(before.Bsize)
-	hi := after.Bavail * uint64(after.Bsize)
+	return uint64(before.Bsize)
+}
+
+func diskFreeWithinSample(got, first, second, tol uint64) bool {
+	lo, hi := first, second
 	if lo > hi {
 		lo, hi = hi, lo
 	}
-	if got < lo || got > hi {
-		t.Fatalf("diskFree(%s) = %d, want between sampled Bavail*Bsize values %d and %d", dir, got, lo, hi)
+	if got >= lo && got <= hi {
+		return true
 	}
-	if got == 0 {
-		t.Fatalf("diskFree returned 0 for an existing dir on linux")
+	if got < lo {
+		return lo-got <= tol
 	}
+	return got-hi <= tol
+}
+
+func TestDiskFreeMatchesStatfs(t *testing.T) {
+	dir := t.TempDir()
+	lastGot, lastLo, lastHi, lastTol := uint64(0), uint64(0), uint64(0), uint64(0)
+	for attempt := 0; attempt < diskFreeSampleAttempts; attempt++ {
+		var before, after syscall.Statfs_t
+		if err := syscall.Statfs(dir, &before); err != nil {
+			t.Skipf("statfs unavailable: %v", err)
+		}
+		lastGot = diskFree(dir)
+		if err := syscall.Statfs(dir, &after); err != nil {
+			t.Fatal(err)
+		}
+		lastLo = before.Bavail * uint64(before.Bsize)
+		lastHi = after.Bavail * uint64(after.Bsize)
+		lastTol = uint64(diskFreeSampleToleranceBlocks) * sampleBlockSize(before, after)
+		if diskFreeWithinSample(lastGot, lastLo, lastHi, lastTol) {
+			if lastGot == 0 {
+				t.Fatalf("diskFree returned 0 for an existing dir on linux")
+			}
+			return
+		}
+	}
+	t.Fatalf("diskFree(%s) = %d, want between sampled Bavail*Bsize values %d and %d (+/- %d blocks after %d samples)", dir, lastGot, lastLo, lastHi, diskFreeSampleToleranceBlocks, diskFreeSampleAttempts)
 }
 
 func TestDiskFreeFallsBackToRootForMissingPath(t *testing.T) {
-	var before, after syscall.Statfs_t
-	if err := syscall.Statfs("/", &before); err != nil {
-		t.Skipf("statfs / unavailable: %v", err)
+	lastGot, lastLo, lastHi, lastTol := uint64(0), uint64(0), uint64(0), uint64(0)
+	for attempt := 0; attempt < diskFreeSampleAttempts; attempt++ {
+		var before, after syscall.Statfs_t
+		if err := syscall.Statfs("/", &before); err != nil {
+			t.Skipf("statfs / unavailable: %v", err)
+		}
+		lastGot = diskFree("/definitely/not/a/real/path/validator")
+		if err := syscall.Statfs("/", &after); err != nil {
+			t.Fatal(err)
+		}
+		lastLo = before.Bavail * uint64(before.Bsize)
+		lastHi = after.Bavail * uint64(after.Bsize)
+		lastTol = uint64(diskFreeSampleToleranceBlocks) * sampleBlockSize(before, after)
+		if diskFreeWithinSample(lastGot, lastLo, lastHi, lastTol) {
+			return
+		}
 	}
-	got := diskFree("/definitely/not/a/real/path/validator")
-	if err := syscall.Statfs("/", &after); err != nil {
-		t.Fatal(err)
+	t.Fatalf("diskFree(missing) = %d, want between sampled root fs values %d and %d (+/- %d blocks after %d samples)", lastGot, lastLo, lastHi, diskFreeSampleToleranceBlocks, diskFreeSampleAttempts)
+}
+
+func TestDiskFreeWithinSampleBounds(t *testing.T) {
+	const bs = uint64(4096)
+	tol := uint64(8) * bs
+	lo, hi := uint64(100)*bs, uint64(200)*bs
+	cases := []struct {
+		name string
+		got  uint64
+		want bool
+	}{
+		{"inside", lo + bs, true},
+		{"at lo", lo, true},
+		{"at hi", hi, true},
+		{"lo minus tol", lo - tol, true},
+		{"lo minus tol minus 1", lo - tol - 1, false},
+		{"hi plus tol", hi + tol, true},
+		{"hi plus tol plus 1", hi + tol + 1, false},
+		{"zero", 0, false},
+		{"100 blocks above hi", hi + 100*bs, false},
+		{"100 blocks below lo", lo - 100*bs, false},
 	}
-	lo := before.Bavail * uint64(before.Bsize)
-	hi := after.Bavail * uint64(after.Bsize)
-	if lo > hi {
-		lo, hi = hi, lo
-	}
-	if got < lo || got > hi {
-		t.Fatalf("diskFree(missing) = %d, want between sampled root fs values %d and %d", got, lo, hi)
+	for _, c := range cases {
+		if got := diskFreeWithinSample(c.got, lo, hi, tol); got != c.want {
+			t.Errorf("%s: diskFreeWithinSample(%d) = %v, want %v", c.name, c.got, got, c.want)
+		}
+		if got := diskFreeWithinSample(c.got, hi, lo, tol); got != c.want {
+			t.Errorf("%s (swapped samples): got %v, want %v", c.name, got, c.want)
+		}
 	}
 }

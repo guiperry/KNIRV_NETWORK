@@ -103,6 +103,23 @@ declare -A PROD_TO_TESTNET_PATHS=(
     ["KNIRVGATEWAY/nexus-portal/.env.production"]="KNIRVTESTNET/data/knirvgateway/nexus-portal/.env.production"
 )
 
+# Token-anchored chain-name rename. A token matches only when bounded on the left by line start
+# or a char that is not a letter, digit, underscore or hyphen, and on the right by line end, such
+# a char, or a "-<letter>" suffix (documented form: knirv-testnet-1-extra). Repeats until stable so
+# adjacent tokens on one line are all rewritten (one g pass cannot reuse a boundary char it consumed).
+anchored_chain_rename() {
+    local file="$1" from="$2" to="$3"
+    local pre='(^|[^A-Za-z0-9_-])' post='($|[^A-Za-z0-9_-]|-[A-Za-z])'
+    local prev
+    prev=$(mktemp)
+    while :; do
+        cp "$file" "$prev"
+        sed -E -i "s/${pre}${from}${post}/\\1${to}\\2/g" "$file"
+        cmp -s "$file" "$prev" && break
+    done
+    rm -f "$prev"
+}
+
 # Environment-specific transformations
 transform_for_environment() {
     local file="$1"
@@ -114,7 +131,8 @@ transform_for_environment() {
     
     if [[ "$source_env" == "testnet" && "$target_env" == "production" ]]; then
         # Testnet → Production transformations
-        sed -i 's/testnet-1/mainnet-1/g' "$temp_file"
+        # Anchored: only the chain name token knirv-testnet-1 -> knirv-mainnet (avoid rewriting other "-1" strings)
+        anchored_chain_rename "$temp_file" 'knirv-testnet-1' 'knirv-mainnet'
         sed -i 's/localhost/api.knirv.com/g' "$temp_file"
         sed -i 's/TESTNET_MODE=true/TESTNET_MODE=false/g' "$temp_file"
         sed -i 's/debug_mode: true/debug_mode: false/g' "$temp_file"
@@ -122,7 +140,8 @@ transform_for_environment() {
         sed -i 's/simplified_consensus: true/simplified_consensus: false/g' "$temp_file"
     elif [[ "$source_env" == "production" && "$target_env" == "testnet" ]]; then
         # Production → Testnet transformations
-        sed -i 's/mainnet-1/testnet-1/g' "$temp_file"
+        # Anchored: only the chain name token knirv-mainnet -> knirv-testnet-1
+        anchored_chain_rename "$temp_file" 'knirv-mainnet' 'knirv-testnet-1'
         sed -i 's/api\.knirv\.com/localhost/g' "$temp_file"
         sed -i 's/TESTNET_MODE=false/TESTNET_MODE=true/g' "$temp_file"
         sed -i 's/debug_mode: false/debug_mode: true/g' "$temp_file"

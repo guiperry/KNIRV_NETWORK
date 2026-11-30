@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGATEWAY/internal/pidstop"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -19,12 +20,26 @@ import (
 	"go.uber.org/zap"
 )
 
+// gatewaySystemAppDataDir is the system data dir used when KNIRV_APP_DATA_DIR is unset.
+// It is a variable so tests can point it at a temp dir instead of the real system path.
+var gatewaySystemAppDataDir = "/var/lib/knirvserver"
+
+// gatewayAppDataDirNoCreate resolves the app data dir without touching the filesystem.
+// NewManager uses it so that constructing a Manager never creates directories; Start,
+// which runs the processes, is where the directory is created (getGatewayAppDataDir).
+func gatewayAppDataDirNoCreate() string {
+	if explicit := os.Getenv("KNIRV_APP_DATA_DIR"); explicit != "" {
+		return explicit
+	}
+	return gatewaySystemAppDataDir
+}
+
 func getGatewayAppDataDir() string {
 	if explicit := os.Getenv("KNIRV_APP_DATA_DIR"); explicit != "" {
 		return explicit
 	}
-	if err := os.MkdirAll("/var/lib/knirvserver", 0755); err == nil {
-		return "/var/lib/knirvserver"
+	if err := os.MkdirAll(gatewaySystemAppDataDir, 0755); err == nil {
+		return gatewaySystemAppDataDir
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		return filepath.Join(home, ".local", "share", "knirvserver")
@@ -46,8 +61,18 @@ func killStaleGateway(runDir string) error {
 	if runDir == "" {
 		return nil
 	}
-	_, err := pidstop.StopNamed(runDir, gatewayRecord)
-	return err
+	// No pid file: nothing was recorded, so there is nothing to refuse (StopRecorded returns NotRecorded on a missing file before its platform gate).
+	if _, serr := os.Lstat(filepath.Join(runDir, gatewayRecord+".pid")); os.IsNotExist(serr) {
+		return nil
+	}
+	outcome, err := pidstop.StopNamed(runDir, gatewayRecord)
+	if outcome == pidstop.Refused {
+		return fmt.Errorf("stale KNIRVGATEWAY record cannot be stopped; not starting a second instance: %w", err)
+	}
+	if err != nil {
+		log.Printf("KNIRVGATEWAY: stale pid record not usable: %v", err)
+	}
+	return nil
 }
 
 // waitForPortFree blocks until the given TCP port is no longer occupied or
@@ -121,6 +146,9 @@ type Manager struct {
 	mu         sync.RWMutex
 	running    bool
 	baseURL    string
+	// modelsSocketDefaulted is true when NewManager filled in ModelsSocketPath, so Start can
+	// re-derive it from the app data dir it actually creates.
+	modelsSocketDefaulted bool
 }
 
 type ManagerConfig struct {
@@ -149,6 +177,7 @@ type ManagerConfig struct {
 	// socket (its web app, /api/v1/system/*, /api/dve/, /tunnel, /ws). The gateway
 	// forwards those public paths to it. Empty means they are not forwarded.
 	KnirvServerAppSocketPath string
+	ModelsSocketPath         string // KNIRVMODELS socket the gateway proxies; NewManager defaults it to <app>/sockets/knirvmodels.sock; empty adds no env entry
 	StartTimeout             time.Duration
 	StopTimeout              time.Duration
 	ChainID                  string
@@ -164,7 +193,7 @@ type ManagerConfig struct {
 type PortConfig struct {
 	TurnUDP     int
 	TurnTCP     int
-	TurnAPI     int
+	TurnAPI     int // unused: the TURN HTTP API is not a listener any more; /api/turn/* is served on the gateway port (port audit row 22)
 	TunnelHTTP  int
 	TunnelCtrl  int
 	TunnelRelay int
@@ -176,7 +205,6 @@ type TurnServerStatus struct {
 	Running      bool      `json:"running"`
 	UDPPort      int       `json:"udp_port"`
 	TCPPort      int       `json:"tcp_port"`
-	APIPort      int       `json:"api_port"`
 	Realm        string    `json:"realm"`
 	SessionCount int64     `json:"session_count"`
 	ActiveRelays int64     `json:"active_relays"`
@@ -216,6 +244,14 @@ func NewManager(cfg *ManagerConfig, logger *zap.Logger) *Manager {
 	if cfg.StopTimeout == 0 {
 		cfg.StopTimeout = 10 * time.Second
 	}
+	modelsSocketDefaulted := false
+	if cfg.ModelsSocketPath == "" {
+		// Same resolution as knirvmodels.DefaultManagerConfig (KNIRV_APP_DATA_DIR, else
+		// /var/lib/knirvserver), so the gateway proxies the socket the daemon listens on.
+		// Resolved without creating the dir; Start re-resolves it when it creates the dir.
+		cfg.ModelsSocketPath = filepath.Join(gatewayAppDataDirNoCreate(), "sockets", "knirvmodels.sock")
+		modelsSocketDefaulted = true
+	}
 
 	port := cfg.Port
 	if port == 0 {
@@ -224,9 +260,10 @@ func NewManager(cfg *ManagerConfig, logger *zap.Logger) *Manager {
 	baseURL := fmt.Sprintf("http://localhost:%d", port)
 
 	m := &Manager{
-		config:  cfg,
-		logger:  logger,
-		baseURL: baseURL,
+		config:                cfg,
+		logger:                logger,
+		baseURL:               baseURL,
+		modelsSocketDefaulted: modelsSocketDefaulted,
 		client: &http.Client{
 			Timeout: 10 * time.Second,
 		},
@@ -269,6 +306,9 @@ func socketPathEnv(c *ManagerConfig) []string {
 	if c.KnirvServerAppSocketPath != "" {
 		env = append(env, fmt.Sprintf("KNIRVSERVER_APP_SOCKET_PATH=%s", c.KnirvServerAppSocketPath))
 	}
+	if c.ModelsSocketPath != "" {
+		env = append(env, fmt.Sprintf("KNIRV_MODELS_SOCKET_PATH=%s", c.ModelsSocketPath))
+	}
 	return env
 }
 
@@ -292,6 +332,12 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 	m.config.BinaryPath = resolved
 
+	// Start creates the app data dir (getGatewayAppDataDir), so a defaulted models socket is
+	// re-derived here from that directory rather than from the non-creating NewManager default.
+	if m.modelsSocketDefaulted {
+		m.config.ModelsSocketPath = filepath.Join(getGatewayAppDataDir(), "sockets", "knirvmodels.sock")
+	}
+
 	// A healthy process already listening on this port is never adopted: it may
 	// be a stale instance from a previous run (e.g. a prior -prod launch) that
 	// was started with different CHAIN_NODE_ROLE / KNIRV_NETWORK_MODE / Cloudflare
@@ -305,7 +351,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	// this run's environment exactly.
 	m.logger.Info("Killing any stale KNIRVGATEWAY processes", zap.String("binary", m.config.BinaryPath))
 	if err := killStaleGateway(filepath.Join(getGatewayAppDataDir(), "run")); err != nil {
-		m.logger.Warn("stale KNIRVGATEWAY pid record not usable", zap.Error(err))
+		return err
 	}
 
 	gatewayPort := m.config.Port
@@ -334,18 +380,14 @@ func (m *Manager) Start(ctx context.Context) error {
 		zap.Int("port", m.config.Port))
 
 	env := os.Environ()
-	backendPort := m.config.BackendAPIPort
-	if backendPort <= 0 {
-		backendPort = 9081
-	}
+	// KNIRV_BACKEND_API_URL is no longer injected: nothing in KNIRVGATEWAY reads it, and
+	// the stale 127.0.0.1:9081 default matched no backend listener (the backend API is cfg.API.Port).
 	env = append(env,
-		fmt.Sprintf("KNIRV_BACKEND_API_URL=http://127.0.0.1:%d", backendPort),
 		fmt.Sprintf("KNIRV_CHAIN_ID=%s", m.config.ChainID),
 		"AUTO_OPEN_BROWSER=false",
 		"TURN_SERVER_ENABLED=true",
 		fmt.Sprintf("TURN_SERVER_UDP_PORT=%d", m.config.Ports.TurnUDP),
 		fmt.Sprintf("TURN_SERVER_TCP_PORT=%d", m.config.Ports.TurnTCP),
-		fmt.Sprintf("TURN_SERVER_API_PORT=%d", m.config.Ports.TurnAPI),
 		fmt.Sprintf("TURN_SERVER_AUTH_SECRET=%s", m.config.AuthSecret),
 		"TURN_SERVER_REALM=knirvgateway.local",
 		fmt.Sprintf("TURN_SERVER_MINER_ADDRESS=%s", m.config.MinerAddress),
@@ -584,7 +626,7 @@ func (m *Manager) HealthCheck(ctx context.Context) error {
 }
 
 func (m *Manager) GetTurnStatus(ctx context.Context) (*TurnServerStatus, error) {
-	url := fmt.Sprintf("http://localhost:%d/api/turn/status", m.config.Ports.TurnAPI)
+	url := fmt.Sprintf("%s/api/turn/status", m.baseURL)
 	resp, err := m.client.Get(url)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get TURN status: %w", err)

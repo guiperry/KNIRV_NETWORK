@@ -808,7 +808,7 @@ paths:
   # TUNNEL REGISTRY ENDPOINTS
   # ========================================
 
-  /tunnel-registry/status:
+  /status:
     get:
       tags:
         - tunneling
@@ -818,12 +818,19 @@ paths:
         '200':
           description: Tunnel registry status
 
-  /tunnel-registry/api/registry/register:
+  /api/registry/register:
     post:
       tags:
         - tunneling
       summary: Register node via API
-      description: Register a node for tunneling services
+      description: Register a node for tunneling services (account session required)
+      parameters:
+        - name: Authorization
+          in: header
+          required: true
+          description: "Bearer <account session JWT>; the session user_id must equal devId"
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -846,10 +853,18 @@ paths:
                 type:
                   type: string
       responses:
-        '201':
+        '200':
           description: Node registered successfully
+        '400':
+          description: Invalid or missing request fields
+        '401':
+          description: Missing, invalid or unavailable account session
+        '403':
+          description: Session subject does not match devId, or chainId belongs to another device
+        '429':
+          description: Per-subject rate limit exceeded
 
-  /tunnel-registry/api/registry/nodes:
+  /api/registry/nodes:
     get:
       tags:
         - tunneling
@@ -859,7 +874,7 @@ paths:
         '200':
           description: List of tunnel nodes
 
-  /tunnel-registry/api/registry/node/dev/{devId}:
+  /api/registry/node/dev/{devId}:
     get:
       tags:
         - tunneling
@@ -877,7 +892,7 @@ paths:
         '404':
           description: Node not found
 
-  /tunnel-registry/api/registry/node/chain/{chainId}:
+  /api/registry/node/chain/{chainId}:
     get:
       tags:
         - tunneling

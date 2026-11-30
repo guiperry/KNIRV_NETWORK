@@ -523,7 +523,7 @@ async function start() {
             console.log(`[INFO] Server running on unix socket ${SOCKET_PATH}`);
         });
     } else {
-        app.listen(PORT, () => {
+        app.listen(PORT, '127.0.0.1', () => {
             console.log(`[INFO] Server running on http://localhost:${PORT}`);
         });
     }

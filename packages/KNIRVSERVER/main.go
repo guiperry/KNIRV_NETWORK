@@ -41,7 +41,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "registry-reset:", err)
 			os.Exit(1)
 		}
-		fmt.Fprintln(os.Stdout, "registry-reset: cleared", path)
+		fmt.Fprintln(os.Stdout, "registry-reset:", path)
 		return
 	}
 

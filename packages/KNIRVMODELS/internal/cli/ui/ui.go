@@ -505,7 +505,7 @@ func NewModel() Model {
 		DeviceIP:       "", // No device connected initially
 		DeviceType:     "",
 		CryptoEnabled:  false,
-		APIClient:      client.NewAPIClient(8080),
+		APIClient:      initialAPIClient(8080),
 		Controller:     ctrl,
 
 		// Text selection fields
@@ -734,8 +734,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Ready {
 			// Server is up — auto-dismiss the init log panel so the menu reappears
 			m.ShowingInitLogs = false
-			if msg.Port > 0 {
-				m.APIClient = client.NewAPIClient(msg.Port)
+			if msg.Port > 0 || controller.DeployedHasherHostSocket() != "" {
+				m.APIClient = initialAPIClient(msg.Port)
 			}
 		}
 		// Continue periodic health checks
@@ -1889,11 +1889,37 @@ func (m Model) updateResourceData() tea.Cmd {
 	})
 }
 
+// initialAPIClient returns the hasher-host client: the KNIRVSERVER Unix socket when
+// KNIRVSERVER started hasher-host, otherwise localhost TCP on port.
+func initialAPIClient(port int) *client.APIClient {
+	if sock := controller.DeployedHasherHostSocket(); sock != "" {
+		return client.NewAPIClientUnix(sock)
+	}
+	return client.NewAPIClient(port)
+}
+
 // checkServerHealth periodically checks if hasher-host is running.
 // It reads /tmp/hasher-host.port to discover the dynamic port chosen by hasher-host
 // (which may differ from the default 8080 if Apache or another service occupies it).
+// Under KNIRVSERVER it probes the hasher-host socket instead; no port file is written.
 func (m Model) checkServerHealth() tea.Cmd {
 	return tea.Tick(time.Second, func(t time.Time) tea.Msg {
+		if sock := controller.DeployedHasherHostSocket(); sock != "" {
+			hc := client.UnixHTTPClient(sock, 2*time.Second)
+			resp, err := hc.Get(client.UnixBaseURL + "/api/v1/health")
+			if err != nil {
+				if m.ServerStarting && !m.ServerReady {
+					return ServerReadyMsg{Ready: false, Starting: true, Port: 0}
+				}
+				return nil
+			}
+			resp.Body.Close()
+			if resp.StatusCode == 200 && !m.ServerReady {
+				return ServerReadyMsg{Ready: true, Starting: false, Port: 0}
+			}
+			return nil
+		}
+
 		// Read the dynamic port written by hasher-host at startup.
 		portBytes, err := os.ReadFile("/tmp/hasher-host.port")
 		if err != nil {

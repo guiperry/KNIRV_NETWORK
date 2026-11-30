@@ -3,6 +3,8 @@ package embeddings
 import (
 	"context"
 	"testing"
+
+	"github.com/guiperry/text-embedder/pkg/embed"
 )
 
 func TestDeterministicProvider(t *testing.T) {
@@ -57,5 +59,25 @@ func TestDefaultProviderConfig(t *testing.T) {
 	}
 	if cfg.Dimension != 768 {
 		t.Errorf("Expected dimension 768, got %d", cfg.Dimension)
+	}
+}
+
+func TestTextEmbedderProviderUsesInProcessLibrary(t *testing.T) {
+	provider, err := NewTextEmbedderProvider(ProviderConfig{Endpoint: "http://localhost:8089", Dimension: 384})
+	if err != nil {
+		t.Fatalf("NewTextEmbedderProvider failed: %v", err)
+	}
+	if provider.Dimension() != embed.Dims {
+		t.Fatalf("dimension = %d, want %d", provider.Dimension(), embed.Dims)
+	}
+	if err := provider.Health(context.Background()); err != nil {
+		t.Fatalf("Health failed without a sidecar: %v", err)
+	}
+	vecs, err := provider.Embed(context.Background(), []string{"in-process embedding"})
+	if err != nil {
+		t.Fatalf("Embed failed without a sidecar: %v", err)
+	}
+	if len(vecs) != 1 || len(vecs[0]) != embed.Dims {
+		t.Fatalf("embedding dimensions = %d, want %d", len(vecs[0]), embed.Dims)
 	}
 }

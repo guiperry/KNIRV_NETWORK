@@ -24,6 +24,9 @@ func TestTunnelRegistryIntegration(t *testing.T) {
 	if os.Getenv("SKIP_INTEGRATION_TESTS") == "true" {
 		t.Skip("Skipping integration test")
 	}
+	if os.Getenv("KNIRV_INTEGRATION") != "1" {
+		t.Skip("requires a live Go gateway with backend session auth; set KNIRV_INTEGRATION=1, KNIRV_GATEWAY_REGISTRY_URL and KNIRV_TUNNEL_TEST_SESSION (for devId QmTestPeerId123) and provide the services yourself; no server is started by default")
+	}
 
 	// Start the Go server with the internal API endpoints
 	goServerCmd := startGoServer(t)
@@ -91,8 +94,23 @@ func startNodeServer(t *testing.T) *exec.Cmd {
 	return cmd
 }
 
+func gatewayRegistryBaseURL(t *testing.T) string {
+	t.Helper()
+	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("KNIRV_GATEWAY_REGISTRY_URL")), "/")
+	if baseURL == "" {
+		t.Skip("set KNIRV_GATEWAY_REGISTRY_URL to the live Go gateway base URL")
+	}
+	return baseURL
+}
+
 func testNodeRegistration(t *testing.T) {
-	// Register a node via the API
+	baseURL := gatewayRegistryBaseURL(t)
+	session := strings.TrimSpace(os.Getenv("KNIRV_TUNNEL_TEST_SESSION"))
+	if session == "" {
+		t.Skip("set KNIRV_TUNNEL_TEST_SESSION to an account session whose user_id equals devId QmTestPeerId123")
+	}
+
+	// Register a node via the authenticated Go gateway route
 	nodeInfo := map[string]interface{}{
 		"devId":         "QmTestPeerId123",
 		"chainId":       "test-chain-1",
@@ -104,30 +122,44 @@ func testNodeRegistration(t *testing.T) {
 	nodeInfoJSON, err := json.Marshal(nodeInfo)
 	require.NoError(t, err, "Failed to marshal node info")
 
-	resp, err := http.Post("http://localhost:3003/api/registry/register", "application/json", bytes.NewBuffer(nodeInfoJSON))
+	request, err := http.NewRequest(http.MethodPost, baseURL+"/api/registry/register", bytes.NewBuffer(nodeInfoJSON))
+	require.NoError(t, err, "Failed to build register request")
+	request.Header.Set("Authorization", "Bearer "+session)
+	request.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(request)
 	require.NoError(t, err, "Failed to register node")
 	defer resp.Body.Close()
 
-	assert.Equal(t, http.StatusCreated, resp.StatusCode, "Node registration failed")
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "Go gateway returns 200 on successful registration")
 
-	// Verify the node was registered
-	resp, err = http.Get("http://localhost:3003/api/registry/node/dev/QmTestPeerId123")
+	var registered map[string]interface{}
+	err = json.NewDecoder(resp.Body).Decode(&registered)
+	require.NoError(t, err, "Failed to decode register response")
+	assert.Equal(t, "Node registered successfully via API", registered["message"], "Register response message mismatch")
+
+	// Verify the node was registered through the public lookup route
+	resp, err = http.Get(baseURL + "/api/registry/node/dev/QmTestPeerId123")
 	require.NoError(t, err, "Failed to get node info")
 	defer resp.Body.Close()
 
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "Failed to get node info")
 
-	var registeredNode map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&registeredNode)
+	var lookup map[string]interface{}
+	err = json.NewDecoder(resp.Body).Decode(&lookup)
 	require.NoError(t, err, "Failed to decode node info")
 
-	assert.Equal(t, "QmTestPeerId123", registeredNode["devId"], "Node ID mismatch")
-	assert.Equal(t, "test-chain-1", registeredNode["chainId"], "Chain ID mismatch")
-	assert.Equal(t, "localhost", registeredNode["publicIp"], "Public IP mismatch")
-	assert.Equal(t, float64(4001), registeredNode["publicP2pPort"], "Public P2P port mismatch")
+	storedNode, ok := lookup["nodeInfo"].(map[string]interface{})
+	if !ok {
+		storedNode = lookup
+	}
+	assert.Equal(t, "QmTestPeerId123", storedNode["devId"], "Node ID mismatch")
+	assert.Equal(t, "test-chain-1", storedNode["chainId"], "Chain ID mismatch")
+	assert.Equal(t, "localhost", storedNode["publicIp"], "Public IP mismatch")
+	assert.Equal(t, float64(4001), storedNode["publicP2pPort"], "Public P2P port mismatch")
 }
 
 func testURIGenerationAndResolution(t *testing.T) {
+	baseURL := gatewayRegistryBaseURL(t)
 	// Generate a URI
 	uriRequest := map[string]interface{}{
 		"devId":        "QmTestPeerId123",
@@ -138,7 +170,7 @@ func testURIGenerationAndResolution(t *testing.T) {
 	uriRequestJSON, err := json.Marshal(uriRequest)
 	require.NoError(t, err, "Failed to marshal URI request")
 
-	resp, err := http.Post("http://localhost:3003/api/uri/generate", "application/json", bytes.NewBuffer(uriRequestJSON))
+	resp, err := http.Post(baseURL+"/api/uri/generate", "application/json", bytes.NewBuffer(uriRequestJSON))
 	require.NoError(t, err, "Failed to generate URI")
 	defer resp.Body.Close()
 
@@ -152,7 +184,7 @@ func testURIGenerationAndResolution(t *testing.T) {
 	generatedURI := uriResponse["uri"].(string)
 
 	// Resolve the URI
-	resp, err = http.Get(fmt.Sprintf("http://localhost:3003/api/uri/resolve?uri=%s", generatedURI))
+	resp, err = http.Get(fmt.Sprintf("%s/api/uri/resolve?uri=%s", baseURL, generatedURI))
 	require.NoError(t, err, "Failed to resolve URI")
 	defer resp.Body.Close()
 

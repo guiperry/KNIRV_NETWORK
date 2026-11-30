@@ -41,7 +41,7 @@ transformations:
     - pattern: "knirvgraph-testnet-1"
       replacement: "knirvgraph-mainnet-1"
     - pattern: "knirv-testnet-1"
-      replacement: "knirv-mainnet-1"
+      replacement: "knirv-mainnet"
     
     # URLs and endpoints
     - pattern: "localhost"
@@ -83,7 +83,7 @@ transformations:
       replacement: "knirvchain-testnet-1"
     - pattern: "knirvgraph-mainnet-1"
       replacement: "knirvgraph-testnet-1"
-    - pattern: "knirv-mainnet-1"
+    - pattern: "knirv-mainnet"
       replacement: "knirv-testnet-1"
     
     # URLs and endpoints

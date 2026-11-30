@@ -33,14 +33,6 @@ type bootComponent struct {
 
 var bootComponents = []bootComponent{
 	{
-		Name:               "text-embedder",
-		Required:           true,
-		ProductionRequired: true,
-		EnvVar:             "TEXT_EMBEDDER_BINARY_PATH",
-		BinaryNames:        []string{"text-embedder", "embedder"},
-		Enablement:         "TEXT_EMBEDDER_BINARY_PATH or text-embedder/embedder on PATH (KNIRVCHAIN needs http://127.0.0.1:8089)",
-	},
-	{
 		Name:               "IPFS",
 		Required:           false,
 		ProductionRequired: false,
@@ -56,6 +48,14 @@ var bootComponents = []bootComponent{
 		BinaryNames:        []string{"xiond"},
 		Enablement:         "XION_BINARY_PATH or xiond on PATH",
 	},
+}
+
+// retiredBootComponents are names KNIRVSERVER no longer starts. A start failure
+// for one of them is logged as DEGRADED and never fails boot. text-embedder is
+// retired: embeddings run in-process through github.com/guiperry/text-embedder/pkg/embed,
+// so no sidecar binary is launched or required.
+var retiredBootComponents = map[string]string{
+	"text-embedder": "not launched by KNIRVSERVER; embeddings are in-process",
 }
 
 type bootComponentStatus struct {
@@ -130,8 +130,18 @@ func classifyBootComponent(component bootComponent, configured string, found boo
 func handleBootStartFailure(name string, startErr error, production bool) error {
 	component, ok := bootComponentForName(name)
 	if !ok {
+		if reason, retired := retiredBootComponents[name]; retired {
+			log.Printf("ERROR [DEGRADED] %s: %s (retired): %v", name, reason, startErr)
+			return nil
+		}
 		return fmt.Errorf("boot component %s has no classification row: %w", name, startErr)
 	}
+	return handleBootComponentStartFailure(component, startErr, production)
+}
+
+// handleBootComponentStartFailure classifies a failed start of one table row. It
+// is fatal only when the row is required for this boot mode.
+func handleBootComponentStartFailure(component bootComponent, startErr error, production bool) error {
 	configured, found := bootComponentAvailability(component)
 	status := classifyBootComponent(component, configured, found, production)
 	if found {

@@ -5,13 +5,26 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
+	"knirvmodels/internal/policy"
 	"knirvmodels/pkg/evidence"
 	"knirvmodels/pkg/livesearch"
 	"knirvmodels/pkg/orgontology"
 )
+
+// maxIngestBody bounds one batch on POST /index/ingest (the evidence CLI sends 500 documents at a time).
+const maxIngestBody = 64 << 20
+
+// IngestRequest is the body of POST /index/ingest: one batch of reference or user documents.
+// Tenant is required for the user tier and ignored for reference.
+type IngestRequest struct {
+	Tier   evidence.Tier  `json:"tier"`
+	Tenant string         `json:"tenant,omitempty"`
+	Docs   []evidence.Doc `json:"docs"`
+}
 
 // indexHolder opens the evidence index on first use, like the other HASHER parts,
 // so a daemon that never answers an index request never touches the directory.
@@ -100,8 +113,8 @@ func (h *Hasher) Retriever() (*livesearch.Retriever, error) {
 	holder.building = false
 	if err != nil {
 		holder.liveGate.failed(time.Now())
-		log.Printf("HASHER: live lookup build for %s failed; next attempt not before %s: %v",
-			dir, holder.liveGate.next.Format(time.RFC3339), err)
+		log.Printf("HASHER: live lookup build failed; next attempt not before %s: error class %s",
+			holder.liveGate.next.Format(time.RFC3339), evidence.ErrorClass(err))
 		return nil, errLiveUnavailable
 	}
 	holder.ret = ret
@@ -128,12 +141,14 @@ func (h *Hasher) Index() (*evidence.Index, error) {
 	if !holder.openGate.allow(now) {
 		return nil, holder.openErr
 	}
-	ix, err := evidence.Open(holder.dir, holder.embedderID)
+	// The daemon is the index's writer for its lifetime: it takes the directory's writer lock,
+	// so a CLI batch already writing (or a second daemon) is refused, not interleaved.
+	ix, err := evidence.OpenWritable(holder.dir, holder.embedderID)
 	if err != nil {
 		holder.openErr = err
 		holder.openGate.failed(now)
-		log.Printf("HASHER: evidence index %s did not open (attempt %d); next attempt not before %s: %v",
-			holder.dir, holder.openGate.fails, holder.openGate.next.Format(time.RFC3339), err)
+		log.Printf("HASHER: evidence index did not open (attempt %d); next attempt not before %s: error class %s",
+			holder.openGate.fails, holder.openGate.next.Format(time.RFC3339), evidence.ErrorClass(err))
 		return nil, err
 	}
 	holder.ix, holder.openErr = ix, nil
@@ -249,6 +264,79 @@ func (h *Hasher) mountIndex(mux *http.ServeMux, prefix string) {
 			return
 		}
 		WriteJSON(w, http.StatusOK, res)
+	})
+	// POST /index/ingest writes one batch through this daemon's own index handle, so the
+	// next search on the same handle sees it. The evidence CLI sends its writes here while a
+	// daemon runs; a second process writing the directory would leave this handle stale.
+	// Operator only, like the other writes. Quarantine is live-web only, and ontology goes
+	// through /ontology/sync.
+	mux.HandleFunc(prefix+"/index/ingest", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			WriteJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+			return
+		}
+		if privilegeOf(r.Header.Get(PrivilegeHeader)) < policy.Operator {
+			WriteJSON(w, http.StatusForbidden, map[string]string{"error": "operator privilege is required"})
+			return
+		}
+		var req IngestRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxIngestBody)).Decode(&req); err != nil {
+			WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "body must be a batch with tier, tenant and docs: " + err.Error()})
+			return
+		}
+		if req.Tier != evidence.TierReference && req.Tier != evidence.TierUser {
+			WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "tier must be reference or user"})
+			return
+		}
+		if len(req.Docs) == 0 {
+			WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "docs is required"})
+			return
+		}
+		if req.Tier == evidence.TierUser && strings.TrimSpace(req.Tenant) == "" {
+			WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "tenant is required for user-tier documents"})
+			return
+		}
+		for _, d := range req.Docs {
+			if len(d.Text) > evidence.MaxDocBytes {
+				WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "a document is larger than the per-document limit"})
+				return
+			}
+		}
+		ix, err := h.Index()
+		if err != nil {
+			writeIndexUnavailable(w)
+			return
+		}
+		res, err := ix.Ingest(evidence.Batch{Tier: req.Tier, Tenant: req.Tenant, Docs: req.Docs})
+		if err != nil {
+			// The cause is logged here (it may name a filesystem path); the client gets a fixed text.
+			log.Printf("HASHER: index ingest failed: error class %s", evidence.ErrorClass(err))
+			WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "evidence index write failed"})
+			return
+		}
+		WriteJSON(w, http.StatusOK, res)
+	})
+	// GET /index/verify re-hashes every stored snapshot. It reads only, like status.
+	mux.HandleFunc(prefix+"/index/verify", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			WriteJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+			return
+		}
+		ix, err := h.Index()
+		if err != nil {
+			writeIndexUnavailable(w)
+			return
+		}
+		n, bad, err := ix.VerifySnapshots()
+		if err != nil {
+			log.Printf("HASHER: index verify failed: error class %s", evidence.ErrorClass(err))
+			WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "evidence index verify failed"})
+			return
+		}
+		if bad == nil {
+			bad = []string{}
+		}
+		WriteJSON(w, http.StatusOK, map[string]any{"checked": n, "corrupt": bad})
 	})
 }
 

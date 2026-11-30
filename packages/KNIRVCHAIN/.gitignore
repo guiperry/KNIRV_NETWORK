@@ -52,7 +52,7 @@ next-env.d.ts
 
 #go work
 .go.work
-go.sum
+# go.sum is tracked (owner Q364): do not ignore it
 
 package-lock.json
 

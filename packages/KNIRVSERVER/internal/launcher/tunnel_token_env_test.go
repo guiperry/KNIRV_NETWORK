@@ -59,7 +59,6 @@ func TestChildEnvsNeverCarryTunnelTokenNames(t *testing.T) {
 	envs := map[string][]string{
 		"ipfs daemon":     ipfsChildEnv(runDir),
 		"xion init/start": xionChildEnv(),
-		"text-embedder":   textEmbedderChildEnv(),
 		"nil base":        childEnv(nil),
 		"explicit base":   childEnv([]string{"PATH=/usr/bin", envTunnelTokenMainnet + "=" + canaryMainnet}),
 		"newChildCmd":     newChildCmd(context.Background(), nil, "true").Env,

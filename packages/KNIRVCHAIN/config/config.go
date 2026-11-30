@@ -249,6 +249,9 @@ func MergeConfigs(dst, src *Config) *Config {
 	if src.TunnelClient.ReconnectDelay != 0 {
 		merged.TunnelClient.ReconnectDelay = src.TunnelClient.ReconnectDelay
 	}
+	if src.TunnelClient.AuthToken != "" {
+		merged.TunnelClient.AuthToken = src.TunnelClient.AuthToken
+	}
 
 	return &merged
 }
@@ -322,6 +325,7 @@ type TunnelClientConfig struct {
 	ControlPort    uint   `json:"control_port"`    // Port for control connection
 	PingInterval   uint   `json:"ping_interval"`   // Seconds between ping messages (default: 30)
 	ReconnectDelay uint   `json:"reconnect_delay"` // Seconds to wait before reconnect attempts (default: 5)
+	AuthToken      string `json:"-" mapstructure:"-"`
 }
 
 // TerminalIntegration represents terminal integration configuration

@@ -45,6 +45,9 @@ const (
 	Stopped
 	// Killed: the child ignored SIGTERM, so SIGKILL was sent.
 	Killed
+	// Refused: the platform cannot safely identify and signal a recorded process.
+	// Nothing was signalled and the record was left in place.
+	Refused
 )
 
 // Ops are the side effects StopRecorded uses. DefaultOps wires them to the real
@@ -59,11 +62,15 @@ type Ops struct {
 	StartTime func(pid int) (start uint64, ok bool)
 	// Sleep pauses between identity checks during the grace period.
 	Sleep func(time.Duration)
+	// Refuse returns a non-nil error when this platform cannot safely identify and
+	// signal a recorded process. nil uses the platform default (refuseUnsupported).
+	// DefaultOps sets it, so tests can take the Refused path on any platform.
+	Refuse func() error
 }
 
 // DefaultOps returns the production implementation.
 func DefaultOps() Ops {
-	return Ops{Signal: syscall.Kill, Argv0: procArgv0, StartTime: procStartTime, Sleep: time.Sleep}
+	return Ops{Signal: killSignal, Argv0: procArgv0, StartTime: procStartTime, Sleep: time.Sleep, Refuse: refuseUnsupported}
 }
 
 // CheckName reports whether name is a plain file name for a pid record: non-empty,
@@ -182,6 +189,20 @@ func owned(rec record, ops Ops) bool {
 func StopRecorded(path string, ops Ops) (Outcome, error) {
 	if ops.Signal == nil || ops.Argv0 == nil || ops.StartTime == nil || ops.Sleep == nil {
 		return NotRecorded, errors.New("pidstop: incomplete Ops")
+	}
+	// No pid file at all means nothing was recorded, on every platform. Lstat only:
+	// no record is read, removed or signalled here.
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return NotRecorded, nil
+	}
+	// Windows has no /proc identity check and no kill(2): refuse before reading
+	// or removing a record, so an unverified process is never signalled.
+	refuse := ops.Refuse
+	if refuse == nil {
+		refuse = refuseUnsupported
+	}
+	if err := refuse(); err != nil {
+		return Refused, err
 	}
 	rec, err := read(path)
 	if err != nil {

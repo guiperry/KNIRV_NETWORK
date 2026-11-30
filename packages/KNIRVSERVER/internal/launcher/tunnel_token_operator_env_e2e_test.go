@@ -35,7 +35,6 @@ var e2eCheckNames = []string{
 	"gateway_env_clean",
 	"xion_env_clean",
 	"ipfs_env_clean",
-	"text_embedder_env_clean",
 }
 
 // e2eCheckRecorder accumulates the checks that passed. The helper calls record only after a check's
@@ -235,7 +234,6 @@ func TestOperatorExportedTunnelTokenHelper(t *testing.T) {
 		{"gateway_env_clean", gatewayEnv},
 		{"xion_env_clean", xionChildEnv()},
 		{"ipfs_env_clean", ipfsChildEnv(runDir)},
-		{"text_embedder_env_clean", textEmbedderChildEnv()},
 	}
 	for _, c := range children {
 		for _, name := range tunnelTokenEnvNames {

@@ -229,6 +229,14 @@ func (e *Engine) CheckClaim(ctx context.Context, c Claim, req Request) (r ClaimR
 		r.Verdict = NEI
 		r.Corroborated, r.Agreement = false, false
 		r.Reason = "the cited passage shares no entity or number with the claim"
+		return r
+	}
+	// Numeric guard (DIRECT_NumericGuard, F1): the figures and units must agree with the
+	// cited spans. Sharing an entity is not enough for a claim about a quantity.
+	if (r.Verdict == Supported || r.Verdict == Refuted) && !numericConsistent(c, r.Verdict, cited) {
+		r.Verdict = NEI
+		r.Corroborated, r.Agreement = false, false
+		r.Reason = "the figures or units in the cited passage do not match the claim"
 	}
 	return r
 }

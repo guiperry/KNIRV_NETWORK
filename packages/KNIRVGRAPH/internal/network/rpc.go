@@ -141,7 +141,7 @@ func NewRPCServerWithNRV(gc GraphChainInterface, nrvSys *locator.LocatorSystem, 
 	handleLocatorRoute(router, logger, "/skills/for-error/{errorType}", rpc.getSkillsForError, "GET", "OPTIONS")
 
 	rpc.server = &http.Server{
-		Addr:              fmt.Sprintf(":%d", port),
+		Addr:              fmt.Sprintf("127.0.0.1:%d", port),
 		Handler:           router,
 		ReadHeaderTimeout: 30 * time.Second, // Prevent Slowloris attacks
 		ReadTimeout:       60 * time.Second,
@@ -252,7 +252,7 @@ func NewRPCServerWithEconomics(gc GraphChainInterface, nrvSys *locator.LocatorSy
 	router.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{})).Methods("GET")
 
 	rpc.server = &http.Server{
-		Addr:              fmt.Sprintf(":%d", port),
+		Addr:              fmt.Sprintf("127.0.0.1:%d", port),
 		Handler:           router,
 		ReadHeaderTimeout: 30 * time.Second, // Prevent Slowloris attacks
 		ReadTimeout:       60 * time.Second,
@@ -286,7 +286,7 @@ func (rpc *RPCServer) Start(ctx context.Context) error {
 		actualPort := findOpenPort(rpc.port, 100)
 		if actualPort != rpc.port {
 			rpc.port = actualPort
-			rpc.server.Addr = fmt.Sprintf(":%d", actualPort)
+			rpc.server.Addr = fmt.Sprintf("127.0.0.1:%d", actualPort)
 			rpc.logger.Info("RPC port in use, using alternative port", zap.Int("port", actualPort))
 		}
 		rpc.logger.Info("Starting RPC server", zap.String("addr", rpc.server.Addr))
@@ -1472,7 +1472,7 @@ func getDemoVectors() []LocatorVectorResponse {
 
 func findOpenPort(preferredPort, maxAttempts int) int {
 	for port := preferredPort; port < preferredPort+maxAttempts; port++ {
-		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if err == nil {
 			ln.Close()
 			return port

@@ -39,6 +39,9 @@ type Runtime struct {
 	work           chan uint64
 	registrationMu sync.Mutex
 	registered     bool
+	// ctx is cancelled by Close. It bounds the verifier retries in proveAndVerify.
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 func NewRuntime(source RuntimeSource, builder *Builder, poster *Poster, signers map[string]*ecdsa.PrivateKey) (*Runtime, error) {
@@ -60,9 +63,18 @@ func NewRuntime(source RuntimeSource, builder *Builder, poster *Poster, signers 
 			r.status.LastSubmitStatus = state
 		}
 	}
+	r.ctx, r.cancel = context.WithCancel(context.Background())
 	go r.loop()
 	go func() { _ = r.ensureRegistration() }()
 	return r, nil
+}
+
+// Close cancels in-flight verifier retries (see proveAndVerify). It does not
+// stop the work loop, which runs until the process exits. Safe to call more than once.
+func (r *Runtime) Close() {
+	if r.cancel != nil {
+		r.cancel()
+	}
 }
 
 func (r *Runtime) ensureRegistration() error {
@@ -182,7 +194,8 @@ func (r *Runtime) proveAndVerify(cp *Checkpoint, oracleResponse map[string]inter
 		"transition_proof": proof,
 		"mmr":              map[string]interface{}{"leaf_index": position, "leaf_hash": leaf},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	// PostToLocalVerifier applies its own retry deadline, so this only cancels on Close.
+	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
 	if _, err := r.poster.PostToLocalVerifier(ctx, request); err != nil {
 		r.fail(fmt.Errorf("local verifier: %w", err))

@@ -3,6 +3,8 @@ package embeddings
 import (
 	"KNIRVGRAPH/internal/types"
 	"context"
+
+	"github.com/guiperry/text-embedder/pkg/embed"
 )
 
 type Provider interface {
@@ -29,7 +31,7 @@ func DefaultProviderConfig(t types.EmbeddingProviderType) ProviderConfig {
 	case types.EmbeddingProviderOllama:
 		return ProviderConfig{Type: t, Endpoint: "http://localhost:11434", Model: "nomic-embed-text", Dimension: 768, BatchSize: 32, TimeoutSeconds: 30}
 	case types.EmbeddingProviderTextEmbedder:
-		return ProviderConfig{Type: t, Endpoint: "http://localhost:8089", Model: "text-embedder", Dimension: 384, BatchSize: 64, TimeoutSeconds: 15}
+		return ProviderConfig{Type: t, Model: embed.ModelID, Dimension: embed.Dims, BatchSize: 64}
 	default:
 		return ProviderConfig{Type: types.EmbeddingProviderDeterministic, Dimension: 384, BatchSize: 32, TimeoutSeconds: 10}
 	}

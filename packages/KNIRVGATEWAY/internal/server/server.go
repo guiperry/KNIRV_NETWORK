@@ -123,7 +123,6 @@ func New(cfg *config.Config, webguiStaticDir string, logger *zap.Logger, db ...*
 		turnConfig := &turnserver.TurnServerConfig{
 			UDPPort:      cfg.TurnServerUDPPort,
 			TCPPort:      cfg.TurnServerTCPPort,
-			APIPort:      cfg.TurnServerAPIPort,
 			Realm:        cfg.TurnServerRealm,
 			AuthSecret:   cfg.TurnServerAuthSecret,
 			PublicIP:     cfg.PublicHost,
@@ -142,7 +141,6 @@ func New(cfg *config.Config, webguiStaticDir string, logger *zap.Logger, db ...*
 			logger.Info("TURN server initialized",
 				zap.Int("udp_port", cfg.TurnServerUDPPort),
 				zap.Int("tcp_port", cfg.TurnServerTCPPort),
-				zap.Int("api_port", cfg.TurnServerAPIPort),
 				zap.String("realm", cfg.TurnServerRealm))
 		}
 	}
@@ -271,6 +269,13 @@ func (s *Server) setupRoutes() error {
 	r.HandleFunc("/dht/announce-all-cached", s.handleAnnounceAllCached).Methods("POST")
 	r.HandleFunc("/dht/cache-status", withGatedCacheHeaders(s.handleCacheStatus)).Methods("GET")
 
+	// Gateway-owned public DHT API (/api/dht/*): same handlers, with auth,
+	// rate limits and body caps. The bare /dht/* routes above stay for internal callers.
+	s.registerDHTAPIRoutes(r, dhtAPIDeps{
+		internalToken: s.config.InternalAuthToken,
+		authorizer:    newBackendSessionAuthorizer(s.config.BackendSocketPath),
+	})
+
 	// Chain P2P proxy endpoints (used by KNIRVCHAIN via unix socket)
 	r.HandleFunc("/p2p/publish-block", s.handleP2PPublishBlock).Methods("POST")
 	r.HandleFunc("/p2p/publish-tx", s.handleP2PPublishTx).Methods("POST")
@@ -294,7 +299,15 @@ func (s *Server) setupRoutes() error {
 	}
 
 	// Register tunnel registry routes directly
-	s.tunnelHandler.RegisterRoutes(r)
+	if s.tunnelHandler != nil {
+		s.tunnelHandler.RegisterRoutes(r)
+		s.tunnelHandler.RegisterAPIRoutes(r, tunnel.APIDeps{
+			IsAdmin: func(r *http.Request) bool {
+				status, _ := verifyAdminBearer(r)
+				return status == 0
+			},
+		})
+	}
 
 	// The legacy payment package fabricates an in-memory ledger and faucet
 	// receipts, so expose it only in an explicitly selected demo runtime.
@@ -313,10 +326,11 @@ func (s *Server) setupRoutes() error {
 	if s.turnServer != nil {
 		r.HandleFunc("/api/turn/status", s.handleTurnStatus).Methods("GET")
 		r.HandleFunc("/api/turn/stats", s.handleTurnStats).Methods("GET")
-		r.HandleFunc("/api/proof/submit", s.handleTurnProofSubmit).Methods("POST")
-		r.HandleFunc("/api/proof/status", s.handleTurnProofStatus).Methods("GET")
-		r.HandleFunc("/api/mint/nrn", s.handleTurnMintNRN).Methods("POST")
-		r.HandleFunc("/api/mint/reward", s.handleTurnMintReward).Methods("POST")
+		s.registerTurnCredentialRoute(r)
+		r.HandleFunc("/api/proof/submit", turnMintGated(s.config.InternalAuthToken, s.handleTurnProofSubmit)).Methods("POST")
+		r.HandleFunc("/api/proof/status", turnMintGated(s.config.InternalAuthToken, s.handleTurnProofStatus)).Methods("GET")
+		r.HandleFunc("/api/mint/nrn", turnMintGated(s.config.InternalAuthToken, s.handleTurnMintNRN)).Methods("POST")
+		r.HandleFunc("/api/mint/reward", turnMintGated(s.config.InternalAuthToken, s.handleTurnMintReward)).Methods("POST")
 		r.HandleFunc("/api/stats/minting", s.handleTurnMintingStats).Methods("GET")
 		r.HandleFunc("/api/turn/health", s.handleTurnHealth).Methods("GET")
 	}
@@ -452,12 +466,6 @@ func (s *Server) setupRoutes() error {
 	} else {
 		return fmt.Errorf("configure IPFS gateway proxy: %w", err)
 	}
-	if embedder, err := newHTTPProxy(s.config.TextEmbedderURL); err == nil {
-		r.PathPrefix("/text-embedder/").Handler(http.StripPrefix("/text-embedder", embedder))
-	} else {
-		return fmt.Errorf("configure text-embedder proxy: %w", err)
-	}
-
 	// === PHASES 1-4: Unified Proxy Architecture ===
 	//
 	// Oracle proxy — KNIRVORACLE runs as its own subprocess with a Unix
@@ -1982,7 +1990,7 @@ func (s *Server) handleNetworkMonitorRoutes(w http.ResponseWriter, r *http.Reque
 }
 
 func isMonitorableRoute(path string) bool {
-	return strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/oracle/") || strings.HasPrefix(path, "/chain/") || strings.HasPrefix(path, "/graph/") || strings.HasPrefix(path, "/ipfs/") || strings.HasPrefix(path, "/xion/") || strings.HasPrefix(path, "/controller") || strings.HasPrefix(path, "/text-embedder/")
+	return strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/oracle/") || strings.HasPrefix(path, "/chain/") || strings.HasPrefix(path, "/graph/") || strings.HasPrefix(path, "/ipfs/") || strings.HasPrefix(path, "/xion/") || strings.HasPrefix(path, "/controller")
 }
 
 func monitorRouteTarget(path string) (target, protocol, probe string) {
@@ -1995,8 +2003,6 @@ func monitorRouteTarget(path string) (target, protocol, probe string) {
 		return "XION", "http", "xion"
 	case strings.HasPrefix(path, "/ipfs/"):
 		return "IPFS", "http", "ipfs"
-	case strings.HasPrefix(path, "/text-embedder/"):
-		return "TextEmbedder", "http", "text-embedder"
 	case strings.HasPrefix(path, "/api/oracle/") || strings.HasPrefix(path, "/oracle/"):
 		return "KNIRVORACLE", "unix-socket", ""
 	case strings.HasPrefix(path, "/controller"):
@@ -2016,7 +2022,6 @@ func (s *Server) networkMonitorServices(ctx context.Context) map[string]map[stri
 		{"knirvgraph", "http://service/health", s.config.GraphSocketPath},
 		{"xion", strings.TrimRight(s.config.XionRPCURL, "/") + "/health", ""},
 		{"ipfs", strings.TrimRight(s.config.IPFSAPIURL, "/") + "/api/v0/version", ""},
-		{"text-embedder", strings.TrimRight(s.config.TextEmbedderURL, "/") + "/health", ""},
 	}
 	result := make(map[string]map[string]interface{}, len(targets))
 	for _, target := range targets {

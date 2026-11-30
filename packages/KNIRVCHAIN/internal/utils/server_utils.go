@@ -26,8 +26,14 @@ func GetServerPort() uint64 {
 	return serverPort
 }
 
+// LoopbackAddr returns the TCP listen address for a local port. Services bind
+// loopback only; nothing public is exposed except through KNIRVGATEWAY.
+func LoopbackAddr(port uint64) string {
+	return fmt.Sprintf("127.0.0.1:%d", port)
+}
+
 func IsPortAvailable(port uint64) bool {
-	addr := fmt.Sprintf(":%d", port)
+	addr := LoopbackAddr(port)
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return false

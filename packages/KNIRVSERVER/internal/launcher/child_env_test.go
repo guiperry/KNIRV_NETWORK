@@ -48,7 +48,6 @@ func TestQ87ChildSitesStripAdminToken(t *testing.T) {
 	}{
 		{"ipfs-cli-and-daemon", func() []string { return ipfsChildEnv("/fake/ipfs") }, "IPFS_PATH=/fake/ipfs", true},
 		{"xion-init-and-start", xionChildEnv, "", true},
-		{"text-embedder", textEmbedderChildEnv, "PORT=8089", true},
 		{"backend-server", func() []string {
 			return childEnv(buildBackendEnv(os.Environ(), "KNIRV_API_HOST=127.0.0.1"))
 		}, "KNIRV_API_HOST=127.0.0.1", true},
@@ -132,7 +131,7 @@ func TestQ87NoBypassedSpawnSites(t *testing.T) {
 	}
 	allowedEnv := map[string]bool{
 		"childEnv": true, "ipfsChildEnv": true, "xionChildEnv": true,
-		"textEmbedderChildEnv": true, "buildBackendEnv": true, "newChildCmd": true,
+		"buildBackendEnv": true, "newChildCmd": true,
 	}
 	fset := token.NewFileSet()
 	sites, envAssigns := 0, 0

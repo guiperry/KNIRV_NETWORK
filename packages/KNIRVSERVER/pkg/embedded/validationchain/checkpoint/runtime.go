@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	knirvsigning "github.com/guiperry/knirv-sdk-go/signing"
@@ -33,6 +34,10 @@ type Runtime struct {
 
 	lastEnd  uint64
 	prevHash [32]byte
+
+	ctx       context.Context
+	cancel    context.CancelFunc
+	closeOnce sync.Once
 }
 
 // NewRuntime builds a Runtime. chainSocketPath is the Validation Chain's own
@@ -42,6 +47,7 @@ type Runtime struct {
 // endpoint (KNIRV_ORACLE_URL override if set, otherwise the same as gatewayURL).
 // KNIRVORACLE is never assumed local.
 func NewRuntime(chainSocketPath, gatewayURL, oracleURL string, signer knirvsigning.RemoteSigner) *Runtime {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Runtime{
 		poster: NewPoster(gatewayURL, oracleURL),
 		signer: signer,
@@ -53,13 +59,22 @@ func NewRuntime(chainSocketPath, gatewayURL, oracleURL string, signer knirvsigni
 				},
 			},
 		},
+		ctx:    ctx,
+		cancel: cancel,
 	}
+}
+
+// Close cancels in-flight Oracle gateway retries. It is safe to call more than once.
+func (rt *Runtime) Close() {
+	rt.closeOnce.Do(rt.cancel)
 }
 
 // Run registers the chain once, then polls for new blocks and posts a
 // checkpoint whenever the tip advances, until ctx is cancelled. Intended to
 // run in its own goroutine.
 func (rt *Runtime) Run(ctx context.Context, pollInterval time.Duration) {
+	ctx, cancel := rt.runContext(ctx)
+	defer cancel()
 	if err := rt.ensureRegistered(ctx); err != nil {
 		log.Printf("Warning: Validation Chain checkpoint registration failed (will retry on next poll): %v", err)
 	}
@@ -80,6 +95,18 @@ func (rt *Runtime) Run(ctx context.Context, pollInterval time.Duration) {
 			}
 		}
 	}
+}
+
+func (rt *Runtime) runContext(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	go func() {
+		select {
+		case <-rt.ctx.Done():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
 }
 
 func (rt *Runtime) ensureRegistered(ctx context.Context) error {

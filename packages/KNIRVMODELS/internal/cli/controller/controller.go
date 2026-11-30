@@ -230,7 +230,24 @@ func (c *Controller) StartDriver(ctx context.Context) error {
 	wantDirect := deviceConfig != nil && deviceConfig.DirectMode
 	wantJitter := wantDirect && deviceConfig.DirectJitter
 
-	if port := findRunningHasherHost(wantDirect, wantJitter); port > 0 {
+	// Under KNIRVSERVER hasher-host listens only on Unix sockets, so reuse and
+	// readiness are checked on the socket, never on the loopback TCP ports.
+	deployed := underKNIRVServer()
+	var sockDir string
+	if deployed {
+		dir, err := hasherHostSocketDir()
+		if err != nil {
+			return fmt.Errorf("failed to prepare hasher socket dir: %w", err)
+		}
+		sockDir = dir
+		apiSock, _ := hasherHostSocketPaths(sockDir)
+		if hasherHostSocketHealthy(apiSock, wantDirect, wantJitter) {
+			c.model.ServerReady = true
+			c.model.ServerStarting = false
+			c.apiClient = client.NewAPIClientUnix(apiSock)
+			return nil
+		}
+	} else if port := findRunningHasherHost(wantDirect, wantJitter); port > 0 {
 		c.model.ServerReady = true
 		c.model.ServerStarting = false
 		c.apiClient = client.NewAPIClient(port)
@@ -269,6 +286,7 @@ func (c *Controller) StartDriver(ctx context.Context) error {
 	}
 
 	args = append(args, deviceConfig.DirectArgs()...)
+	args = append(args, hasherHostTransportArgs(sockDir, deployed)...)
 
 	cmd := exec.Command(hostPath, args...)
 	cmd.Dir = binDir
@@ -349,6 +367,24 @@ func (c *Controller) waitForServerReady() {
 	timeout := 5 * time.Minute
 	portFile := "/tmp/hasher-host.port"
 
+	if underKNIRVServer() {
+		sockDir, err := hasherHostSocketDir()
+		if err != nil {
+			return
+		}
+		apiSock, _ := hasherHostSocketPaths(sockDir)
+		for time.Since(startTime) < timeout {
+			if hasherHostSocketAlive(apiSock) {
+				c.model.ServerReady = true
+				c.model.ServerStarting = false
+				c.apiClient = client.NewAPIClientUnix(apiSock)
+				return
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		return
+	}
+
 	for time.Since(startTime) < timeout {
 		portBytes, err := os.ReadFile(portFile)
 		if err == nil {
@@ -373,7 +409,9 @@ func (c *Controller) StopDriver(ctx context.Context) error {
 
 	if c.apiClient != nil {
 		shutdownURL := c.apiClient.BaseURL + "/api/v1/shutdown"
-		http.Post(shutdownURL, "application/json", nil)
+		if resp, err := c.apiClient.HTTPClient.Post(shutdownURL, "application/json", nil); err == nil {
+			resp.Body.Close()
+		}
 	}
 
 	done := make(chan error, 1)
@@ -1023,6 +1061,9 @@ func (c *Controller) startKNIRVBase(ctx context.Context) error {
 		return nil
 	}
 	args := []string{"--addr=" + addr, "--network-id=" + envOrDefault("KNIRVBASE_NETWORK_ID", "knirvbase-default")}
+	if flightAddr := knirvbaseFlightAddr(); flightAddr != "" {
+		args = append(args, "--flight-addr="+flightAddr)
+	}
 	// KNIRVBASE is a controller-owned service, not a child of the HTTP request
 	// that started the pipeline. In particular, net/http cancels r.Context()
 	// after the asynchronous start response is written. Tie this process to an
@@ -1055,6 +1096,36 @@ func (c *Controller) startKNIRVBase(ctx context.Context) error {
 	}
 	c.stopKNIRVBase()
 	return fmt.Errorf("knirvbase did not become healthy")
+}
+
+// knirvbaseLoopbackFlightAddr is the standalone Arrow Flight address: loopback only.
+const knirvbaseLoopbackFlightAddr = "127.0.0.1:8815"
+
+// knirvbaseFlightAddr returns the --flight-addr value for the KNIRVBASE child.
+// Under KNIRVSERVER, Flight is a Unix socket in <app data>/sockets/knirvbase/
+// (directory 0700), so nothing listens on TCP. Standalone runs return "" and keep
+// the KNIRVBASE binary default (loopback, or KNIRVBASE_FLIGHT_ADDR). If the socket
+// path would exceed the 108-byte Unix limit, it falls back to loopback TCP.
+func knirvbaseFlightAddr() string {
+	if !underKNIRVServer() {
+		return ""
+	}
+	app, err := embedded.GetAppDataDir()
+	if err != nil {
+		return knirvbaseLoopbackFlightAddr
+	}
+	dir := filepath.Join(app, "sockets", "knirvbase")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return knirvbaseLoopbackFlightAddr
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		return knirvbaseLoopbackFlightAddr
+	}
+	sock := filepath.Join(dir, "flight.sock")
+	if len(sock) >= 108 {
+		return knirvbaseLoopbackFlightAddr
+	}
+	return "unix:" + sock
 }
 
 func (c *Controller) stopKNIRVBase() {
@@ -1272,4 +1343,92 @@ func isHasherHostRunning(port int) bool {
 	}
 	defer resp.Body.Close()
 	return resp.StatusCode == 200
+}
+
+// modelsSocketEnv is set by KNIRVSERVER when it starts KNIRVMODELS. When it is set,
+// hasher-host must listen only on Unix sockets in <app data>/sockets.
+const modelsSocketEnv = "KNIRV_MODELS_SOCKET_PATH"
+
+// underKNIRVServer reports whether KNIRVSERVER started this process.
+func underKNIRVServer() bool {
+	return strings.TrimSpace(os.Getenv(modelsSocketEnv)) != ""
+}
+
+// hasherHostSocketDir returns <app data>/sockets/hasher, created 0700 and kept 0700.
+// It is a private subdirectory: KNIRVSERVER's shared sockets directory (which holds
+// knirvmodels.sock, the one socket the gateway proxies) is never chmod'ed here, and
+// the gateway never opens hasher-host sockets, so the gateway's access is unaffected.
+func hasherHostSocketDir() (string, error) {
+	app, err := embedded.GetAppDataDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(app, "sockets", "hasher")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", fmt.Errorf("create hasher socket dir %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		return "", fmt.Errorf("chmod hasher socket dir %s: %w", dir, err)
+	}
+	return dir, nil
+}
+
+// DeployedHasherHostSocket returns the HTTP API socket that hasher-host listens on when
+// KNIRVSERVER started this process, or "" when hasher-host runs as a standalone TCP
+// service. CLI and UI callers use it to reach hasher-host without a TCP port.
+func DeployedHasherHostSocket() string {
+	if !underKNIRVServer() {
+		return ""
+	}
+	dir, err := hasherHostSocketDir()
+	if err != nil {
+		return ""
+	}
+	api, _ := hasherHostSocketPaths(dir)
+	return api
+}
+
+// hasherHostSocketPaths returns the HTTP API socket and the gRPC socket inside dir.
+func hasherHostSocketPaths(dir string) (api, grpc string) {
+	return filepath.Join(dir, "hasher-host.sock"), filepath.Join(dir, "hasher-host-grpc.sock")
+}
+
+// hasherHostTransportArgs returns the flags that keep hasher-host off TCP under
+// KNIRVSERVER. Standalone runs get no extra flags.
+func hasherHostTransportArgs(sockDir string, deployed bool) []string {
+	if !deployed {
+		return nil
+	}
+	api, grpc := hasherHostSocketPaths(sockDir)
+	return []string{"--knirvserver-deployed", "--socket=" + api, "--grpc-socket=" + grpc}
+}
+
+// hasherHostSocketAlive reports whether hasher-host answers health on the socket.
+func hasherHostSocketAlive(sock string) bool {
+	hc := client.UnixHTTPClient(sock, 5*time.Second)
+	resp, err := hc.Get(client.UnixBaseURL + "/api/v1/health")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == 200
+}
+
+// hasherHostSocketHealthy is hasherHostSocketAlive plus the same mode check that
+// findRunningHasherHost applies on TCP.
+func hasherHostSocketHealthy(sock string, wantDirect, wantJitter bool) bool {
+	hc := client.UnixHTTPClient(sock, 2*time.Second)
+	resp, err := hc.Get(client.UnixBaseURL + "/api/v1/health")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return false
+	}
+	var health hasherHostMode
+	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
+		return false
+	}
+	return health.matches(wantDirect, wantJitter)
 }

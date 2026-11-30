@@ -430,6 +430,24 @@ func TestBackendHealthRedirectFromLiveProbeIsNotHealthy(t *testing.T) {
 	}
 }
 
+// TestBackendHealthSingleRedirectToOKIsNotHealthy: one redirect from /health to a
+// path that answers 200 must still be unhealthy. If redirects were followed, the
+// probe would reach the 200 and report healthy, so this test catches that mutant.
+func TestBackendHealthSingleRedirectToOKIsNotHealthy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			http.Redirect(w, r, "/ok", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	probe := probeBackendHealth(newBackendHealthClient(nil), srv.URL+"/health", backendHealthTestToken)
+	if healthy, _ := backendHealthReadiness(probe); healthy {
+		t.Fatalf("single 302 from /health to a 200 path was reported healthy: %+v", probe)
+	}
+}
+
 // TestBackendHealthProbeTimeoutIsTwoSeconds pins the /health probe timeout.
 func TestBackendHealthProbeTimeoutIsTwoSeconds(t *testing.T) {
 	if got := newBackendHealthClient(nil).Timeout; got != 2*time.Second {

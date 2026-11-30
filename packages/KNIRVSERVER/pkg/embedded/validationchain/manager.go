@@ -311,6 +311,11 @@ func (vc *ValidationChain) stopStaleChild() (pidstop.Outcome, error) {
 		return pidstop.Refused, err
 	}
 	outcome, err := pidstop.StopRecorded(path, vc.ops())
+	if outcome == pidstop.Refused {
+		// The old child could not be checked or stopped. Starting a new one beside it would
+		// leave the old one untracked, so fail closed.
+		return outcome, fmt.Errorf("validation chain not started: stale child record %s could not be stopped (%w); the old child may still run", path, err)
+	}
 	if err != nil {
 		log.Printf("stale validation chain record %s not usable (outcome %d): %v; starting anyway", path, outcome, err)
 	} else if outcome == pidstop.Stopped || outcome == pidstop.Killed {

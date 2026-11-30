@@ -20,6 +20,7 @@ require (
 	github.com/guiperry/knirv-inference-go v0.0.0
 	github.com/guiperry/knirv-sdk-go v0.1.1
 	github.com/guiperry/knirv-sdk-go/models v0.0.0 // indirect
+	github.com/guiperry/text-embedder v0.1.0
 	github.com/ipfs/go-cid v0.5.0
 	github.com/libp2p/go-libp2p v0.39.1
 	github.com/libp2p/go-libp2p-kad-dht v0.25.2
@@ -100,7 +101,6 @@ require (
 	github.com/goccy/go-yaml v1.18.0 // indirect
 	github.com/google/pprof v0.0.0-20250820193118-f64d9cf942d6 // indirect
 	github.com/guiperry/gollm_cerebras v0.2.1 // indirect
-	github.com/guiperry/text-embedder v0.1.0 // indirect
 	github.com/holiman/uint256 v1.2.4 // indirect
 	github.com/ingonyama-zk/icicle-gnark/v3 v3.2.2 // indirect
 	github.com/invopop/jsonschema v0.13.0 // indirect

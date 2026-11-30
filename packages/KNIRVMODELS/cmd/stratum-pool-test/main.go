@@ -26,7 +26,7 @@ import (
 )
 
 func main() {
-	bindIP := flag.String("bind", "0.0.0.0", "address to bind the test pool on (0.0.0.0 = all interfaces, so it's reachable from the Antminer over LAN)")
+	bindFlag := flag.String("bind", "", "LAN IPv4 address to bind the test pool on (env "+device.LANBindEnv+"; unset = the single private IPv4 of this host; wildcard and public addresses are refused)")
 	port := flag.Int("port", 18332, "port to listen on")
 	user := flag.String("user", "knirvmodels", "pool username CGMiner should be configured with")
 	pass := flag.String("pass", "knirvmodels", "pool password CGMiner should be configured with")
@@ -35,7 +35,11 @@ func main() {
 	difficulty := flag.Float64("difficulty", 1, "share difficulty to advertise via mining.set_difficulty and verify submits against. Some ASIC firmware (this device's cgminer was started with --bitmain-checkn2diff) may silently refuse to mine jobs below whatever difficulty floor it considers sane - try progressively higher values (e.g. 8, 64, 1024, 16384 - real pools in this device's own pool list have shown difficulties around 16K-65K) if difficulty 1 never produces a share despite a clean subscribe/authorize handshake")
 	flag.Parse()
 
-	srv, err := device.NewStratumServer(*bindIP, *port, *user, *pass)
+	bindIP, err := device.ResolveLANBind(*bindFlag)
+	if err != nil {
+		log.Fatalf("stratum-pool-test: %v", err)
+	}
+	srv, err := device.NewStratumServer(bindIP, *port, *user, *pass)
 	if err != nil {
 		log.Fatalf("failed to start stratum server: %v", err)
 	}
@@ -43,7 +47,7 @@ func main() {
 	srv.SetDifficulty(*difficulty)
 
 	log.Printf("=================================================================")
-	log.Printf("Stratum pool test harness listening on %s:%d (difficulty=%v)", *bindIP, *port, *difficulty)
+	log.Printf("Stratum pool test harness listening on %s:%d (difficulty=%v)", bindIP, *port, *difficulty)
 	log.Printf("Configure CGMiner's pool as: URL=<this-host-LAN-IP>:%d  worker=%s  password=%s", *port, *user, *pass)
 	log.Printf("This process must already be running BEFORE CGMiner (re)connects -")
 	log.Printf("that's the entire point of this test.")

@@ -367,7 +367,6 @@ type ServerApp struct {
 	vlmCancel                context.CancelFunc
 	ipfsCmd                  *exec.Cmd
 	xionCmd                  *exec.Cmd
-	textEmbedderCmd          *exec.Cmd
 	backendPath              string
 	uloraManager             *knirvulora.Manager
 	knirvGraphManager        *knirvgraph.Manager
@@ -388,6 +387,9 @@ type ServerApp struct {
 	rootPrivateKeyHex string
 }
 
+// ipfsSwarmAddressesJSON is the IPFS swarm listen set: loopback only, off 4001 (audit row 18).
+const ipfsSwarmAddressesJSON = `["/ip4/127.0.0.1/tcp/4101","/ip4/127.0.0.1/udp/4101/quic-v1"]`
+
 func (app *ServerApp) startIPFS(ctx context.Context) error {
 	binary := strings.TrimSpace(os.Getenv("IPFS_BINARY_PATH"))
 	if binary == "" {
@@ -406,6 +408,16 @@ func (app *ServerApp) startIPFS(ctx context.Context) error {
 		ipfsPath = filepath.Join(appDataDir, "ipfs")
 	}
 	env := ipfsChildEnv(ipfsPath)
+	// A daemon that survived an earlier boot (possibly bound to a public 4001 swarm)
+	// keeps the repo lock. Config writes do not reach it, so refuse instead of
+	// starting a second one. This server never signals a process it did not start.
+	held, err := ipfsRepoLockHeld(ipfsPath)
+	if err != nil {
+		return fmt.Errorf("check IPFS repo lock: %w", err)
+	}
+	if held {
+		return fmt.Errorf("IPFS repo %s is locked by a running ipfs daemon; refusing to start another (stop that daemon, then restart)", ipfsPath)
+	}
 	run := func(args ...string) error {
 		cmd := newChildCmd(ctx, env, binary, args...)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
@@ -424,6 +436,26 @@ func (app *ServerApp) startIPFS(ctx context.Context) error {
 			return err
 		}
 	}
+	// Port rule (audit row 18): the swarm stays on loopback, off the Kubo default
+	// 0.0.0.0/:: 4001 (which also collides with the backend libp2p host), and the
+	// relay transport is off.
+	if err := run("config", "--json", "Addresses.Swarm", ipfsSwarmAddressesJSON); err != nil {
+		return err
+	}
+	// Clear any hand-set public announce list left in an existing repo, and turn off
+	// the relay service (not only the relay transport).
+	for _, args := range [][]string{
+		{"config", "--json", "Addresses.Announce", "[]"},
+		{"config", "--json", "Addresses.AppendAnnounce", "[]"},
+		{"config", "--bool", "Swarm.RelayService.Enabled", "false"},
+	} {
+		if err := run(args...); err != nil {
+			return err
+		}
+	}
+	if err := run("config", "--bool", "Swarm.Transports.Network.Relay", "false"); err != nil {
+		return err
+	}
 	cmd := newChildCmd(ctx, env, binary, "daemon", "--migrate=true")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -438,6 +470,31 @@ func (app *ServerApp) startIPFS(ctx context.Context) error {
 	}()
 	log.Printf("IPFS daemon started (API 127.0.0.1:5001, gateway 127.0.0.1:8081)")
 	return nil
+}
+
+// ipfsRepoLockHeld reports whether another process holds the Kubo repo lock
+// (<repo>/repo.lock, flock). The probe takes and releases the lock itself and never
+// signals a process. A missing repo.lock means no daemon holds the repo.
+func ipfsRepoLockHeld(ipfsPath string) (bool, error) {
+	lockPath := filepath.Join(ipfsPath, "repo.lock")
+	if _, err := os.Stat(lockPath); os.IsNotExist(err) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	f, err := os.OpenFile(lockPath, os.O_RDWR, 0)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return true, nil
+		}
+		return false, err
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return false, nil
 }
 
 func (app *ServerApp) startXion(ctx context.Context) error {
@@ -625,35 +682,6 @@ func ensureXionKeyPermissions(home string) error {
 			return fmt.Errorf("secure Xion %s: %w", keyring, err)
 		}
 	}
-	return nil
-}
-
-func (app *ServerApp) startTextEmbedder(ctx context.Context) error {
-	binary := strings.TrimSpace(os.Getenv("TEXT_EMBEDDER_BINARY_PATH"))
-	if binary == "" {
-		for _, name := range []string{"text-embedder", "embedder"} {
-			if resolved, err := exec.LookPath(name); err == nil {
-				binary = resolved
-				break
-			}
-		}
-	}
-	if binary == "" {
-		return fmt.Errorf("text-embedder binary not found (set TEXT_EMBEDDER_BINARY_PATH)")
-	}
-	cmd := newChildCmd(ctx, textEmbedderChildEnv(), binary)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start text-embedder: %w", err)
-	}
-	app.textEmbedderCmd = cmd
-	go func() {
-		if err := cmd.Wait(); err != nil && ctx.Err() == nil {
-			log.Printf("text-embedder exited: %v", err)
-		}
-	}()
-	log.Printf("Deterministic text-embedder started on 127.0.0.1:8089")
 	return nil
 }
 
@@ -2960,10 +2988,18 @@ func startBackendChild(runDir string, cmd *exec.Cmd) error {
 // died without stopping it, so port 4001 (P2P/libp2p) and other ports are free before a new
 // instance starts. Only that recorded pid is signalled, and only while it is still the process
 // the record names. No process is matched by name.
-func killStaleBackend(runDir string) {
-	if _, err := pidstop.StopNamed(runDir, backendRecord); err != nil {
+var stopRecordedBackend = pidstop.StopNamed
+
+func killStaleBackend(runDir string) error {
+	outcome, err := stopRecordedBackend(runDir, backendRecord)
+	if outcome == pidstop.Refused {
+		log.Printf("stale backend_server record in %s not usable: %v", runDir, err)
+		return fmt.Errorf("stale backend_server record in %s was refused: %w", runDir, err)
+	}
+	if err != nil {
 		log.Printf("stale backend_server record in %s not usable: %v", runDir, err)
 	}
+	return nil
 }
 
 // waitForPortFreeMain blocks until the given TCP port is no longer occupied or the deadline.
@@ -3282,7 +3318,10 @@ func (app *ServerApp) startValidationChain(ctx context.Context) error {
 	}
 
 	runtime := checkpoint.NewRuntime(socketPath, gatewayURL, oracleURL, signer)
-	go runtime.Run(ctx, 30*time.Second)
+	go func() {
+		defer runtime.Close()
+		runtime.Run(ctx, 30*time.Second)
+	}()
 	log.Printf("Validation Chain checkpoint runtime started (posting to KNIRVORACLE via gateway %s, oracle %s)", gatewayURL, oracleURL)
 	return nil
 }
@@ -3611,7 +3650,10 @@ func (app *ServerApp) startBackend() error {
 		return errors.New("backend_server not started: empty launcher run dir")
 	}
 	log.Println("Stopping any stale backend_server recorded by an earlier launcher...")
-	killStaleBackend(runDir)
+	if err := killStaleBackend(runDir); err != nil {
+		log.Printf("ERROR: backend_server not started: %v", err)
+		return err
+	}
 	// A gateway token file left by an earlier launcher run is removed before this run starts.
 	if err := removeGatewayTunnelTokenFile(runDir); err != nil {
 		log.Printf("WARN: stale gateway tunnel token dir not removed: %v", err)
@@ -4358,7 +4400,6 @@ func (app *ServerApp) Start() (err error) {
 		name  string
 		start func(context.Context) error
 	}{
-		{"text-embedder", app.startTextEmbedder},
 		{"IPFS", app.startIPFS},
 		{"Xion", app.startXion},
 	}
@@ -4423,6 +4464,9 @@ func (app *ServerApp) Start() (err error) {
 	// The key is read from process memory only.
 	if app.rootPrivateKeyHex != "" {
 		go app.maybePublishRootRegistry(context.Background(), app.rootPrivateKeyHex)
+		// Startup fingerprint comparison of root.key against KNIRVORACLE's trusted key.
+		// Logs 8-hex fingerprints only; never blocks or fails startup.
+		go checkRootKeyFingerprintWhenReady(context.Background(), oracleGatewayURL(app.config), app.rootPrivateKeyHex)
 	}
 
 	// KNIRVGATEWAY owns bootnode discovery registration.  It advertises the
@@ -4515,7 +4559,6 @@ func (app *ServerApp) Stop() error {
 	app.stopKNIRVGraph()
 	stopManagedProcess("Xion", app.xionCmd)
 	stopManagedProcess("IPFS", app.ipfsCmd)
-	stopManagedProcess("text-embedder", app.textEmbedderCmd)
 
 	// Stop the embedded Validation Chain / Transaction Chain subprocesses.
 	if err := embedded.GetManager().Shutdown(); err != nil {

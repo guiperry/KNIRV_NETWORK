@@ -28,7 +28,7 @@ func staleSleep(t *testing.T) *exec.Cmd {
 }
 
 func TestStaleStopsRecordedChild(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateRunTempDir(t)
 	cmd := staleSleep(t)
 	if err := pidstop.RecordCmd(dir, gatewayRecord, cmd); err != nil {
 		t.Fatalf("RecordCmd: gatewayRecord: %v", err)
@@ -46,7 +46,7 @@ func TestStaleStopsRecordedChild(t *testing.T) {
 }
 
 func TestStaleForeignRecordLeavesChildAlive(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateRunTempDir(t)
 	cmd := staleSleep(t)
 	path, err := pidstop.PathFor(dir, gatewayRecord)
 	if err != nil {

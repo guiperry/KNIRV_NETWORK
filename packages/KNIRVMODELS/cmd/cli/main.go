@@ -20,9 +20,11 @@ import (
 	"time"
 
 	"knirvmodels/internal/analyzer"
+	"knirvmodels/internal/cli/controller"
 	"knirvmodels/internal/cli/embedded"
 	"knirvmodels/internal/cli/headless"
 	"knirvmodels/internal/cli/ui"
+	"knirvmodels/internal/client"
 	"knirvmodels/internal/pidstop"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -168,6 +170,16 @@ func cleanupASICDevice(deployer *analyzer.Deployer) {
 	}
 }
 
+// postHasherHostShutdown asks hasher-host to shut down: over the KNIRVSERVER-deployed Unix
+// socket when KNIRVSERVER started it, otherwise over localhost TCP on port.
+func postHasherHostShutdown(port int) (*http.Response, error) {
+	if sock := controller.DeployedHasherHostSocket(); sock != "" {
+		hc := client.UnixHTTPClient(sock, 10*time.Second)
+		return hc.Post(client.UnixBaseURL+"/api/v1/shutdown", "application/json", nil)
+	}
+	return http.Post(fmt.Sprintf("http://localhost:%d/api/v1/shutdown", port), "application/json", nil)
+}
+
 func shutdownHasherHost(cmd *exec.Cmd, started bool, port int) {
 	if !started {
 		return
@@ -176,8 +188,9 @@ func shutdownHasherHost(cmd *exec.Cmd, started bool, port int) {
 	fmt.Println("Shutting down hasher-host...")
 
 	if cmd != nil && cmd.Process != nil {
-		shutdownURL := fmt.Sprintf("http://localhost:%d/api/v1/shutdown", port)
-		http.Post(shutdownURL, "application/json", nil)
+		if resp, err := postHasherHostShutdown(port); err == nil {
+			resp.Body.Close()
+		}
 
 		done := make(chan error, 1)
 		go func() {
@@ -191,9 +204,8 @@ func shutdownHasherHost(cmd *exec.Cmd, started bool, port int) {
 			fmt.Println("hasher-host shutdown timeout, force killing...")
 			cmd.Process.Kill()
 		}
-	} else if port > 0 {
-		shutdownURL := fmt.Sprintf("http://localhost:%d/api/v1/shutdown", port)
-		resp, err := http.Post(shutdownURL, "application/json", nil)
+	} else if port > 0 || controller.DeployedHasherHostSocket() != "" {
+		resp, err := postHasherHostShutdown(port)
 		if err == nil {
 			resp.Body.Close()
 			fmt.Println("Shutdown request sent to pre-existing hasher-host.")
@@ -240,16 +252,27 @@ func stopRecordedPipeline(bin string) {
 		return
 	}
 	outcome, err := pidstop.StopRecorded(path, pidstop.DefaultOps())
-	switch {
-	case err != nil:
-		fmt.Printf("%s: pid record was unusable and has been removed (%v)\n", bin, err)
-	case outcome == pidstop.Stale:
-		fmt.Printf("%s: recorded pid is no longer this binary; not signalled\n", bin)
-	case outcome == pidstop.Stopped:
-		fmt.Printf("%s: stopped\n", bin)
-	case outcome == pidstop.Killed:
-		fmt.Printf("%s: ignored SIGTERM, killed\n", bin)
+	if msg := pipelineStopMessage(bin, outcome, err); msg != "" {
+		fmt.Println(msg)
 	}
+}
+
+// pipelineStopMessage describes the result of stopRecordedPipeline. A refused stop
+// leaves the record and the process untouched, so it is never reported as removed.
+func pipelineStopMessage(bin string, outcome pidstop.Outcome, err error) string {
+	switch {
+	case outcome == pidstop.Refused:
+		return fmt.Sprintf("%s: stop refused on this platform (%v); pid record left in place, nothing signalled", bin, err)
+	case err != nil:
+		return fmt.Sprintf("%s: pid record was unusable and has been removed (%v)", bin, err)
+	case outcome == pidstop.Stale:
+		return fmt.Sprintf("%s: recorded pid is no longer this binary; not signalled", bin)
+	case outcome == pidstop.Stopped:
+		return fmt.Sprintf("%s: stopped", bin)
+	case outcome == pidstop.Killed:
+		return fmt.Sprintf("%s: ignored SIGTERM, killed", bin)
+	}
+	return ""
 }
 
 func runHeadlessMode(goat, managedByKNIRVSERVER bool) {

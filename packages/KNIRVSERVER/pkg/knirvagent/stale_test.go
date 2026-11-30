@@ -27,7 +27,7 @@ func staleSleep(t *testing.T) *exec.Cmd {
 const staleSock = "/tmp/knirv-test-agent.sock" // a name only; no socket is created
 
 func TestStaleAgentStopsRecordedChild(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateRunTempDir(t)
 	cmd := staleSleep(t)
 	if err := pidstop.RecordCmd(dir, agentRecordName(staleSock), cmd); err != nil {
 		t.Fatalf("RecordCmd: %v", err)
@@ -45,7 +45,7 @@ func TestStaleAgentStopsRecordedChild(t *testing.T) {
 }
 
 func TestStaleAgentForeignRecordLeavesChildAlive(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateRunTempDir(t)
 	cmd := staleSleep(t)
 	path, err := pidstop.PathFor(dir, agentRecordName(staleSock))
 	if err != nil {
@@ -67,7 +67,7 @@ func TestStaleAgentRecordNameIsPlainAndStable(t *testing.T) {
 	if a == b || a != agentRecordName("/x/a.sock") {
 		t.Fatalf("names %q %q: want stable and distinct per socket", a, b)
 	}
-	if _, err := pidstop.PathFor(t.TempDir(), a); err != nil {
+	if _, err := pidstop.PathFor(privateRunTempDir(t), a); err != nil {
 		t.Fatalf("record name %q rejected: %v", a, err)
 	}
 }

@@ -49,6 +49,7 @@ func NewControlListener(port int, registryManager *RegistryManager, tunnelManage
 // Start starts the control listener
 func (cl *ControlListener) Start() error {
 	var err error
+	// PORT EXCEPTION (owner Q357): tunnel control TCP on all interfaces, allowed exception, stays enabled (see PORT_EXCEPTIONS.md).
 	cl.server, err = net.Listen("tcp", fmt.Sprintf(":%d", cl.port))
 	if err != nil {
 		return fmt.Errorf("failed to start control listener: %w", err)
@@ -89,7 +90,10 @@ func (cl *ControlListener) validateControlToken(ctx context.Context, token strin
 		return "", fmt.Errorf("authorization service unavailable: %w", err)
 	}
 	defer response.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+	payload, err := io.ReadAll(io.LimitReader(response.Body, 64<<10))
+	if err != nil {
+		return "", fmt.Errorf("authorization response unavailable: %w", err)
+	}
 	if response.StatusCode != http.StatusOK {
 		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
 			return "", errors.New("invalid or expired session token")
@@ -102,7 +106,7 @@ func (cl *ControlListener) validateControlToken(ctx context.Context, token strin
 		Username string `json:"username"`
 		Role     string `json:"role"`
 	}
-	if err := json.NewDecoder(response.Body).Decode(&meResp); err != nil {
+	if err := json.Unmarshal(payload, &meResp); err != nil {
 		return "", fmt.Errorf("failed to parse auth response: %w", err)
 	}
 	if meResp.UserID == "" {
@@ -206,7 +210,7 @@ Protocol: JSON messages (IDENTIFY, PING, etc.)
 		if err := json.Unmarshal([]byte(dataStr), &message); err != nil {
 			cl.logger.Error("Error parsing message",
 				zap.String("socketId", socketID),
-				zap.String("data", dataStr),
+				zap.Int("payloadBytes", len(dataStr)),
 				zap.Error(err))
 			continue
 		}
@@ -242,10 +246,8 @@ Protocol: JSON messages (IDENTIFY, PING, etc.)
 				conn.Close()
 				return
 			}
-			identifiedPeerId = message.DevID
-			cl.tunnelManager.AddControlSocket(identifiedPeerId, conn)
-			cl.registryManager.RegisterNodeViaControlSocket(
-				identifiedPeerId,
+			if _, claimed := cl.registryManager.RegisterNodeViaControlSocket(
+				message.DevID,
 				message.ChainID,
 				message.InternalIP,
 				message.InternalP2PPort,
@@ -253,7 +255,23 @@ Protocol: JSON messages (IDENTIFY, PING, etc.)
 				socketID,
 				cl.config.ServerPublicHost,
 				cl.config.PublicRelayPort,
-			)
+			); !claimed {
+				cl.logger.Warn("Control socket chain ID claim rejected",
+					zap.String("socketId", socketID),
+					zap.String("devId", message.DevID),
+					zap.String("chainId", message.ChainID))
+				response := ControlMessage{
+					Action:  "ERROR",
+					Message: "chainId already registered to another device",
+				}
+				responseBytes, _ := json.Marshal(response)
+				conn.Write(append(responseBytes, '\n'))
+				conn.Close()
+				return
+			}
+
+			identifiedPeerId = message.DevID
+			cl.tunnelManager.AddControlSocket(identifiedPeerId, conn)
 
 			response := ControlMessage{
 				Action:  "SUCCESS",
@@ -267,6 +285,17 @@ Protocol: JSON messages (IDENTIFY, PING, etc.)
 				zap.String("peerId", identifiedPeerId))
 
 		} else if message.Action == "PING" {
+			// A PING renews the lease of the registration on this socket.
+			// A lapsed lease is never revived: close the socket without a
+			// PONG so the client reconnects and identifies again.
+			if cl.registryManager.RenewControlSocketLease(socketID) {
+				cl.logger.Warn("PING on lapsed registration, closing control socket",
+					zap.String("socketId", socketID),
+					zap.String("peerId", identifiedPeerId))
+				conn.Close()
+				return
+			}
+
 			// Update last seen timestamp
 			if identifiedPeerId != "" {
 				connectionRegistryMu.Lock()

@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -112,6 +113,17 @@ func TestStaleBackendDoesNotMatchByName(t *testing.T) {
 	killStaleBackend(dir)
 	if err := syscall.Kill(cmd.Process.Pid, 0); err != nil {
 		t.Fatal("unrecorded process named backend_server was signalled")
+	}
+}
+
+func TestKillStaleBackendRefusedFailsClosed(t *testing.T) {
+	want := errors.New("refused for test")
+	stopRecordedBackend = func(string, string) (pidstop.Outcome, error) {
+		return pidstop.Refused, want
+	}
+	t.Cleanup(func() { stopRecordedBackend = pidstop.StopNamed })
+	if err := killStaleBackend(t.TempDir()); !errors.Is(err, want) {
+		t.Fatalf("killStaleBackend refusal = %v, want wrapped %v", err, want)
 	}
 }
 

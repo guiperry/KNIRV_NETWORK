@@ -45,6 +45,7 @@ func NewPublicRelayListener(port int, tunnelManager *TunnelManager, config *Conf
 // Start starts the public relay listener
 func (prl *PublicRelayListener) Start() error {
 	var err error
+	// PORT EXCEPTION (owner Q357): tunnel public relay TCP on all interfaces, allowed exception, stays enabled (see PORT_EXCEPTIONS.md).
 	prl.server, err = net.Listen("tcp", fmt.Sprintf(":%d", prl.port))
 	if err != nil {
 		return fmt.Errorf("failed to start public relay listener: %w", err)
@@ -114,28 +115,6 @@ func (prl *PublicRelayListener) handleConnection(externalClientConn net.Conn) {
 	// Read first line to get target peer ID
 	if line, err := reader.ReadString('\n'); err == nil || len(line) > 0 {
 		dataStr := strings.TrimSpace(line)
-
-		// Check if this is an HTTP request
-		if strings.HasPrefix(dataStr, "GET ") || strings.HasPrefix(dataStr, "POST ") ||
-			strings.HasPrefix(dataStr, "HEAD ") || strings.HasPrefix(dataStr, "PUT ") ||
-			strings.HasPrefix(dataStr, "DELETE ") || strings.HasPrefix(dataStr, "OPTIONS ") {
-
-			prl.logger.Info("Received HTTP request on relay port, sending service info")
-
-			httpResponse := fmt.Sprintf(`HTTP/1.1 200 OK
-Content-Type: text/plain
-Connection: close
-
-KNIRV Tunnel Registry Public Relay Service
-This port (%d) is for external client tunnel connections.
-Use the HTTP API on port %d for web requests.
-Protocol: Send target PeerID as first line (JSON or plain text)
-Example: {"targetPeerId": "Qm..."} or QmExamplePeerId
-`, prl.port, prl.config.HTTPAPIPort)
-
-			externalClientConn.Write([]byte(httpResponse))
-			return
-		}
 
 		// A dev's dedicated second connection, opened in response to a
 		// RELAY_REQUEST pushed down its control channel, identifies itself by

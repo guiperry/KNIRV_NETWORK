@@ -61,11 +61,15 @@ type Ops struct {
 	StartTime func(pid int) (start uint64, ok bool)
 	// Sleep pauses between identity checks during the grace period.
 	Sleep func(time.Duration)
+	// Refuse returns a non-nil error when this platform cannot safely identify and
+	// signal a recorded process. nil uses the platform default (refuseUnsupported).
+	// DefaultOps sets it, so tests can take the Refused path on any platform.
+	Refuse func() error
 }
 
 // DefaultOps returns the production implementation.
 func DefaultOps() Ops {
-	return Ops{Signal: killSignal, Argv0: procArgv0, StartTime: procStartTime, Sleep: time.Sleep}
+	return Ops{Signal: killSignal, Argv0: procArgv0, StartTime: procStartTime, Sleep: time.Sleep, Refuse: refuseUnsupported}
 }
 
 // CheckName reports whether name is a plain file name for a pid record: non-empty,
@@ -106,8 +110,16 @@ func recordWith(path string, pid int, binary string, startOf func(int) (uint64, 
 	if !ok {
 		return fmt.Errorf("pidstop: cannot read start time of pid %d", pid)
 	}
-	// A fresh app data dir has no run/ directory yet.
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	// The run dir must not be a symlink, must belong to this user and must not be
+	// group- or world-writable. A missing dir is created (0700) and then checked again.
+	dir := filepath.Dir(path)
+	if err := checkRunDir(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	if err := checkRunDir(dir); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
@@ -145,8 +157,18 @@ type record struct {
 
 var errInvalid = errors.New("pidstop: pid file holds no valid record")
 
+// errNotRegular is returned when a pid record path is not a regular file. The path is
+// left untouched: it is neither followed nor removed.
+var errNotRegular = errors.New("pidstop: pid record is not a regular file; not followed")
+
 func read(path string) (record, error) {
-	raw, err := os.ReadFile(path)
+	// O_NOFOLLOW: a symbolic link at the record name is an error, never read through.
+	f, err := openNoFollow(path)
+	if err != nil {
+		return record{}, err
+	}
+	defer f.Close()
+	raw, err := readAll(f, 4096)
 	if err != nil {
 		return record{}, err
 	}
@@ -185,14 +207,35 @@ func StopRecorded(path string, ops Ops) (Outcome, error) {
 	if ops.Signal == nil || ops.Argv0 == nil || ops.StartTime == nil || ops.Sleep == nil {
 		return NotRecorded, errors.New("pidstop: incomplete Ops")
 	}
-	// Windows has no /proc identity check and no kill(2): refuse before any record is read or removed.
-	if err := refuseUnsupported(); err != nil {
+	// No pid file at all means nothing was recorded, on every platform. Lstat only:
+	// no record is read, removed or signalled here.
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return NotRecorded, nil
+	}
+	// Windows has no /proc identity check and no kill(2): refuse before reading
+	// or removing a record, so an unverified process is never signalled.
+	refuse := ops.Refuse
+	if refuse == nil {
+		refuse = refuseUnsupported
+	}
+	if err := refuse(); err != nil {
+		return Refused, err
+	}
+	// An untrusted run dir is refused before any file in it is read or removed.
+	if err := checkRunDir(filepath.Dir(path)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return NotRecorded, nil
+		}
 		return Refused, err
 	}
 	rec, err := read(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return NotRecorded, nil
+		}
+		// A symbolic link or non-regular file at the record name is refused and left alone.
+		if errors.Is(err, syscall.ELOOP) || errors.Is(err, errNotRegular) {
+			return Refused, err
 		}
 		_ = os.Remove(path)
 		return Invalid, err

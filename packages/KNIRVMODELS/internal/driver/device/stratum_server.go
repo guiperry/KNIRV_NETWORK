@@ -254,6 +254,10 @@ type StratumServer struct {
 // entry configured once (by hand, or via addpool) keeps working across
 // restarts - see the constant's doc comment.
 func NewStratumServer(bindIP string, port int, user, pass string) (*StratumServer, error) {
+	// Refuse wildcard, empty, hostname and public bind addresses (see lanbind.go).
+	if _, err := ParseLANBindAddr(bindIP); err != nil {
+		return nil, fmt.Errorf("stratum bind: %w", err)
+	}
 	ln, err := net.Listen("tcp", net.JoinHostPort(bindIP, strconv.Itoa(port)))
 	if err != nil {
 		return nil, fmt.Errorf("listen: %w", err)
@@ -680,9 +684,15 @@ func localAddrFor(cgminerHost string) (string, error) {
 // Configuration) pointing at this fixed port - which is exactly why the
 // port/credentials are fixed rather than randomized per run.
 func startCGMinerStratumPool(client *CGMinerClient, cgminerHost string) (*StratumServer, error) {
-	bindIP, err := localAddrFor(cgminerHost)
-	if err != nil {
-		return nil, err
+	// An address configured at startup (-bind / KNIRV_LAN_BIND_ADDR, see
+	// SetLANBindAddr) wins; otherwise use the routed local address as before.
+	bindIP := lanBindAddrOverride()
+	if bindIP == "" {
+		var err error
+		bindIP, err = localAddrFor(cgminerHost)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	srv, err := NewStratumServer(bindIP, stratumFixedPort, stratumFixedUser, stratumFixedPass)

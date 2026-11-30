@@ -26,6 +26,7 @@ func NewSTUNServer(port int, logger *zap.Logger) *STUNServer {
 
 // Start starts the STUN server
 func (s *STUNServer) Start() error {
+	// PORT EXCEPTION (owner Q357): STUN UDP on all interfaces, allowed gateway-owned exception (see PORT_EXCEPTIONS.md).
 	addr, err := net.ResolveUDPAddr("udp", fmt.Sprintf(":%d", s.port))
 	if err != nil {
 		return fmt.Errorf("failed to resolve UDP address: %w", err)

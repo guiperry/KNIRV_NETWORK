@@ -4,6 +4,7 @@ package pidstop
 
 import (
 	"errors"
+	"os"
 	"syscall"
 )
 
@@ -20,4 +21,10 @@ func killSignal(pid int, sig syscall.Signal) error {
 // refuseUnsupported makes StopRecorded refuse on Windows before it reads or removes any record.
 func refuseUnsupported() error {
 	return errUnsupportedWindows
+}
+
+// openNoFollow refuses on Windows: pid records are never opened there. StopRecorded
+// returns at refuseUnsupported first, so this is not reached.
+func openNoFollow(path string) (*os.File, error) {
+	return nil, errUnsupportedWindows
 }

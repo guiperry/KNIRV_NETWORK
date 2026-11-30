@@ -9,15 +9,20 @@
 //	evidence ontology -file acme-config.json
 //
 // The index is the one the models daemon serves (KNIRV_EVIDENCE_DIR, else
-// <app data>/knirvmodels/data/evidence). Quarantine is never written from here: it
-// is the tier for live-web write-through only.
+// <app data>/knirvmodels/data/evidence). While a daemon is reachable, status, search,
+// verify, submit and ontology go through it. Without one, the directory is opened here:
+// writes take its writer lock, and reads open read-only if another process is writing.
+// Quarantine is never written from here: it is the tier for live-web write-through only.
 package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +31,11 @@ import (
 	"knirvmodels/pkg/evidence"
 	"knirvmodels/pkg/orgontology"
 )
+
+// ingestBatchBytes caps one submit batch by its JSON size. The daemon's ingest route refuses
+// bodies over 64 MiB (models.maxIngestBody), so a batch of large documents is cut here
+// before it reaches that limit. A single document is at most evidence.MaxDocBytes.
+const ingestBatchBytes = 32 << 20
 
 func main() {
 	if len(os.Args) < 2 {
@@ -56,13 +66,13 @@ func main() {
 
 func usage() {
 	fmt.Fprint(os.Stderr, `evidence: the evidence index
-  submit  -tier reference|user [-tenant T] (-dir D | -jsonl F) [-license L] [-batch N]
-  status
-  search  -q TEXT [-subject S -property P] [-tenant T] [-k N]
-  verify  re-hash every stored snapshot
-  ontology -file CONFIG.json     load an organization's onboarding ontology (the ontology tier)
-  ontology -remove ORG           retire an organization's ontology
-common flag: -index DIR (default: the daemon's index)
+  submit  -tier reference|user [-tenant T] (-dir D | -jsonl F) [-license L] [-batch N] [-socket S]
+  status  [-socket S]
+  search  -q TEXT [-subject S -property P] [-tenant T] [-k N] [-socket S]
+  verify  [-socket S]            re-hash every stored snapshot
+  ontology -file CONFIG.json [-socket S]  load an organization's onboarding ontology (the ontology tier)
+  ontology -remove ORG [-socket S]        retire an organization's ontology
+common flag: -index DIR (default: the daemon's index; not allowed while a daemon runs)
 `)
 }
 
@@ -76,7 +86,11 @@ func defaultDir() string {
 	return filepath.Join(os.TempDir(), "knirvmodels", "data", "evidence")
 }
 
-func open(dir string) (*evidence.Index, error) { return evidence.Open(dir, "") }
+// docJSONSize is the byte length of d as it is sent in a batch.
+func docJSONSize(d evidence.Doc) (int, error) {
+	b, err := json.Marshal(d)
+	return len(b), err
+}
 
 func cmdSubmit(args []string) error {
 	fs := flag.NewFlagSet("submit", flag.ExitOnError)
@@ -91,7 +105,8 @@ func cmdSubmit(args []string) error {
 	idF := fs.String("id-field", "id", "JSONL field holding the id")
 	titleF := fs.String("title-field", "title", "JSONL field holding the title")
 	urlF := fs.String("url-field", "url", "JSONL field holding the URL")
-	batch := fs.Int("batch", 500, "documents per ingest batch (each batch is one segment before compaction)")
+	batch := fs.Int("batch", 500, "documents per ingest batch (each batch is one segment before compaction; also cut at 32 MiB of JSON)")
+	socket := fs.String("socket", "", "models daemon socket (default $KNIRV_MODELS_SOCKET or "+defaultDaemonSocket+")")
 	fs.Parse(args)
 	t := evidence.Tier(*tier)
 	switch t {
@@ -108,19 +123,40 @@ func cmdSubmit(args []string) error {
 	if (*src == "") == (*jsonl == "") {
 		return fmt.Errorf("give exactly one of -dir and -jsonl")
 	}
-	ix, err := open(*dir)
+	// A running daemon owns the index: the batch goes through it. Without one, the CLI
+	// writes the directory itself, under the directory's writer lock.
+	sock := daemonSocket(*socket)
+	up, err := daemonRunning(sock)
 	if err != nil {
 		return err
 	}
-	defer ix.Close()
+	var ingest func(evidence.Batch) (evidence.BatchResult, error)
+	var version func() (string, error)
+	if up {
+		if flagSet(fs, "index") {
+			return refuseIndexFlagWithDaemon(sock)
+		}
+		c := newDaemonClient(sock)
+		ingest = func(b evidence.Batch) (evidence.BatchResult, error) { return ingestThroughDaemon(c, b) }
+		version = func() (string, error) { return indexVersionFromDaemon(c) }
+	} else {
+		ix, err := evidence.OpenWritable(*dir, "")
+		if err != nil {
+			return err
+		}
+		defer ix.Close()
+		ingest = ix.Ingest
+		version = func() (string, error) { return ix.Version(), nil }
+	}
 
 	var pending []evidence.Doc
+	pendingBytes := 0
 	total, skipped, spans := 0, 0, 0
 	flush := func() error {
 		if len(pending) == 0 {
 			return nil
 		}
-		r, err := ix.Ingest(evidence.Batch{Tier: t, Tenant: *tenant, Docs: pending})
+		r, err := ingest(evidence.Batch{Tier: t, Tenant: *tenant, Docs: pending})
 		if err != nil {
 			return err
 		}
@@ -129,10 +165,21 @@ func cmdSubmit(args []string) error {
 		spans += r.Spans
 		fmt.Fprintf(os.Stderr, "\r%d documents, %d passages", total, spans)
 		pending = pending[:0]
+		pendingBytes = 0
 		return nil
 	}
 	add := func(d evidence.Doc) error {
+		size, err := docJSONSize(d)
+		if err != nil {
+			return err
+		}
+		if len(pending) > 0 && pendingBytes+size > ingestBatchBytes {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
 		pending = append(pending, d)
+		pendingBytes += size
 		if len(pending) >= *batch {
 			return flush()
 		}
@@ -150,7 +197,11 @@ func cmdSubmit(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("ingested %d documents (%d passages); %d already present\nindex version %s\n", total, spans, skipped, ix.Version())
+	ver, err := version()
+	if err != nil {
+		return err
+	}
+	fmt.Printf("ingested %d documents (%d passages); %d already present\nindex version %s\n", total, spans, skipped, ver)
 	return nil
 }
 
@@ -222,10 +273,30 @@ func readJSONL(path, license, idF, titleF, urlF, textF string, add func(evidence
 	return sc.Err()
 }
 
+// open opens an index directory for reading. It is read-only while another process holds
+// the directory's writer lock.
+func open(dir string) (*evidence.Index, error) { return evidence.Open(dir, "") }
+
 func cmdStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
 	dir := fs.String("index", defaultDir(), "index directory")
+	socket := fs.String("socket", "", "models daemon socket (default $KNIRV_MODELS_SOCKET or "+defaultDaemonSocket+")")
 	fs.Parse(args)
+	sock := daemonSocket(*socket)
+	up, err := daemonRunning(sock)
+	if err != nil {
+		return err
+	}
+	if up {
+		if flagSet(fs, "index") {
+			return refuseIndexFlagWithDaemon(sock)
+		}
+		data, err := statusThroughDaemon(newDaemonClient(sock))
+		if err != nil {
+			return err
+		}
+		return printJSON(data)
+	}
 	ix, err := open(*dir)
 	if err != nil {
 		return err
@@ -244,16 +315,33 @@ func cmdSearch(args []string) error {
 	prop := fs.String("property", "", "structured property")
 	tenant := fs.String("tenant", "", "tenant whose user documents may be searched")
 	k := fs.Int("k", 5, "passages to return")
+	socket := fs.String("socket", "", "models daemon socket (default $KNIRV_MODELS_SOCKET or "+defaultDaemonSocket+")")
 	fs.Parse(args)
 	if *q == "" {
 		return fmt.Errorf("-q is required")
+	}
+	claim := evidence.Claim{Text: *q, Subject: *subj, Property: *prop}
+	sock := daemonSocket(*socket)
+	up, err := daemonRunning(sock)
+	if err != nil {
+		return err
+	}
+	if up {
+		if flagSet(fs, "index") {
+			return refuseIndexFlagWithDaemon(sock)
+		}
+		data, err := searchThroughDaemon(newDaemonClient(sock), claim, *k, *tenant)
+		if err != nil {
+			return err
+		}
+		return printJSON(data)
 	}
 	ix, err := open(*dir)
 	if err != nil {
 		return err
 	}
 	defer ix.Close()
-	r, err := ix.Search(evidence.Claim{Text: *q, Subject: *subj, Property: *prop}, evidence.Options{K: *k, Tenant: *tenant})
+	r, err := ix.Search(claim, evidence.Options{K: *k, Tenant: *tenant})
 	if err != nil {
 		return err
 	}
@@ -265,8 +353,23 @@ func cmdSearch(args []string) error {
 func cmdVerify(args []string) error {
 	fs := flag.NewFlagSet("verify", flag.ExitOnError)
 	dir := fs.String("index", defaultDir(), "index directory")
+	socket := fs.String("socket", "", "models daemon socket (default $KNIRV_MODELS_SOCKET or "+defaultDaemonSocket+")")
 	fs.Parse(args)
-	n, bad, err := evidence.VerifyStore(filepath.Join(*dir, "snapshots"))
+	sock := daemonSocket(*socket)
+	up, err := daemonRunning(sock)
+	if err != nil {
+		return err
+	}
+	var n int
+	var bad []string
+	if up {
+		if flagSet(fs, "index") {
+			return refuseIndexFlagWithDaemon(sock)
+		}
+		n, bad, err = verifyThroughDaemon(newDaemonClient(sock))
+	} else {
+		n, bad, err = evidence.VerifyStore(filepath.Join(*dir, "snapshots"))
+	}
 	if err != nil {
 		return err
 	}
@@ -281,16 +384,54 @@ func cmdVerify(args []string) error {
 }
 
 // cmdOntology loads an organization's onboarding configuration (backend_server's
-// OrganizationConfig JSON) into the ontology tier. A running daemon keeps its own
-// view of the index, so for a live node use POST /models/hasher/ontology/sync; this
-// is for building an index offline and for tests.
+// OrganizationConfig JSON) into the ontology tier. When a daemon is running the load
+// goes to its POST /models/hasher/ontology/sync (or DELETE .../ontology); without one
+// the index directory is written directly, under its writer lock, for building an index
+// offline and for tests.
 func cmdOntology(args []string) error {
 	fs := flag.NewFlagSet("ontology", flag.ExitOnError)
 	dir := fs.String("index", defaultDir(), "index directory")
 	file := fs.String("file", "", "organization configuration JSON")
 	remove := fs.String("remove", "", "retire this organization's ontology")
+	socket := fs.String("socket", "", "models daemon socket (default $KNIRV_MODELS_SOCKET or "+defaultDaemonSocket+")")
 	fs.Parse(args)
-	ix, err := open(*dir)
+	if *remove == "" && *file == "" {
+		return fmt.Errorf("give -file or -remove")
+	}
+	var cfg orgontology.Config
+	if *remove == "" {
+		b, err := os.ReadFile(*file)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(b, &cfg); err != nil {
+			return fmt.Errorf("%s: %w", *file, err)
+		}
+	}
+
+	sock := daemonSocket(*socket)
+	up, err := daemonRunning(sock)
+	if err != nil {
+		return err
+	}
+	if up {
+		if flagSet(fs, "index") {
+			return refuseIndexFlagWithDaemon(sock)
+		}
+		c := newDaemonClient(sock)
+		var data []byte
+		if *remove != "" {
+			data, err = c.call(http.MethodDelete, daemonHasherPrefix+"/ontology?tenant="+url.QueryEscape(*remove), nil)
+		} else {
+			data, err = c.call(http.MethodPost, daemonHasherPrefix+"/ontology/sync", cfg)
+		}
+		if err != nil {
+			return err
+		}
+		return printJSON(data)
+	}
+
+	ix, err := evidence.OpenWritable(*dir, "")
 	if err != nil {
 		return err
 	}
@@ -298,22 +439,21 @@ func cmdOntology(args []string) error {
 	if *remove != "" {
 		return orgontology.Remove(ix, *remove)
 	}
-	if *file == "" {
-		return fmt.Errorf("give -file or -remove")
-	}
-	b, err := os.ReadFile(*file)
-	if err != nil {
-		return err
-	}
-	var cfg orgontology.Config
-	if err := json.Unmarshal(b, &cfg); err != nil {
-		return fmt.Errorf("%s: %w", *file, err)
-	}
 	res, err := orgontology.Sync(ix, cfg)
 	if err != nil {
 		return err
 	}
 	out, _ := json.MarshalIndent(res, "", "  ")
 	fmt.Println(string(out))
+	return nil
+}
+
+// printJSON writes a daemon response body indented, as the direct paths print theirs.
+func printJSON(data []byte) error {
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, data, "", "  "); err != nil {
+		return err
+	}
+	fmt.Println(buf.String())
 	return nil
 }

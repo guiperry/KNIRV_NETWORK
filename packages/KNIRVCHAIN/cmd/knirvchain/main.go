@@ -1564,7 +1564,7 @@ func startNodeWithComponents(
 			if cfg.ReverseProxy.Enabled {
 				blockchainSrv.SetListenAddr(fmt.Sprintf("127.0.0.1:%d", cfg.Port)) // Listen on localhost if proxy is active
 			} else {
-				blockchainSrv.SetListenAddr(fmt.Sprintf(":%d", cfg.Port)) // Listen on all interfaces otherwise
+				blockchainSrv.SetListenAddr(fmt.Sprintf("127.0.0.1:%d", cfg.Port)) // Loopback only; the public path is KNIRVGATEWAY
 			}
 			log.Printf("[%s] Blockchain Server initialized to listen on %s.", cfg.ChainID, blockchainSrv.ListenAddr())
 		}

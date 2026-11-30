@@ -12,7 +12,7 @@ import (
 // launcher's own os.Environ() when base is nil) with every KNIRV_BAO_TOKEN entry removed
 // (Q87). The launcher's ambient admin token is never inherited by any child it spawns.
 // Every CLOUDFLARE_*_TUNNEL_TOKEN name is removed as well (F2): the gateway receives its tunnel
-// token only through TUNNEL_TOKEN_FILE, so no other child (xion, text-embedder, IPFS, ...) may see
+// token only through TUNNEL_TOKEN_FILE, so no other child (xion, IPFS, ...) may see
 // one. There is no documented exception. Neither input is modified.
 func childEnv(base []string, extra ...string) []string {
 	if base == nil {
@@ -42,11 +42,6 @@ func ipfsChildEnv(ipfsPath string) []string {
 // xionChildEnv is the environment for xiond init and start.
 func xionChildEnv() []string {
 	return childEnv(nil)
-}
-
-// textEmbedderChildEnv is the environment for the deterministic text-embedder (PORT set).
-func textEmbedderChildEnv() []string {
-	return childEnv(setChildEnv(os.Environ(), "PORT", "8089"))
 }
 
 // internalAuthTokenEnv is the variable every KNIRV service reads for the shared internal

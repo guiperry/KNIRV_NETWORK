@@ -202,13 +202,15 @@ func NewChromemManager(cfg *config.ChromemConfig) (*ChromemManager, error) {
 		}
 		embeddingClient = &DummyEmbeddingClient{} // Use dummy client for tests
 	} else {
-		// Use the shared deterministic text-embedder service in production.
-		embeddingURL := os.Getenv("KNIRV_TEXT_EMBEDDER_URL")
-		embeddingClient = NewTextEmbedderClient(embeddingURL)
-		if strings.TrimSpace(embeddingURL) == "" {
-			embeddingURL = "http://127.0.0.1:8089"
+		// Default: in-process text-embedder library (no sidecar, no network).
+		// KNIRV_TEXT_EMBEDDER_URL, when set explicitly, selects the HTTP override.
+		if embeddingURL := strings.TrimSpace(os.Getenv("KNIRV_TEXT_EMBEDDER_URL")); embeddingURL != "" {
+			embeddingClient = NewTextEmbedderClient(embeddingURL)
+			log.Printf("ChromemDB Manager: Embeddings come from the explicit text-embedder override at %s.", embeddingURL)
+		} else {
+			embeddingClient = NewLibraryEmbeddingClient()
+			log.Printf("ChromemDB Manager: Embeddings are computed in-process by the text-embedder library (pkg/embed v0.1.0); no sidecar is needed.")
 		}
-		log.Printf("ChromemDB Manager: Embeddings come from the KNIRV text-embedder service at %s (requested lazily; embedding fails until it is running).", embeddingURL)
 		embedFunc = embeddingClient.GenerateEmbedding
 	}
 

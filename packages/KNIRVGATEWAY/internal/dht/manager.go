@@ -1337,6 +1337,7 @@ func registerWithRegistry(registryURL string, nodeChainID string, nodeP2PPort in
 // findOpenPort searches for an open port starting from preferredPort.
 func findOpenPort(preferredPort, maxAttempts int) int {
 	for port := preferredPort; port < preferredPort+maxAttempts; port++ {
+		// PORT EXCEPTION (owner Q357): DHT port probe on all interfaces, closed immediately, allowed exception (see PORT_EXCEPTIONS.md).
 		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 		if err == nil {
 			ln.Close()

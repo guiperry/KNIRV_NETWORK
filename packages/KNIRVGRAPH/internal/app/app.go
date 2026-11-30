@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/guiperry/text-embedder/pkg/embed"
 	"net"
 	"net/http"
 	"os"
@@ -335,9 +336,8 @@ func NewApp(homeDir string, rpcPort int, enableAutoRelay bool) (*App, error) {
 		Embedding: EmbeddingConfig{
 			Enabled:        true,
 			Provider:       types.EmbeddingProviderTextEmbedder,
-			Endpoint:       "http://localhost:8089",
-			Model:          "text-embedder",
-			Dimension:      384,
+			Model:          embed.ModelID,
+			Dimension:      embed.Dims,
 			BatchSize:      32,
 			TimeoutSeconds: 10,
 		},
@@ -431,9 +431,8 @@ func (app *App) initProcessingServices() {
 	if app.config.Embedding.Dimension == 0 {
 		app.config.Embedding.Enabled = true
 		app.config.Embedding.Provider = types.EmbeddingProviderTextEmbedder
-		app.config.Embedding.Endpoint = "http://localhost:8089"
-		app.config.Embedding.Model = "text-embedder"
-		app.config.Embedding.Dimension = 384
+		app.config.Embedding.Model = embed.ModelID
+		app.config.Embedding.Dimension = embed.Dims
 		app.config.Embedding.BatchSize = 32
 		app.config.Embedding.TimeoutSeconds = 30
 	}

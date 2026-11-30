@@ -32,13 +32,20 @@ const knirvllamaRecord = "knirvllama"
 // without stopping it. pidstop signals only a pid that is still the process that
 // record names (argv[0] and start time); a missing, stale or foreign record signals
 // nothing. It never matches by name, so other llama-server processes are left alone.
-func killStaleLlama(dataDir string) {
+var stopRecordedLlama = pidstop.StopNamed
+
+func killStaleLlama(dataDir string) error {
 	if dataDir == "" {
-		return
+		return nil
 	}
-	if _, err := pidstop.StopNamed(dataDir, knirvllamaRecord); err != nil {
+	outcome, err := stopRecordedLlama(dataDir, knirvllamaRecord)
+	if outcome == pidstop.Refused {
+		return fmt.Errorf("KNIRVLLAMA: stale pid record in %s was refused: %w", dataDir, err)
+	}
+	if err != nil {
 		log.Printf("KNIRVLLAMA: stale pid record in %s not usable: %v", dataDir, err)
 	}
+	return nil
 }
 
 // killStale is replaced by tests so they never signal a process they did not start.
@@ -128,7 +135,7 @@ type LlamaStatus struct {
 }
 
 const (
-	DefaultListenAddr   = "127.0.0.1:8081"
+	DefaultListenAddr   = "127.0.0.1:8085"
 	DefaultLlamaAddress = "127.0.0.1:8000"
 	// DefaultStartTimeout must accommodate a first run. The embedded llama
 	// program can clone and build llama.cpp and download a GGUF model before it
@@ -377,7 +384,9 @@ func (m *Manager) startOnce(ctx context.Context, attempt int) error {
 	}
 	m.config.BinaryPath = resolved
 
-	killStale(m.config.DataDir)
+	if err := killStale(m.config.DataDir); err != nil {
+		return permanent{err}
+	}
 
 	if err := os.MkdirAll(m.config.DataDir, 0755); err != nil {
 		return permanent{fmt.Errorf("failed to create data directory: %w", err)}

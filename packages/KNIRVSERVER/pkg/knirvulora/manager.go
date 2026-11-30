@@ -67,8 +67,18 @@ func killStale(runDir string) error {
 	if runDir == "" {
 		return nil
 	}
-	_, err := pidstop.StopNamed(runDir, ulorRecord)
-	return err
+	// No pid file: nothing was recorded, so there is nothing to refuse (StopRecorded returns NotRecorded on a missing file before its platform gate).
+	if _, serr := os.Lstat(filepath.Join(runDir, ulorRecord+".pid")); os.IsNotExist(serr) {
+		return nil
+	}
+	outcome, err := pidstop.StopNamed(runDir, ulorRecord)
+	if outcome == pidstop.Refused {
+		return fmt.Errorf("stale ulorad record cannot be stopped; not starting a second instance: %w", err)
+	}
+	if err != nil {
+		log.Printf("ulorad: stale pid record not usable: %v", err)
+	}
+	return nil
 }
 
 // Start launches ulorad in its own process group and returns once its socket
@@ -89,7 +99,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		return fmt.Errorf("ulorad needs a socket path and a data directory")
 	}
 	if err := killStale(filepath.Join(m.cfg.DataDir, "run")); err != nil {
-		log.Printf("ulorad: stale pid record not usable: %v", err)
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(m.cfg.SocketPath), 0755); err != nil {
 		return err

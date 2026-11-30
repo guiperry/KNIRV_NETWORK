@@ -2,6 +2,7 @@ package knirvllama
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,7 +66,32 @@ func TestKillStaleLlamaForeignRecordLeavesChildAlive(t *testing.T) {
 }
 
 func TestKillStaleLlamaEmptyDirIsNoop(t *testing.T) {
-	killStaleLlama("")
+	if err := killStaleLlama(""); err != nil {
+		t.Fatalf("empty data dir: %v", err)
+	}
+}
+
+func TestKillStaleLlamaRefusedFailsClosed(t *testing.T) {
+	want := errors.New("refused for test")
+	stopRecordedLlama = func(string, string) (pidstop.Outcome, error) {
+		return pidstop.Refused, want
+	}
+	t.Cleanup(func() { stopRecordedLlama = pidstop.StopNamed })
+	if err := killStaleLlama(t.TempDir()); !errors.Is(err, want) {
+		t.Fatalf("killStaleLlama refusal = %v, want wrapped %v", err, want)
+	}
+}
+
+func TestManagerStartRefusedRecordDoesNotStartChild(t *testing.T) {
+	h := newHarness(t, ManagerConfig{StartTimeout: 20 * time.Second})
+	want := errors.New("refused for test")
+	killStale = func(string) error { return want }
+	if err := h.m.Start(context.Background()); !errors.Is(err, want) {
+		t.Fatalf("Start refusal = %v, want wrapped %v", err, want)
+	}
+	if pid := h.m.GetPID(); pid != 0 {
+		t.Fatalf("Start launched child pid %d after refusal", pid)
+	}
 }
 
 // A started child leaves its pid record behind while it runs, and Stop removes it once

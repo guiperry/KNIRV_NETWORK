@@ -106,10 +106,13 @@ type Config struct {
 	TurnServerEnabled      bool
 	TurnServerUDPPort      int
 	TurnServerTCPPort      int
-	TurnServerAPIPort      int
 	TurnServerAuthSecret   string
 	TurnServerRealm        string
 	TurnServerMinerAddress string
+	// TurnPublicHost is the hostname (no scheme, port or path) that TURN
+	// credential responses put in their urls. Empty falls back to the caller's
+	// Host header.
+	TurnPublicHost string
 
 	// Chain P2P proxy configuration (KNIRVGATEWAY manages P2P on behalf of KNIRVCHAIN)
 	ChainNodeRole         string // e.g. "Client", "Root", "Bootnode"
@@ -129,7 +132,6 @@ type Config struct {
 	XionRESTURL       string // local xiond Cosmos REST API
 	IPFSAPIURL        string // local Kubo RPC API
 	IPFSGatewayURL    string // local Kubo content gateway
-	TextEmbedderURL   string // local deterministic text-embedder HTTP API
 
 	// InternalAuthToken is the shared service-to-service token KNIRVCHAIN
 	// expects on X-KNIRV-Internal-Token for its internal-only mint endpoints
@@ -219,9 +221,9 @@ func Load() (*Config, error) {
 		DemoEnabled:                getEnvBool("KNIRV_ENABLE_DEMO", false),
 		TunnelRegistryEnabled:      getEnvBool("TUNNEL_REGISTRY_ENABLED", true),
 		TunnelRegistryHTTPPort:     getEnvInt("TUNNEL_REGISTRY_HTTP_PORT", 3002),
-		TunnelRegistryControlPort:  getEnvInt("TUNNEL_REGISTRY_CONTROL_PORT", 3003),
-		TunnelRegistryRelayPort:    getEnvInt("TUNNEL_REGISTRY_PUBLIC_RELAY_PORT", 3004),
-		TunnelRegistrySTUNPort:     getEnvInt("TUNNEL_REGISTRY_STUN_PORT", 3005),
+		TunnelRegistryControlPort:  getEnvInt("TUNNEL_REGISTRY_CONTROL_PORT", 13003),
+		TunnelRegistryRelayPort:    getEnvInt("TUNNEL_REGISTRY_PUBLIC_RELAY_PORT", 13004),
+		TunnelRegistrySTUNPort:     getEnvInt("TUNNEL_REGISTRY_STUN_PORT", 13005),
 		CloudflaredTokenFile:       getEnv("TUNNEL_TOKEN_FILE", ""),
 		OperatorRegistryEnabled:    getEnvBool("OPERATOR_REGISTRY_ENABLED", false), // Disabled by default
 		OperatorRegistryPort:       getEnvInt("OPERATOR_REGISTRY_PORT", 3006),
@@ -239,10 +241,10 @@ func Load() (*Config, error) {
 		TurnServerEnabled:          getEnvBool("TURN_SERVER_ENABLED", true),
 		TurnServerUDPPort:          getEnvInt("TURN_SERVER_UDP_PORT", 3478),
 		TurnServerTCPPort:          getEnvInt("TURN_SERVER_TCP_PORT", 3479),
-		TurnServerAPIPort:          getEnvInt("TURN_SERVER_API_PORT", 3476),
 		TurnServerAuthSecret:       getEnv("TURN_SERVER_AUTH_SECRET", ""),
 		TurnServerRealm:            getEnv("TURN_SERVER_REALM", "knirvgateway.local"),
 		TurnServerMinerAddress:     getEnv("TURN_SERVER_MINER_ADDRESS", "GATEWAY_MINER"),
+		TurnPublicHost:             strings.TrimSpace(getEnv("TURN_PUBLIC_HOST", "")),
 		ChainNodeRole:              getEnv("CHAIN_NODE_ROLE", "Client"),
 		ChainP2PPort:               getEnvInt("CHAIN_P2P_PORT", 4001),
 		ChainClientOnly:            getEnvBool("CHAIN_CLIENT_ONLY", true),
@@ -259,7 +261,6 @@ func Load() (*Config, error) {
 		XionRESTURL:                getEnv("XION_REST_URL", "http://127.0.0.1:1317"),
 		IPFSAPIURL:                 getEnv("IPFS_API_URL", "http://127.0.0.1:5001"),
 		IPFSGatewayURL:             getEnv("IPFS_GATEWAY_URL", "http://127.0.0.1:8081"),
-		TextEmbedderURL:            getEnv("KNIRV_TEXT_EMBEDDER_URL", "http://127.0.0.1:8089"),
 		ShellSocketPath:            getEnv("SHELL_SOCKET_PATH", ""),
 		AgentSocketDir:             getEnv("AGENT_SOCKET_DIR", ""),
 		AgentMaxConcurrent:         getEnvInt("AGENT_MAX_CONCURRENT", 32),
@@ -299,7 +300,23 @@ func Load() (*Config, error) {
 		}
 		cfg.TurnServerAuthSecret = generateSessionSecret()
 	}
+	if err := validateTurnPublicHost(cfg.TurnPublicHost); err != nil {
+		return nil, err
+	}
 	return cfg, nil
+}
+
+// validateTurnPublicHost accepts an empty value or a bare hostname or IPv4
+// address. Scheme, port, path, userinfo, IPv6 literals and whitespace are
+// refused, because the credential route writes the value into turn: urls.
+func validateTurnPublicHost(host string) error {
+	if host == "" {
+		return nil
+	}
+	if strings.ContainsAny(host, "/:@?#[] \t\r\n") {
+		return fmt.Errorf("TURN_PUBLIC_HOST must be a bare hostname or IPv4 address (no scheme, port, path or brackets)")
+	}
+	return nil
 }
 
 func getEnv(key, defaultValue string) string {

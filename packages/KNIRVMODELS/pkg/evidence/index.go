@@ -165,12 +165,83 @@ type Index struct {
 	// segHigh is the highest seg-N number on disk, complete or not, or one this process
 	// has issued. New segments are numbered above it (nextSegName).
 	segHigh int
+
+	// lock is the writer lock taken by OpenWritable; nil for a plain Open.
+	lock *WriterLock
+	// readOnly is set when Open found another process holding the writer lock: nothing is
+	// repaired or created, and writes are refused (ErrReadOnly).
+	readOnly bool
 }
 
 // Open opens or creates an index. embedderID is pinned in a new index's header; an
 // existing index keeps the one it was built with, and a mismatch is an error: a
 // vector from one embedder is never compared with one from another (E1).
+//
+// If another process holds the writer lock (see OpenWritable), Open returns a read-only
+// handle: a torn tail of docs.jsonl is left as it is, a missing index.json is an error
+// rather than a new header, and Ingest is refused. Nothing is repaired or created while
+// a writer is active.
+//
+// Open takes the writer lock for the duration of the open itself (header creation and
+// torn-tail repair), without waiting. So a repair never runs beside a writer, and a
+// handle that is writable has no check-then-act gap. The lock is released when Open
+// returns; a write takes it again (see takeWriteLock). If the lock cannot be checked at
+// all, the handle is read-only: the directory is not repaired on a guess.
 func Open(dir, embedderID string) (*Index, error) {
+	lock, err := acquireWriterLock(dir, 0)
+	if err != nil {
+		return openIndex(dir, embedderID, true)
+	}
+	defer lock.Release()
+	return openIndex(dir, embedderID, false)
+}
+
+// takeWriteLock returns the writer lock a write must hold, and its release. A handle from
+// OpenWritable already holds it. Any other writable handle takes it now, without waiting
+// beyond writerLockWait, so a write never runs while another process is writing. The
+// caller holds ix.mu. Segment numbers are refreshed from disk under the lock, because
+// another writer may have issued some since this handle opened.
+func (ix *Index) takeWriteLock() (func(), error) {
+	if ix.readOnly {
+		return nil, ErrReadOnly
+	}
+	if ix.lock != nil {
+		return func() {}, nil
+	}
+	l, err := acquireWriterLock(ix.dir, writerLockWait)
+	if err != nil {
+		return nil, err
+	}
+	names, _ := filepath.Glob(filepath.Join(ix.dir, "segments", "seg-*"))
+	if h := maxSegNumber(names); h > ix.segHigh {
+		ix.segHigh = h
+	}
+	return l.Release, nil
+}
+
+// OpenWritable opens the index for writing and takes the directory's writer lock, held
+// until Close. It waits up to writerLockWait for a holder to finish and then fails with
+// ErrIndexLocked. The models daemon holds it for its lifetime; an evidence submit or
+// ontology command holds it for its batch.
+func OpenWritable(dir, embedderID string) (*Index, error) {
+	lock, err := acquireWriterLock(dir, writerLockWait)
+	if err != nil {
+		return nil, err
+	}
+	ix, err := openIndex(dir, embedderID, false)
+	if err != nil {
+		lock.Release()
+		return nil, err
+	}
+	ix.lock = lock
+	return ix, nil
+}
+
+// ReadOnly reports whether this handle was opened while another process held the writer
+// lock. Such a handle answers reads and refuses writes.
+func (ix *Index) ReadOnly() bool { return ix.readOnly }
+
+func openIndex(dir, embedderID string, readOnly bool) (*Index, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, err
 	}
@@ -178,7 +249,7 @@ func Open(dir, embedderID string) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	ix := &Index{dir: dir, store: st, seen: map[string]bool{}, ontVer: map[string]string{}, leafIdx: map[string]leafRef{}}
+	ix := &Index{dir: dir, store: st, seen: map[string]bool{}, ontVer: map[string]string{}, leafIdx: map[string]leafRef{}, readOnly: readOnly}
 	if err := ix.loadOntologyVersions(); err != nil {
 		return nil, err
 	}
@@ -202,6 +273,9 @@ func Open(dir, embedderID string) (*Index, error) {
 			return nil, fmt.Errorf("evidence: index embedder is %q, asked for %q: vectors from different embedders are never mixed", ix.header.EmbedderID, embedderID)
 		}
 	} else if os.IsNotExist(err) {
+		if readOnly {
+			return nil, fmt.Errorf("evidence: %s has no index header yet and another process is writing it: %w", dir, ErrIndexLocked)
+		}
 		ix.header = Header{KeyVersion: KeyVersion, EmbedderID: embedderID, ChunkWords: DefaultChunkWords,
 			ChunkOverlap: DefaultChunkOverlap, Created: time.Now().UTC().Format(time.RFC3339)}
 		b, _ := json.MarshalIndent(ix.header, "", " ")
@@ -221,7 +295,7 @@ func Open(dir, embedderID string) (*Index, error) {
 	for _, n := range names {
 		s, err := openSegment(n)
 		if err != nil {
-			log.Printf("evidence: ignored segment %s: it did not open (half-written build?): %v", filepath.Base(n), err)
+			log.Printf("evidence: ignored segment %s: it did not open (half-written build?): error class %s", filepath.Base(n), ErrorClass(err))
 			continue
 		}
 		loaded = append(loaded, s)
@@ -285,7 +359,9 @@ func Open(dir, embedderID string) (*Index, error) {
 	if err != nil {
 		return nil, fmt.Errorf("evidence: cannot open %s: %w", docsPath, err)
 	}
-	if tornDocs {
+	// A torn tail is repaired only by the writer. A read-only handle leaves it alone; the
+	// unfinished line is not indexed either way.
+	if tornDocs && !readOnly {
 		df, err := os.OpenFile(docsPath, os.O_RDWR, 0)
 		if err != nil {
 			return nil, fmt.Errorf("evidence: cannot repair torn tail of %s: %w", docsPath, err)
@@ -311,6 +387,13 @@ func (ix *Index) Close() {
 		s.close()
 	}
 	ix.segs = nil
+	ix.lock.Release()
+	ix.lock = nil
+}
+
+// VerifySnapshots re-hashes every stored snapshot in this index. It reads only.
+func (ix *Index) VerifySnapshots() (int, []string, error) {
+	return VerifyStore(filepath.Join(ix.dir, "snapshots"))
 }
 
 // Store exposes the snapshot store (for verifying a cited span).
@@ -320,6 +403,9 @@ func (ix *Index) Store() *Store { return ix.store }
 // ledger. A document already ingested (same bytes, tier and tenant) is skipped.
 func (ix *Index) Ingest(b Batch) (BatchResult, error) {
 	var res BatchResult
+	if ix.readOnly {
+		return res, ErrReadOnly
+	}
 	if !b.Tier.valid() {
 		return res, fmt.Errorf("evidence: unknown tier %q", b.Tier)
 	}
@@ -345,6 +431,11 @@ func (ix *Index) Ingest(b Batch) (BatchResult, error) {
 	}
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
+	release, err := ix.takeWriteLock()
+	if err != nil {
+		return res, err
+	}
+	defer release()
 
 	type pending struct {
 		rec  SpanRec

@@ -40,8 +40,18 @@ func killStaleAgent(runDir, socketPath string) error {
 	if socketPath == "" || runDir == "" {
 		return nil
 	}
-	_, err := pidstop.StopNamed(runDir, agentRecordName(socketPath))
-	return err
+	// No pid file: nothing was recorded, so there is nothing to refuse (StopRecorded returns NotRecorded on a missing file before its platform gate).
+	if _, serr := os.Lstat(filepath.Join(runDir, agentRecordName(socketPath)+".pid")); os.IsNotExist(serr) {
+		return nil
+	}
+	outcome, err := pidstop.StopNamed(runDir, agentRecordName(socketPath))
+	if outcome == pidstop.Refused {
+		return fmt.Errorf("stale KNIRVAGENT record cannot be stopped; not starting a second instance: %w", err)
+	}
+	if err != nil {
+		log.Printf("KNIRVAGENT: stale pid record not usable: %v", err)
+	}
+	return nil
 }
 
 func getAgentAppDataDir() string {
@@ -297,7 +307,7 @@ func (am *AgentManager) StartAgent(ctx context.Context, dveID string, startTimeo
 
 	// Kill any stale instance for this DVE only. Do not touch other agents.
 	if err := killStaleAgent(filepath.Join(getAgentAppDataDir(), "run"), socketPath); err != nil {
-		log.Printf("KNIRVAGENT: stale pid record not usable: %v", err)
+		return nil, err
 	}
 	os.Remove(socketPath)
 

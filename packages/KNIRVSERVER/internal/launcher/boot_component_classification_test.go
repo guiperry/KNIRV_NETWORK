@@ -22,28 +22,8 @@ func TestBootComponentClassificationTable(t *testing.T) {
 		wantText   string
 	}{
 		{
-			name:       "text-embedder required in testnet",
-			component:  bootComponents[0],
-			configured: "",
-			found:      false,
-			production: false,
-			wantState:  bootComponentStateRequiredUnavailable,
-			wantReq:    true,
-			wantText:   "TEXT_EMBEDDER_BINARY_PATH",
-		},
-		{
-			name:       "text-embedder cannot be disabled",
-			component:  bootComponents[0],
-			configured: "disabled",
-			found:      false,
-			production: false,
-			wantState:  bootComponentStateRequiredUnavailable,
-			wantReq:    true,
-			wantText:   "http://127.0.0.1:8089",
-		},
-		{
 			name:       "IPFS not configured in testnet",
-			component:  bootComponents[1],
+			component:  bootComponents[0],
 			configured: "",
 			found:      false,
 			production: false,
@@ -53,7 +33,7 @@ func TestBootComponentClassificationTable(t *testing.T) {
 		},
 		{
 			name:       "Xion not configured in testnet",
-			component:  bootComponents[2],
+			component:  bootComponents[1],
 			configured: "",
 			found:      false,
 			production: false,
@@ -63,7 +43,7 @@ func TestBootComponentClassificationTable(t *testing.T) {
 		},
 		{
 			name:       "IPFS explicitly disabled",
-			component:  bootComponents[1],
+			component:  bootComponents[0],
 			configured: "off",
 			found:      false,
 			production: false,
@@ -73,7 +53,7 @@ func TestBootComponentClassificationTable(t *testing.T) {
 		},
 		{
 			name:       "IPFS not promoted to required in production",
-			component:  bootComponents[1],
+			component:  bootComponents[0],
 			configured: "",
 			found:      false,
 			production: true,
@@ -83,7 +63,7 @@ func TestBootComponentClassificationTable(t *testing.T) {
 		},
 		{
 			name:       "Xion not promoted to required in production",
-			component:  bootComponents[2],
+			component:  bootComponents[1],
 			configured: "",
 			found:      false,
 			production: true,
@@ -93,7 +73,7 @@ func TestBootComponentClassificationTable(t *testing.T) {
 		},
 		{
 			name:       "available component",
-			component:  bootComponents[1],
+			component:  bootComponents[0],
 			configured: "",
 			found:      true,
 			production: false,
@@ -131,7 +111,6 @@ func TestBootComponentTableCoversAllLauncherServices(t *testing.T) {
 		envVar   string
 		required bool
 	}{
-		{"text-embedder", "TEXT_EMBEDDER_BINARY_PATH", true},
 		{"IPFS", "IPFS_BINARY_PATH", false},
 		{"Xion", "XION_BINARY_PATH", false},
 	}
@@ -174,15 +153,69 @@ func TestBootComponentAvailabilityUsesEnvPathAndPATH(t *testing.T) {
 	}
 }
 
+// syntheticRequiredComponent is a required row used only by tests. No real row is
+// required now, so the fatal path is exercised through this fixture.
+func syntheticRequiredComponent(t *testing.T) bootComponent {
+	t.Helper()
+	return bootComponent{
+		Name:        "synthetic-required",
+		Required:    true,
+		EnvVar:      "SYNTHETIC_REQUIRED_TEST_BINARY_PATH",
+		BinaryNames: []string{"synthetic-required-test-binary-not-on-path"},
+		Enablement:  "SYNTHETIC_REQUIRED_TEST_BINARY_PATH",
+	}
+}
+
 func TestHandleBootStartFailureRequiredIsFatal(t *testing.T) {
-	t.Setenv("TEXT_EMBEDDER_BINARY_PATH", "disabled")
-	startErr := errors.New("text-embedder binary not found")
-	err := handleBootStartFailure("text-embedder", startErr, false)
+	t.Setenv("SYNTHETIC_REQUIRED_TEST_BINARY_PATH", "disabled")
+	startErr := errors.New("synthetic binary not found")
+	err := handleBootComponentStartFailure(syntheticRequiredComponent(t), startErr, false)
 	if err == nil {
-		t.Fatal("handleBootStartFailure() = nil, want required-but-unavailable error")
+		t.Fatal("handleBootComponentStartFailure() = nil, want required-but-unavailable error")
 	}
 	if !strings.Contains(err.Error(), "required-but-unavailable") || !strings.Contains(err.Error(), startErr.Error()) {
 		t.Fatalf("error = %q, want classification and original error", err)
+	}
+}
+
+// The text-embedder sidecar is retired: a missing binary (testnet or production)
+// must never fail boot, and must not be classified required-but-unavailable.
+func TestTextEmbedderMissingIsNonFatal(t *testing.T) {
+	t.Setenv("TEXT_EMBEDDER_BINARY_PATH", "")
+	t.Setenv("PATH", t.TempDir()) // synthetic PATH with no text-embedder or embedder
+	startErr := errors.New("text-embedder binary not found (set TEXT_EMBEDDER_BINARY_PATH)")
+	for _, production := range []bool{false, true} {
+		var buf bytes.Buffer
+		prev := log.Writer()
+		log.SetOutput(&buf)
+		err := handleBootStartFailure("text-embedder", startErr, production)
+		log.SetOutput(prev)
+		if err != nil {
+			t.Fatalf("production=%t: handleBootStartFailure() = %v, want nil", production, err)
+		}
+		out := buf.String()
+		if strings.Contains(out, "required-but-unavailable") {
+			t.Fatalf("production=%t: log = %q, must not be required-but-unavailable", production, out)
+		}
+		if !strings.Contains(out, "ERROR [DEGRADED] text-embedder") {
+			t.Fatalf("production=%t: log = %q, want DEGRADED text-embedder line", production, out)
+		}
+	}
+}
+
+func TestTextEmbedderFoundButFailingIsNonFatal(t *testing.T) {
+	t.Setenv("TEXT_EMBEDDER_BINARY_PATH", writeFailingBinary(t, "text-embedder"))
+	if err := handleBootStartFailure("text-embedder", errors.New("exit status 1"), true); err != nil {
+		t.Fatalf("handleBootStartFailure() = %v, want nil: text-embedder is not a boot component", err)
+	}
+}
+
+func TestTextEmbedderIsNotABootComponentRow(t *testing.T) {
+	if _, ok := bootComponentForName("text-embedder"); ok {
+		t.Fatal("text-embedder must not be a boot classification row")
+	}
+	if _, ok := retiredBootComponents["text-embedder"]; !ok {
+		t.Fatal("text-embedder must be listed as a retired component")
 	}
 }
 
@@ -213,15 +246,12 @@ func TestBootComponentProductionRequiredColumn(t *testing.T) {
 		wantState  bootComponentState
 		wantReq    bool
 	}{
-		{"text-embedder testnet missing", bootComponents[0], false, false, bootComponentStateRequiredUnavailable, true},
-		{"text-embedder production missing", bootComponents[0], false, true, bootComponentStateRequiredUnavailable, true},
-		{"text-embedder production found", bootComponents[0], true, true, bootComponentStateAvailable, true},
-		{"IPFS testnet missing", bootComponents[1], false, false, bootComponentStateNotConfigured, false},
-		{"IPFS production missing", bootComponents[1], false, true, bootComponentStateNotConfigured, false},
-		{"IPFS production found", bootComponents[1], true, true, bootComponentStateAvailable, false},
-		{"Xion testnet missing", bootComponents[2], false, false, bootComponentStateNotConfigured, false},
-		{"Xion production missing", bootComponents[2], false, true, bootComponentStateNotConfigured, false},
-		{"Xion production found", bootComponents[2], true, true, bootComponentStateAvailable, false},
+		{"IPFS testnet missing", bootComponents[0], false, false, bootComponentStateNotConfigured, false},
+		{"IPFS production missing", bootComponents[0], false, true, bootComponentStateNotConfigured, false},
+		{"IPFS production found", bootComponents[0], true, true, bootComponentStateAvailable, false},
+		{"Xion testnet missing", bootComponents[1], false, false, bootComponentStateNotConfigured, false},
+		{"Xion production missing", bootComponents[1], false, true, bootComponentStateNotConfigured, false},
+		{"Xion production found", bootComponents[1], true, true, bootComponentStateAvailable, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -246,15 +276,16 @@ func writeFailingBinary(t *testing.T, name string) string {
 
 // F1: a binary that was found but failed to start must not be labelled available.
 func TestHandleBootStartFailureFoundRequiredIsStartFailed(t *testing.T) {
-	t.Setenv("TEXT_EMBEDDER_BINARY_PATH", writeFailingBinary(t, "text-embedder"))
-	err := handleBootStartFailure("text-embedder", errors.New("exit status 1"), false)
+	component := syntheticRequiredComponent(t)
+	t.Setenv(component.EnvVar, writeFailingBinary(t, "synthetic-required"))
+	err := handleBootComponentStartFailure(component, errors.New("exit status 1"), false)
 	if err == nil {
 		t.Fatal("handleBootStartFailure() = nil, want start-failed error for required component")
 	}
 	if !strings.Contains(err.Error(), "(start-failed)") {
 		t.Fatalf("error = %q, want start-failed label", err)
 	}
-	if strings.Contains(err.Error(), "text-embedder: available") {
+	if strings.Contains(err.Error(), "synthetic-required: available") {
 		t.Fatalf("error = %q, found binary must not be labelled available", err)
 	}
 }

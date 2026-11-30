@@ -49,7 +49,6 @@ func (h *Handler) RegisterRoutes(r *mux.Router) {
 	r.HandleFunc("/status", h.handleStatus).Methods("GET")
 
 	// Registry routes
-	r.HandleFunc("/api/registry/register", h.handleRegister).Methods("POST")
 	r.HandleFunc("/api/registry/nodes", h.handleGetNodes).Methods("GET")
 	r.HandleFunc("/api/registry/node/dev/{devId}", h.handleGetNodeByDevID).Methods("GET")
 	r.HandleFunc("/api/registry/node/chain/{chainId}", h.handleGetNodeByChainID).Methods("GET")
@@ -222,7 +221,7 @@ func (h *Handler) handleStatusHTML(w http.ResponseWriter, status StatusResponse)
 }
 
 // handleRegister handles node registration via API
-func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request, userID string) {
 	var req struct {
 		DevID         string `json:"devId"`
 		ChainID       string `json:"chainId"`
@@ -232,16 +231,27 @@ func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		tunnelAPIError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
-	if req.DevID == "" || req.PublicIP == "" || req.PublicP2PPort == 0 {
-		http.Error(w, "Missing required fields: devId, publicIp, publicP2pPort", http.StatusBadRequest)
+	devID := strings.TrimSpace(req.DevID)
+	publicIP := strings.TrimSpace(req.PublicIP)
+	if devID == "" || publicIP == "" || req.PublicP2PPort == 0 {
+		tunnelAPIError(w, http.StatusBadRequest, "missing required fields: devId, publicIp, publicP2pPort")
 		return
 	}
 
-	nodeInfo := h.registryManager.RegisterNodeViaAPI(req.DevID, req.ChainID, req.PublicIP, req.PublicP2PPort, req.Type)
+	if userID != devID {
+		tunnelAPIError(w, http.StatusForbidden, "session subject does not match device")
+		return
+	}
+
+	nodeInfo, claimed := h.registryManager.RegisterNodeViaAPI(devID, strings.TrimSpace(req.ChainID), publicIP, req.PublicP2PPort, strings.TrimSpace(req.Type))
+	if !claimed {
+		tunnelAPIError(w, http.StatusForbidden, "chainId already registered to another device")
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{

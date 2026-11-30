@@ -138,6 +138,41 @@ func NewManager(cfg *ManagerConfig, logger *zap.Logger) *Manager {
 	}
 }
 
+// childEnv is the environment for the knirvmodels child. KNIRV_MODELS_SOCKET_PATH must be
+// the socket this manager listens on: the child's controller reads it to switch
+// hasher-host to Unix-socket-only mode, and the gateway proxies the same socket.
+func (m *Manager) childEnv() []string {
+	env := os.Environ()
+	env = append(env,
+		fmt.Sprintf("KNIRV_MODELS_SOCKET_PATH=%s", m.socketPath),
+		fmt.Sprintf("KNIRV_MODELS_DATA_PATH=%s", m.config.DataPath),
+	)
+	if m.config.GRPCSocketPath != "" {
+		env = append(env, fmt.Sprintf("KNIRV_MODELS_GRPC_SOCKET_PATH=%s", m.config.GRPCSocketPath))
+	}
+
+	if appDataDir := os.Getenv("KNIRV_APP_DATA_DIR"); appDataDir != "" {
+		env = append(env, fmt.Sprintf("KNIRV_APP_DATA_DIR=%s", appDataDir))
+	} else if _, err := os.Stat("/var/lib/knirvserver"); err == nil {
+		env = append(env, "KNIRV_APP_DATA_DIR=/var/lib/knirvserver")
+	}
+
+	if m.config.ArxivEnabled {
+		env = append(env, "DATAMINER_MODE=production", "ARXIV_ENABLED=true")
+	}
+
+	// When running as root (e.g. via sudo), propagate the original user's Python
+	// site-packages so the data-mapper's embedded Python can find en_core_web_sm.
+	if pyPath := sudoUserPythonPath(); pyPath != "" {
+		env = append(env, "PYTHONPATH="+pyPath)
+	}
+
+	for k, v := range m.config.EnvOverrides {
+		env = setEnvOverride(env, k, v)
+	}
+	return env
+}
+
 func (m *Manager) Start(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -180,34 +215,7 @@ func (m *Manager) Start(ctx context.Context) error {
 		zap.Bool("knirvserver_managed", m.config.KnirvserverDeployed),
 		zap.Bool("asic_driver_autostart", m.config.KnirvserverDeployed && strings.TrimSpace(m.config.EnvOverrides["DEVICE_IP"]) != ""))
 
-	env := os.Environ()
-	env = append(env,
-		fmt.Sprintf("KNIRV_MODELS_SOCKET_PATH=%s", m.socketPath),
-		fmt.Sprintf("KNIRV_MODELS_DATA_PATH=%s", m.config.DataPath),
-	)
-	if m.config.GRPCSocketPath != "" {
-		env = append(env, fmt.Sprintf("KNIRV_MODELS_GRPC_SOCKET_PATH=%s", m.config.GRPCSocketPath))
-	}
-
-	if appDataDir := os.Getenv("KNIRV_APP_DATA_DIR"); appDataDir != "" {
-		env = append(env, fmt.Sprintf("KNIRV_APP_DATA_DIR=%s", appDataDir))
-	} else if _, err := os.Stat("/var/lib/knirvserver"); err == nil {
-		env = append(env, "KNIRV_APP_DATA_DIR=/var/lib/knirvserver")
-	}
-
-	if m.config.ArxivEnabled {
-		env = append(env, "DATAMINER_MODE=production", "ARXIV_ENABLED=true")
-	}
-
-	// When running as root (e.g. via sudo), propagate the original user's Python
-	// site-packages so the data-mapper's embedded Python can find en_core_web_sm.
-	if pyPath := sudoUserPythonPath(); pyPath != "" {
-		env = append(env, "PYTHONPATH="+pyPath)
-	}
-
-	for k, v := range m.config.EnvOverrides {
-		env = setEnvOverride(env, k, v)
-	}
+	env := m.childEnv()
 
 	args := []string{}
 	if m.config.HeadlessMode {

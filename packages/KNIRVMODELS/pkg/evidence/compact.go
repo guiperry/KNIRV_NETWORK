@@ -166,10 +166,15 @@ func mergeSegments(dst string, srcs []*segment, meta segMeta) error {
 
 // Compact merges the group smallest segments into one and removes them. The
 // content, and therefore Version, does not change. It holds the write lock, so
-// searches wait for it.
+// searches wait for it. The writer lock is held as well (see takeWriteLock).
 func (ix *Index) Compact(group int) error {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
+	release, err := ix.takeWriteLock()
+	if err != nil {
+		return err
+	}
+	defer release()
 	return ix.compactLocked(group)
 }
 

@@ -11,25 +11,27 @@ import (
 	"time"
 )
 
-// TextEmbedderClient uses the deterministic G-Text Embedder service launched
-// by KNIRVSERVER. It deliberately fails closed: production indexing must not
-// silently switch vector spaces when the service is unavailable.
+// TextEmbedderClient is an explicit HTTP override for a text-embedder service.
+// It is used only when KNIRV_TEXT_EMBEDDER_URL is set; the default path is the
+// in-process library (LibraryEmbeddingClient). It has no built-in address, so
+// it never dials a sidecar by default. It fails closed: production indexing
+// must not silently switch vector spaces when the service is unavailable.
 type TextEmbedderClient struct {
 	baseURL string
 	client  *http.Client
 }
 
 func NewTextEmbedderClient(baseURL string) *TextEmbedderClient {
-	if strings.TrimSpace(baseURL) == "" {
-		baseURL = "http://127.0.0.1:8089"
-	}
 	return &TextEmbedderClient{
-		baseURL: strings.TrimRight(baseURL, "/"),
+		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		client:  &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
 func (c *TextEmbedderClient) GenerateEmbedding(ctx context.Context, text string) ([]float32, error) {
+	if c.baseURL == "" {
+		return nil, fmt.Errorf("text embedder override has no URL")
+	}
 	payload, err := json.Marshal(map[string]string{"text": text, "dtype": "float_signed"})
 	if err != nil {
 		return nil, err

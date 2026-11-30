@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -172,6 +173,7 @@ var (
 	proofLedgerPath       = flag.String("proof-ledger", "", "path to proof_writes.jsonl (default: <data-path>/frames/proof_writes.jsonl)")
 	grpcPort              = flag.Int("grpc-port", 50051, "gRPC server port for FormalVerificationService")
 	grpcSocket            = flag.String("grpc-socket", "", "Unix socket path for FormalVerificationService gRPC (default: empty = TCP when not under KNIRVSERVER; /tmp/knirvmodels/formal-verifier.sock when --knirvserver-deployed)")
+	apiSocket             = flag.String("socket", "", "Unix socket path for the HTTP API (default: empty = loopback TCP 127.0.0.1 when not under KNIRVSERVER; /tmp/knirvmodels/hasher-host.sock when --knirvserver-deployed). When set, no TCP listener is opened for the API.")
 	knirvserverDeployed   = flag.Bool("knirvserver-deployed", false, "indicates KNIRVMODELS is initialized by KNIRVSERVER; defaults gRPC to Unix socket and disables direct port binding")
 )
 
@@ -796,7 +798,8 @@ func main() {
 
 	// Find available port for API mode
 	var apiPort int
-	if *mode == "api" {
+	// Under a Unix-socket API no TCP port is probed or published.
+	if *mode == "api" && resolveHTTPSocket(*apiSocket, *knirvserverDeployed) == "" {
 		var err error
 		apiPort, err = findOpenPort(*port)
 		if err != nil {
@@ -836,16 +839,130 @@ func main() {
 	}
 }
 
-// extractIPFromAddress extracts just the IP address from an address string (e.g., "192.168.1.1:8888" -> "192.168.1.1")
+// extractIPFromAddress extracts just the IP address from an address string.
+// "192.168.1.1:8888" -> "192.168.1.1", "[fd00::1]:8888" -> "fd00::1". A bare IP
+// literal is returned unchanged, except an unbracketed IPv6 literal that also reads as
+// "IPv6 host, decimal port" (for example "fd00::1:22"): it is ambiguous, so it returns ""
+// and the caller refuses it. Brackets are required for any IPv6 address with a port.
+// Anything else is returned as-is, so the literal-IP checks in hasherLANIPArg and
+// hasherBindArg refuse it.
 func extractIPFromAddress(addr string) string {
 	if addr == "" {
 		return ""
 	}
-	parts := strings.Split(addr, ":")
-	if len(parts) > 0 {
-		return parts[0]
+	if isAmbiguousBareIPv6WithPort(addr) {
+		return ""
+	}
+	if net.ParseIP(addr) != nil {
+		return addr
+	}
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return host
 	}
 	return addr
+}
+
+// isAmbiguousBareIPv6WithPort reports whether addr is an unbracketed IPv6 literal whose
+// final ":"-separated segment is a valid decimal port (0-65535) and whose remainder is
+// itself a valid IPv6 address. Such a string can be read as "IPv6 address" or as
+// "IPv6 address:port", so it must be written with brackets. Example: "fd00::1:22" is
+// ambiguous (fd00::1 port 22); "fd00::22" is not (the remainder "fd00:" is not an address).
+func isAmbiguousBareIPv6WithPort(addr string) bool {
+	if strings.HasPrefix(addr, "[") || net.ParseIP(addr) == nil {
+		return false
+	}
+	i := strings.LastIndex(addr, ":")
+	if i < 0 {
+		return false
+	}
+	host, port := addr[:i], addr[i+1:]
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && strings.Contains(host, ":")
+}
+
+// resolveHTTPSocket returns the Unix socket path for the HTTP API. An explicit --socket
+// wins. Under --knirvserver-deployed the default is hasher-host.sock in socketDir.
+// Returns "" for standalone loopback TCP mode.
+func resolveHTTPSocket(explicitSocket string, knirvserverDeployed bool) string {
+	if explicitSocket != "" {
+		return explicitSocket
+	}
+	if knirvserverDeployed {
+		return filepath.Join(socketDir, "hasher-host.sock")
+	}
+	return ""
+}
+
+// apiListenerSpec says where the HTTP API listens: a Unix socket whenever socketPath is
+// set, otherwise loopback TCP. It never returns a wildcard TCP address.
+func apiListenerSpec(port int, socketPath string) (network, addr string) {
+	if socketPath != "" {
+		return "unix", socketPath
+	}
+	return "tcp", fmt.Sprintf("127.0.0.1:%d", port)
+}
+
+// listenAPI opens the HTTP API listener described by apiListenerSpec. A Unix socket
+// path never falls back to TCP: if the socket cannot be opened, the error is returned.
+func listenAPI(port int, socketPath string) (net.Listener, error) {
+	network, addr := apiListenerSpec(port, socketPath)
+	if network == "unix" {
+		return listenUnixSocket(addr)
+	}
+	return net.Listen(network, addr)
+}
+
+// listenUnixSocket removes a stale socket at path, creates its parent directory 0700 if
+// missing, listens, and sets the socket to 0600 (owner only). The parent directory is
+// 0700 too, so no other user can reach the socket during the brief window before chmod.
+func listenUnixSocket(path string) (net.Listener, error) {
+	if err := removeStaleSocket(path); err != nil {
+		return nil, err
+	}
+	if dir := filepath.Dir(path); dir != "." && dir != "/" {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, fmt.Errorf("create socket directory %s: %w", dir, err)
+		}
+	}
+	lis, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		lis.Close()
+		_ = os.Remove(path)
+		return nil, fmt.Errorf("chmod socket %s: %w", path, err)
+	}
+	return lis, nil
+}
+
+// removeStaleSocket removes a leftover Unix socket at path. Nothing at path is fine;
+// a regular file or directory is an error and is left in place.
+func removeStaleSocket(path string) error {
+	fi, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("%s exists and is not a socket; refusing to remove it", path)
+	}
+	return os.Remove(path)
+}
+
+// removeUnixSockets deletes the API and gRPC socket files this process created at
+// shutdown. Empty paths are skipped.
+func removeUnixSockets(paths ...string) {
+	for _, p := range paths {
+		if p != "" {
+			_ = os.Remove(p)
+		}
+	}
 }
 
 // resolveGRPCSocket returns the Unix socket path for gRPC when running under KNIRVSERVER,
@@ -1081,30 +1198,60 @@ func (o *Orchestrator) downloadServerLogs() (string, error) {
 	return filepath, nil
 }
 
+// cleanupDoneMarker is printed by the remote cleanup command after hasher-server -stop
+// has returned, followed by its exit status ("DONE rc=<n>").
+const cleanupDoneMarker = "DONE rc="
+
 // buildCleanupSSHCommand returns the shell command that runs the device's
 // hasher-server with -stop. The device binary stops only the instance it recorded.
+// The remote exit status of -stop is propagated to ssh (so the local shell sees it),
+// and it is printed as "DONE rc=<n>". The remote stderr is kept (no 2>/dev/null), so
+// the device's reason for a refused or invalid stop reaches the log.
+// The \$ escapes keep the local shell from expanding $? and $rc before ssh runs.
 func buildCleanupSSHCommand(password, deviceIP string) string {
 	return fmt.Sprintf("sshpass -p '%s' ssh -o KexAlgorithms=+diffie-hellman-group14-sha1 -o HostKeyAlgorithms=+ssh-rsa -o StrictHostKeyChecking=no -o ConnectTimeout=10 root@%s "+
-		"\"/tmp/hasher-server -stop -run-dir %s 2>/dev/null; echo 'DONE'\"",
+		"\"/tmp/hasher-server -stop -run-dir %s; rc=\\$?; echo DONE rc=\\$rc; exit \\$rc\"",
 		password, deviceIP, hasherRunDir)
+}
+
+// runCleanupShell runs the cleanup command locally. It is a variable so tests can
+// replace it and never contact a device.
+var runCleanupShell = func(sshCmd string) ([]byte, error) {
+	return exec.Command("sh", "-c", sshCmd).CombinedOutput()
+}
+
+// interpretCleanupResult decides what a finished cleanup run means.
+// A "DONE rc=<n>" marker means the remote -stop ran: n == 0 is success, and any other
+// n is returned as an error that keeps the device output. A missing marker means the
+// ssh or sshpass step itself failed, which is also an error.
+func interpretCleanupResult(output []byte, runErr error) error {
+	text := string(output)
+	idx := strings.LastIndex(text, cleanupDoneMarker)
+	if idx < 0 {
+		return fmt.Errorf("ssh command failed: %v (output: %s)", runErr, text)
+	}
+	field := strings.Fields(text[idx+len(cleanupDoneMarker):])
+	if len(field) == 0 {
+		return fmt.Errorf("cleanup marker has no exit status (output: %s)", text)
+	}
+	rc, err := strconv.Atoi(field[0])
+	if err != nil {
+		return fmt.Errorf("cleanup exit status %q is not a number (output: %s)", field[0], text)
+	}
+	if rc != 0 {
+		return fmt.Errorf("hasher-server -stop exited with status %d (refused or invalid stop); output: %s", rc, text)
+	}
+	return nil
 }
 
 // cleanupOldServerProcess asks the hasher-server on the device to stop the instance it
 // recorded when it started (its own pid record in hasherRunDir). The device binary
 // checks that identity before it signals anything; no process is matched by name.
+// It makes one attempt; a refused stop is returned as an error for the caller to log.
 func (o *Orchestrator) cleanupOldServerProcess() error {
 	sshCmd := buildCleanupSSHCommand(*serverSSHPassword, o.serverDeviceIPAddr)
-
-	cmd := exec.Command("sh", "-c", sshCmd)
-	output, err := cmd.CombinedOutput()
-	if err != nil && !strings.Contains(string(output), "DONE") {
-		// The stop may fail if no hasher-server is recorded on the device, which is OK
-		if !strings.Contains(err.Error(), "exit status 1") {
-			return fmt.Errorf("ssh command failed: %v (output: %s)", err, string(output))
-		}
-	}
-
-	return nil
+	output, err := runCleanupShell(sshCmd)
+	return interpretCleanupResult(output, err)
 }
 
 // redeployServerBinary redeploys the hasher-server binary to the device
@@ -1125,9 +1272,18 @@ func (o *Orchestrator) redeployServerBinary() error {
 
 // restartServer restarts the hasher-server on the device
 func (o *Orchestrator) restartServer() error {
+	// hasher-server binds only the device's own LAN address (-bind); refuse to start without it.
+	if o.serverDeviceIPAddr == "" {
+		return fmt.Errorf("device LAN address unknown; refusing to start hasher-server without -bind")
+	}
+	// The address goes into an sh -c string: accept only a canonical literal private IP.
+	devIP, err := hasherLANIPArg(o.serverDeviceIPAddr)
+	if err != nil {
+		return fmt.Errorf("refusing to start hasher-server: %w", err)
+	}
 	sshCmd := fmt.Sprintf("sshpass -p '%s' ssh -o KexAlgorithms=+diffie-hellman-group14-sha1 -o HostKeyAlgorithms=+ssh-rsa -o StrictHostKeyChecking=no -o ConnectTimeout=10 root@%s "+
-		"\"nohup /tmp/hasher-server --auto-reboot > %s 2>&1 & sleep 2; pgrep hasher-server > /dev/null && echo 'STARTED' || echo 'FAILED'\"",
-		*serverSSHPassword, o.serverDeviceIPAddr, *serverLogPath)
+		"\"nohup /tmp/hasher-server --auto-reboot -bind %s > %s 2>&1 & sleep 2; pgrep hasher-server > /dev/null && echo 'STARTED' || echo 'FAILED'\"",
+		*serverSSHPassword, devIP, devIP, *serverLogPath)
 
 	cmd := exec.Command("sh", "-c", sshCmd)
 	output, err := cmd.CombinedOutput()
@@ -1246,13 +1402,18 @@ func runAPIServer(orch *Orchestrator) {
 
 	// Set up graceful shutdown
 	srv := &http.Server{
-		Addr:    fmt.Sprintf(":%d", *port),
 		Handler: router,
 	}
 
+	apiSockPath := resolveHTTPSocket(*apiSocket, *knirvserverDeployed)
+	apiLis, err := listenAPI(*port, apiSockPath)
+	if err != nil {
+		log.Fatalf("API server listen error: %v", err)
+	}
+
 	go func() {
-		log.Printf("API server listening on :%d", *port)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Printf("API server listening on %s", apiLis.Addr())
+		if err := srv.Serve(apiLis); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("API server error: %v", err)
 		}
 	}()
@@ -1264,8 +1425,7 @@ func runAPIServer(orch *Orchestrator) {
 
 		if orch.grpcSocket != "" {
 			socketPath := orch.grpcSocket
-			_ = os.Remove(socketPath)
-			grpcLis, err = net.Listen("unix", socketPath)
+			grpcLis, err = listenUnixSocket(socketPath)
 			if err != nil {
 				log.Printf("WARNING: failed to start gRPC Unix socket at %s: %v", socketPath, err)
 			} else {
@@ -1284,7 +1444,7 @@ func runAPIServer(orch *Orchestrator) {
 				orch.grpcServer = grpcSrv
 			}
 		} else {
-			grpcAddr = fmt.Sprintf(":%d", orch.grpcPort)
+			grpcAddr = fmt.Sprintf("127.0.0.1:%d", orch.grpcPort)
 			grpcLis, err = net.Listen("tcp", grpcAddr)
 			if err != nil {
 				log.Printf("WARNING: failed to start gRPC server on %s: %v", grpcAddr, err)
@@ -1322,6 +1482,7 @@ func runAPIServer(orch *Orchestrator) {
 	if orch.grpcSocket != "" {
 		cleanupSocketFile(orch.grpcSocket)
 	}
+	removeUnixSockets(apiSockPath)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -2592,7 +2753,7 @@ func showInfo(orch *Orchestrator) {
 func findOpenPort(startPort int) (int, error) {
 	if startPort > 0 {
 		// Check if the specified port is available
-		listener, err := net.Listen("tcp", fmt.Sprintf(":%d", startPort))
+		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", startPort))
 		if err == nil {
 			listener.Close()
 			return startPort, nil
@@ -2602,7 +2763,7 @@ func findOpenPort(startPort int) (int, error) {
 
 	// Find an available port starting from 8080
 	for port := 8080; port <= 9090; port++ {
-		listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if err == nil {
 			listener.Close()
 			log.Printf("Found available port: %d", port)

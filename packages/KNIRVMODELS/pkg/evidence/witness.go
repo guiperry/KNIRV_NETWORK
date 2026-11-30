@@ -577,7 +577,8 @@ const WitnessSchedulerMax = 64
 // first call starts a loop. The default SeederWitnesser (pkg/evidence) talks to
 // the 3_DATA_SEEDER socket (Task 3.9 follow-up).
 func (ix *Index) StartWitnessScheduler(ctx context.Context, w Witnesser) {
-	if w == nil {
+	// The drain loop writes the witness ledger, so only the writer runs it.
+	if w == nil || ix.readOnly {
 		return
 	}
 	ix.startWitnessOnce.Do(func() {
@@ -621,11 +622,11 @@ func (ix *Index) witnessSchedulerLoop(ctx context.Context, w Witnesser) {
 			_, err := ix.witness.Drain(ctx, w, WitnessSchedulerMax)
 			// Record drain health and log once per error-state change (no spam).
 			if ix.witness != nil {
-				if changed, msg := ix.witness.noteDrainResult(err); changed {
-					if msg == "recovered" {
+				if changed, _ := ix.witness.noteDrainResult(err); changed {
+					if err == nil {
 						log.Printf("evidence witness scheduler: drain recovered")
 					} else {
-						log.Printf("evidence witness scheduler: drain error: %s", msg)
+						log.Printf("evidence witness scheduler: drain error: error class %s", ErrorClass(err))
 					}
 				}
 			}

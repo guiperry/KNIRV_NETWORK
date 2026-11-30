@@ -4,14 +4,20 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// UnixBaseURL is the placeholder base URL for clients that dial a Unix socket.
+// The host part is ignored: every connection goes to the socket path.
+const UnixBaseURL = "http://hasher-host"
 
 // APIClient represents a client for hasher-host API
 type APIClient struct {
@@ -27,6 +33,25 @@ func NewAPIClient(port int) *APIClient {
 			Timeout: 30 * time.Second,
 		},
 	}
+}
+
+// NewAPIClientUnix creates an API client that dials hasher-host over a Unix socket.
+func NewAPIClientUnix(socketPath string) *APIClient {
+	return &APIClient{
+		BaseURL:    UnixBaseURL,
+		HTTPClient: UnixHTTPClient(socketPath, 30*time.Second),
+	}
+}
+
+// UnixHTTPClient returns an HTTP client whose connections all go to socketPath.
+func UnixHTTPClient(socketPath string, timeout time.Duration) *http.Client {
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socketPath)
+		},
+	}
+	return &http.Client{Transport: transport, Timeout: timeout}
 }
 
 // GetPort extracts the port from BaseURL

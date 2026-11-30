@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +37,18 @@ const DefaultOracleGatewayURL = "https://gateway.knirv.com"
 const DefaultOracleFailoverURL = "https://testnet-gateway.knirv.com"
 const DefaultOracleLocalURL = "http://localhost:8080"
 
+const (
+	// defaultVerifierRetryDeadline bounds one Oracle gateway post. Run serialises
+	// registration and the checkpoint tick on one goroutine, so a 503 storm
+	// blocks every later tick for at most this long. KNIRV_VERIFIER_RETRY_DEADLINE
+	// overrides it.
+	defaultVerifierRetryDeadline       = 90 * time.Second
+	defaultVerifierBackoffBase         = 250 * time.Millisecond
+	defaultVerifierBackoffMax          = 5 * time.Second
+	minRetryAfterWait                  = 100 * time.Millisecond
+	maxRetryAfterSeconds         int64 = 1 << 31
+)
+
 // Poster delivers signed checkpoints and chain registration to KNIRVORACLE
 // via the public KNIRVGATEWAY (gateway.knirv.com / testnet-gateway.knirv.com
 // / devnet-<tag>.knirv.com, depending on network mode) — never a local
@@ -48,6 +62,10 @@ type Poster struct {
 	failoverURL string
 	token       string
 	httpClient  *http.Client
+
+	verifierDeadline    time.Duration
+	verifierBackoffBase time.Duration
+	verifierBackoffMax  time.Duration
 }
 
 // NewPoster builds a Poster targeting gatewayURL (the network-mode-aware
@@ -66,11 +84,14 @@ func NewPoster(gatewayURL, baseURL string) *Poster {
 		failoverURL = DefaultOracleFailoverURL
 	}
 	return &Poster{
-		baseURL:     strings.TrimRight(baseURL, "/"),
-		gatewayURL:  strings.TrimRight(gatewayURL, "/"),
-		failoverURL: failoverURL,
-		token:       os.Getenv("KNIRV_GATEWAY_TOKEN"),
-		httpClient:  &http.Client{Timeout: 30 * time.Second},
+		baseURL:             strings.TrimRight(baseURL, "/"),
+		gatewayURL:          strings.TrimRight(gatewayURL, "/"),
+		failoverURL:         failoverURL,
+		token:               os.Getenv("KNIRV_GATEWAY_TOKEN"),
+		httpClient:          &http.Client{Timeout: 30 * time.Second},
+		verifierDeadline:    verifierRetryDeadlineFromEnv(),
+		verifierBackoffBase: defaultVerifierBackoffBase,
+		verifierBackoffMax:  defaultVerifierBackoffMax,
 	}
 }
 
@@ -80,6 +101,40 @@ func (p *Poster) postJSON(ctx context.Context, path string, body any) (map[strin
 		return nil, err
 	}
 
+	deadline := p.verifierDeadline
+	if deadline <= 0 {
+		deadline = defaultVerifierRetryDeadline
+	}
+	ctx, cancel := context.WithTimeout(ctx, deadline)
+	defer cancel()
+
+	for attempt := 0; ; attempt++ {
+		out, err := p.postJSONOnce(ctx, path, payload)
+		if err == nil {
+			return out, nil
+		}
+		var statusErr *statusError
+		if !errors.As(err, &statusErr) || statusErr.code != http.StatusServiceUnavailable {
+			return nil, err
+		}
+		wait := p.verifierWait(attempt, statusErr)
+		if until, ok := ctx.Deadline(); ok && time.Until(until) <= wait {
+			return nil, fmt.Errorf("Oracle gateway still unavailable at the %s retry deadline: %w", deadline, err)
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return nil, fmt.Errorf("Oracle gateway still unavailable at the %s retry deadline: %w", deadline, err)
+			}
+			return nil, fmt.Errorf("Oracle gateway retry cancelled: %w", ctx.Err())
+		case <-timer.C:
+		}
+	}
+}
+
+func (p *Poster) postJSONOnce(ctx context.Context, path string, payload []byte) (map[string]any, error) {
 	targets := make([]string, 0, 4)
 	if p.gatewayURL != "" && p.gatewayURL != p.baseURL {
 		targets = append(targets, p.gatewayURL)
@@ -124,7 +179,12 @@ func (p *Poster) doPost(ctx context.Context, url string, payload []byte) (map[st
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if err != nil {
-		return nil, resp.StatusCode >= 500, fmt.Errorf("POST %s: status %d, read body: %w", url, resp.StatusCode, err)
+		err = fmt.Errorf("POST %s: status %d, read body: %w", url, resp.StatusCode, err)
+		if resp.StatusCode/100 != 2 {
+			retryAfter, hasRetryAfter := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+			return nil, resp.StatusCode == 429 || resp.StatusCode >= 500, newStatusError(err.Error(), resp.StatusCode, retryAfter, hasRetryAfter)
+		}
+		return nil, resp.StatusCode >= 500, err
 	}
 	var out map[string]any
 	if err := json.Unmarshal(body, &out); err != nil {
@@ -132,13 +192,112 @@ func (p *Poster) doPost(ctx context.Context, url string, payload []byte) (map[st
 		// always means the request never reached KNIRVORACLE's own handler at
 		// all (e.g. an unrelated service or an older deployment answering the
 		// hostname), which "decode: %w" alone doesn't make obvious.
-		return nil, resp.StatusCode >= 500, fmt.Errorf("POST %s: status %d, non-JSON-object response: %q", url, resp.StatusCode, bytes.TrimSpace(body))
+		err = fmt.Errorf("POST %s: status %d, non-JSON-object response: %q", url, resp.StatusCode, bytes.TrimSpace(body))
+		if resp.StatusCode/100 != 2 {
+			retryAfter, hasRetryAfter := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+			return nil, resp.StatusCode == 429 || resp.StatusCode >= 500, newStatusError(err.Error(), resp.StatusCode, retryAfter, hasRetryAfter)
+		}
+		return nil, resp.StatusCode >= 500, err
 	}
 	if resp.StatusCode/100 != 2 {
 		message, _ := out["error"].(string)
-		return nil, resp.StatusCode == 429 || resp.StatusCode >= 500, fmt.Errorf("POST %s rejected (%d): %s", url, resp.StatusCode, message)
+		retryAfter, hasRetryAfter := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+		return nil, resp.StatusCode == 429 || resp.StatusCode >= 500, newStatusError(fmt.Sprintf("POST %s rejected (%d): %s", url, resp.StatusCode, message), resp.StatusCode, retryAfter, hasRetryAfter)
 	}
 	return out, false, nil
+}
+
+type statusError struct {
+	text          string
+	code          int
+	retryAfter    time.Duration
+	hasRetryAfter bool
+}
+
+func (e *statusError) Error() string { return e.text }
+
+func newStatusError(text string, code int, retryAfter time.Duration, hasRetryAfter bool) error {
+	return &statusError{text: text, code: code, retryAfter: retryAfter, hasRetryAfter: hasRetryAfter}
+}
+
+func (p *Poster) verifierBackoff(attempt int) time.Duration {
+	base, maxWait := p.verifierBackoffBase, p.verifierBackoffMax
+	if base <= 0 {
+		base = defaultVerifierBackoffBase
+	}
+	if maxWait <= 0 {
+		maxWait = defaultVerifierBackoffMax
+	}
+	for attempt > 0 && base < maxWait {
+		base *= 2
+		attempt--
+	}
+	if base > maxWait {
+		return maxWait
+	}
+	return base
+}
+
+func (p *Poster) verifierWait(attempt int, se *statusError) time.Duration {
+	if !se.hasRetryAfter {
+		return p.verifierBackoff(attempt)
+	}
+	if se.retryAfter < minRetryAfterWait {
+		return minRetryAfterWait
+	}
+	return se.retryAfter
+}
+
+func parseRetryAfter(value string, now time.Time) (time.Duration, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, false
+	}
+	seconds, err := strconv.ParseInt(value, 10, 64)
+	if err != nil && errors.Is(err, strconv.ErrRange) && allDigits(value) {
+		seconds, err = maxRetryAfterSeconds, nil
+	}
+	if err == nil {
+		if seconds < 0 {
+			return 0, false
+		}
+		if seconds > maxRetryAfterSeconds {
+			seconds = maxRetryAfterSeconds
+		}
+		return time.Duration(seconds) * time.Second, true
+	}
+	when, err := http.ParseTime(value)
+	if err != nil {
+		return 0, false
+	}
+	if wait := when.Sub(now); wait > 0 {
+		return wait, true
+	}
+	return 0, true
+}
+
+func allDigits(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, r := range value {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func verifierRetryDeadlineFromEnv() time.Duration {
+	value := strings.TrimSpace(os.Getenv("KNIRV_VERIFIER_RETRY_DEADLINE"))
+	if value == "" {
+		return defaultVerifierRetryDeadline
+	}
+	deadline, err := time.ParseDuration(value)
+	if err != nil || deadline <= 0 {
+		return defaultVerifierRetryDeadline
+	}
+	return deadline
 }
 
 // RegisterChain submits a chain registration to KNIRVORACLE. Tolerates
