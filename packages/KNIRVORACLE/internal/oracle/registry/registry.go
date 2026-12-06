@@ -290,6 +290,25 @@ func (r *Registry) Advance(chainID string, lastHeight uint64, lastCheckHash [32]
 	return nil
 }
 
+// Rewind moves the chain's continuity cursor back to (lastHeight,
+// lastCheckHash) after the checkpoint that followed it was rejected, so the
+// chain can re-post that range (FINDINGS M2). It never moves the cursor
+// forward.
+func (r *Registry) Rewind(chainID string, lastHeight uint64, lastCheckHash [32]byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.chains[chainID]
+	if !ok {
+		return fmt.Errorf("chain %s not registered", chainID)
+	}
+	if lastHeight > c.LastHeight {
+		return fmt.Errorf("rewind of %s to %d would move the cursor forward from %d", chainID, lastHeight, c.LastHeight)
+	}
+	c.LastHeight = lastHeight
+	c.LastCheckHash = lastCheckHash
+	return nil
+}
+
 // SetVerificationKey enrolls a SNARK verification key + preferred proof system
 // for a registered chain. The key lets the Oracle
 // accept groth16/plonk finality records; hashchain-v0 needs no key.

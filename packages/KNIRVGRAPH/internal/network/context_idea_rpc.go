@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 
+	"KNIRVGRAPH/internal/locator"
+
 	"github.com/gorilla/mux"
 	"go.uber.org/zap"
 )
@@ -108,6 +110,9 @@ func (rpc *RPCServer) createIdea(w http.ResponseWriter, r *http.Request) {
 		Description     string                 `json:"description"`
 		FeasibilityData map[string]interface{} `json:"feasibility_data"`
 		SubmittedBy     string                 `json:"submitted_by"`
+		RepoPath        string                 `json:"repo_path"`
+		Visibility      string                 `json:"visibility"`
+		Symbols         []string               `json:"symbols"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid idea node")
@@ -121,16 +126,28 @@ func (rpc *RPCServer) createIdea(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "description is required (at most 4000 characters)")
 		return
 	}
+	owner := strings.TrimSpace(req.SubmittedBy)
+	if owner == "" {
+		writeJSONError(w, http.StatusBadRequest, "submitted_by (the owner cortex) is required")
+		return
+	}
+	if req.Visibility != "" && req.Visibility != locator.IdeaVisibilityPrivate && req.Visibility != locator.IdeaVisibilityPublic {
+		writeJSONError(w, http.StatusBadRequest, "visibility must be private or public")
+		return
+	}
 	feasibility := req.FeasibilityData
 	if feasibility == nil {
 		feasibility = map[string]interface{}{}
 	}
-	if req.SubmittedBy != "" {
-		feasibility["submitted_by"] = req.SubmittedBy
-	}
-	node, err := rpc.nrvSystem.CreateIdeaNode(req.IdeaType, strings.TrimSpace(req.Description), feasibility)
+	feasibility["submitted_by"] = owner
+	node, err := rpc.nrvSystem.CreateIdeaNode(req.IdeaType, strings.TrimSpace(req.Description), feasibility, locator.IdeaOwnership{
+		OwnerCortexID: owner,
+		RepoPath:      req.RepoPath,
+		Visibility:    req.Visibility,
+		Symbols:       req.Symbols,
+	})
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if rpc.logger != nil {
@@ -158,18 +175,35 @@ func (rpc *RPCServer) getContext(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, node)
 }
 
-func (rpc *RPCServer) getAllIdeas(w http.ResponseWriter, _ *http.Request) {
-	if !rpc.requireNRV(w) {
+// callerCortex authenticates an idea read: the internal token, plus the
+// caller's Cortex in X-KNIRV-Cortex-ID. Reads return only that Cortex's ideas,
+// so an anonymous caller is refused and a caller with no Cortex is refused.
+func callerCortex(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if !requireInternalToken(w, r) {
+		return "", false
+	}
+	cortex := strings.TrimSpace(r.Header.Get("X-KNIRV-Cortex-ID"))
+	if cortex == "" {
+		writeJSONError(w, http.StatusBadRequest, "X-KNIRV-Cortex-ID header is required")
+		return "", false
+	}
+	return cortex, true
+}
+
+func (rpc *RPCServer) getAllIdeas(w http.ResponseWriter, r *http.Request) {
+	cortex, ok := callerCortex(w, r)
+	if !ok || !rpc.requireNRV(w) {
 		return
 	}
-	writeJSON(w, http.StatusOK, rpc.nrvSystem.GetAllIdeaNodes())
+	writeJSON(w, http.StatusOK, rpc.nrvSystem.ListIdeaNodesForOwner(cortex))
 }
 
 func (rpc *RPCServer) getIdea(w http.ResponseWriter, r *http.Request) {
-	if !rpc.requireNRV(w) {
+	cortex, ok := callerCortex(w, r)
+	if !ok || !rpc.requireNRV(w) {
 		return
 	}
-	node, ok := rpc.nrvSystem.GetIdeaNode(mux.Vars(r)["id"])
+	node, ok := rpc.nrvSystem.GetIdeaNodeForOwner(cortex, mux.Vars(r)["id"])
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, "idea node not found")
 		return

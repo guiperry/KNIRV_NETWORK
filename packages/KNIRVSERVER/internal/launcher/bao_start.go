@@ -146,6 +146,8 @@ func (app *ServerApp) startOpenBao(ctx context.Context) error {
 		BaoSocketPath: app.bao.Socket(),
 		SocketPath:    filepath.Join(dir, "sockets", "oracle.sock"),
 		DataPath:      filepath.Join(dir, "oracle"),
+		// The Oracle accepts the shared internal token as its operator token.
+		EnvOverrides: oracleEnvOverrides(app.internalAuthToken),
 	}, zap.L(), OraclePromoter{})
 
 	return app.bao.Start(ctx)

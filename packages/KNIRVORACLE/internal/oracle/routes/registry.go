@@ -239,6 +239,8 @@ func standbyRefusal(w http.ResponseWriter, _ *http.Request) {
 func (r *OracleRoutes) internalRouteTable() []routeDef {
 	return []routeDef{
 		{"/oracle/v3/verifiers/register", classMutating, false, r.handleRegisterVerifier},
+		// FINDINGS H3: operator resolution of a recorded authority violation.
+		{"/oracle/v3/authority/resolve", classMutating, false, r.handleResolveAuthorityViolation},
 	}
 }
 

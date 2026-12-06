@@ -66,7 +66,7 @@ func assertNoPrivateContext(t *testing.T, where, body string) {
 // signedCommitWithContext builds a commit envelope whose ErrorRoot covers ctx.
 func signedCommitWithContext(t *testing.T, ctx map[string]interface{}, source interface{}) map[string]interface{} {
 	t.Helper()
-	root, err := errorNodeCommitRoot(errorNodeCommitClaim{ErrorType: "crash", Description: "segfault", Context: ctx, Severity: 1})
+	root, err := errorNodeCommitRoot(errorNodeCommitClaim{ErrorType: "crash", Description: "segfault", Context: ctx, Severity: 1, Visibility: "public"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func signedCommitWithContext(t *testing.T, ctx map[string]interface{}, source in
 		"schema_version": ErrorNodeCommitSchema, "error_type": "crash", "description": "segfault",
 		"project_id": "proj-42", "session_id": "sess_7",
 		"context": ctx, "severity": 1, "error_root": root,
-		"signer_id": "cli", "signing_key_id": "cli", "signature": root,
+		"visibility": "public", "signer_id": "cli", "signing_key_id": "cli", "signature": root,
 	}
 	if source != nil {
 		commit["source_ref"] = source

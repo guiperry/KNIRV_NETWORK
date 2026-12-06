@@ -331,7 +331,8 @@ func TestSkillMiner_PlaceholderFailsClosed(t *testing.T) {
 	}
 
 	before := db.keys()
-	proposal := &MiningProposal{ErrorNodeID: "err_q158", MinerAddress: "miner_q158", LoRAAdapter: &types.LoRAAdapterPointer{AdapterID: "ad_q158", Rank: 8, Alpha: 0.5}, ProposedSkillID: "skill_q158"}
+	// Status Proposed: ValidateSkillProposal now refuses any other state (FINDINGS M8).
+	proposal := &MiningProposal{ErrorNodeID: "err_q158", MinerAddress: "miner_q158", LoRAAdapter: &types.LoRAAdapterPointer{AdapterID: "ad_q158", Rank: 8, Alpha: 0.5}, ProposedSkillID: "skill_q158", Status: MiningStatusProposed}
 	skill, err := sm.ValidateSkillProposal(proposal)
 	if err == nil || skill != nil {
 		t.Fatalf("expected skill proposal refusal, got skill=%v err=%v", skill, err)

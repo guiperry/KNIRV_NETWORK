@@ -213,6 +213,7 @@ pub fn local_operation(operation: &str, payload: &Value) -> Option<Result<Value,
         ),
         "signing.sign_message_envelope" => sign_message_envelope(&payload),
         "signing.verify_message" => verify_message(&payload),
+        "signing.verify_message_at_issue" => verify_message_at_issue(&payload),
         "address.encode" => encode_address(&payload),
         "address.decode" => decode_address(&payload),
         "relay.marshal" => marshal_value::<signing::RelayEnvelope>(
@@ -746,6 +747,20 @@ fn verify_message(payload: &Value) -> Result<Value, BindingError> {
         required_string(payload, "chain_id")?,
         required_string(payload, "nonce")?,
         now,
+    )
+    .map(|_| json!({"valid":true}))
+    .map_err(BindingError::from_sdk)
+}
+fn verify_message_at_issue(payload: &Value) -> Result<Value, BindingError> {
+    let signed = payload
+        .get("signed")
+        .ok_or_else(|| BindingError::invalid("signed is required"))?;
+    signing::verify_message_at_issue(
+        &payload_as(signed)?,
+        required_string(payload, "domain")?,
+        required_string(payload, "purpose")?,
+        required_string(payload, "chain_id")?,
+        required_string(payload, "nonce")?,
     )
     .map(|_| json!({"valid":true}))
     .map_err(BindingError::from_sdk)

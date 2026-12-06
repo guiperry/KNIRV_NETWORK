@@ -264,6 +264,7 @@ export declare function marshalMessageEnvelope(envelope: MessageEnvelope): Uint8
 export declare function signMessageEnvelope(privateKey: Uint8Array, envelope: MessageEnvelope): Promise<SignedMessageEnvelope>;
 export declare function parseMessageEnvelope(data: Uint8Array): ParsedMessageEnvelope;
 export declare function verifyMessage(signed: SignedMessageEnvelope, expectedDomain: string, expectedPurpose: string, expectedChainId: string, expectedNonce: string, now: Date): Promise<void>;
+export declare function verifyMessageAtIssue(signed: SignedMessageEnvelope, expectedDomain: string, expectedPurpose: string, expectedChainId: string, expectedNonce: string): Promise<void>;
 export declare function verifyMessagePayload(signed: SignedMessageEnvelope, expectedDomain: string, expectedPurpose: string, expectedChainId: string, expectedPayload: Uint8Array, now: Date): Promise<void>;
 /** Signs a root-tx-chain registry record (secp256k1 via the Rust core). */
 export declare function signRegistryRecord(privateKey: Uint8Array, chainId: string, record: RegistryRecord, issuedAtUnix: number): Promise<SignedMessageEnvelope>;

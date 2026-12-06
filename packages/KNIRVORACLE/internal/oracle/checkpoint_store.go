@@ -66,7 +66,7 @@ func LoadCheckpointState(dataDir string) (*checkpointState, error) {
 		}
 		for _, r := range recs {
 			if r != nil {
-				cs.records[recordKey(r.Checkpoint.ChainID, r.Checkpoint.StartHeight)] = r
+				cs.records[recordKeyFor(r)] = r
 			}
 		}
 	} else if !os.IsNotExist(err) {
@@ -89,6 +89,21 @@ func LoadCheckpointState(dataDir string) (*checkpointState, error) {
 
 func recordKey(chainID string, startHeight uint64) string {
 	return fmt.Sprintf("%s/%d", chainID, startHeight)
+}
+
+// rollupRecordKey is the separate keyspace for projected legacy rollups, so a
+// projection can never overwrite a signed checkpoint record (FINDINGS H2).
+func rollupRecordKey(chainID string, startHeight uint64) string {
+	return "rollup|" + recordKey(chainID, startHeight)
+}
+
+// recordKeyFor returns the map key of a checkpoint record: projected rollups
+// (Source != "") live in their own keyspace.
+func recordKeyFor(r *types.CheckpointRecord) string {
+	if r.Source != "" {
+		return rollupRecordKey(r.Checkpoint.ChainID, r.Checkpoint.StartHeight)
+	}
+	return recordKey(r.Checkpoint.ChainID, r.Checkpoint.StartHeight)
 }
 
 // isBondedAuthorityEnrollment reports whether this is a D14 authority/boot-node
@@ -303,6 +318,12 @@ func (o *Oracle) SubmitCheckpoint(cp *types.Checkpoint) (*types.CheckpointRecord
 	if err := o.checkpoint.registry.VerifyCheckpointQuorum(cp); err != nil {
 		return nil, err
 	}
+	// Only a REJECTED record may be replaced (the chain re-posting a range after
+	// a window miss rewound its cursor). A provisional or final record is never
+	// overwritten (FINDINGS H2/M2).
+	if have, ok := o.checkpoint.records[recordKey(cp.ChainID, cp.StartHeight)]; ok && have.Status != types.CheckpointRejected {
+		return nil, fmt.Errorf("checkpoint %s/%d already recorded (%s)", cp.ChainID, cp.StartHeight, have.Status)
+	}
 
 	// Build the stable leaf payload: canonical checkpoint body (no signatures).
 	leafData, err := json.Marshal(cp.CanonicalBytes())
@@ -379,6 +400,16 @@ func (o *Oracle) ProjectRollup(rec *types.RollupRecord) (*types.CheckpointRecord
 		copy(root[:], b)
 	}
 
+	// Projections live in their own keyspace (FINDINGS H2). Re-projecting the
+	// same rollup is idempotent; a different rollup for the same start is a
+	// conflict and is refused rather than overwriting the earlier projection.
+	if have, ok := o.checkpoint.records[rollupRecordKey(rec.ChainID, rec.StartHeight)]; ok {
+		if have.Source == "rollup:"+rec.ID {
+			return have, nil
+		}
+		return nil, fmt.Errorf("rollup projection %s/%d already recorded from %q", rec.ChainID, rec.StartHeight, have.Source)
+	}
+
 	cp := &types.Checkpoint{
 		SchemaVersion: "knirv.checkpoint.v1.rollup",
 		ChainID:       rec.ChainID,
@@ -405,7 +436,7 @@ func (o *Oracle) ProjectRollup(rec *types.RollupRecord) (*types.CheckpointRecord
 		Source:      "rollup:" + rec.ID,
 	}
 
-	o.checkpoint.records[recordKey(cp.ChainID, cp.StartHeight)] = record
+	o.checkpoint.records[recordKeyFor(record)] = record
 
 	if err := o.persistCheckpointLocked(); err != nil {
 		return nil, err

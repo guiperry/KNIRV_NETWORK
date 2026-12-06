@@ -19,6 +19,9 @@ import (
 // ErrNoModel means the trainer has not promoted a model yet.
 var ErrNoModel = errors.New("no HEAD model has been promoted")
 
+// ErrNoPreviousAdapter means there is no SetAdapter call to roll back.
+var ErrNoPreviousAdapter = errors.New("no previous adapter to restore")
+
 var versionRE = regexp.MustCompile(`^v[0-9]+-[0-9a-f]{8}$`)
 
 // Manifest is what clients fetch before downloading weights.
@@ -50,9 +53,14 @@ type Service struct {
 	info        Info
 	adapter     json.RawMessage
 	adapterHash string
-	loads       int // successful (re)loads of the live model; a cache hit does not increment
-	hashes      map[string]string
-	hashSize    map[string]int64
+	// prevAdapter is what was serving before the most recent SetAdapter call. It
+	// is the single-level rollback target (see RestorePreviousAdapter).
+	prevAdapter     json.RawMessage
+	prevAdapterHash string
+	hasPrev         bool
+	loads           int // successful (re)loads of the live model; a cache hit does not increment
+	hashes          map[string]string
+	hashSize        map[string]int64
 }
 
 func NewService(dir string) *Service {
@@ -85,8 +93,26 @@ func (s *Service) SetAdapter(adapter []byte) error {
 		hash = hex.EncodeToString(sum[:])
 	}
 	s.mu.Lock()
+	s.prevAdapter, s.prevAdapterHash, s.hasPrev = s.adapter, s.adapterHash, true
 	s.adapter, s.adapterHash = raw, hash
 	s.mu.Unlock()
+	return nil
+}
+
+// RestorePreviousAdapter rolls back the most recent SetAdapter call: the adapter
+// that was serving before it is reinstalled (nil means no adapter). The next
+// request uses it; merged weights are cached by adapter hash, so a restore to a
+// previously-served adapter is a cache hit. Rollback is single-level: after a
+// restore there is nothing further to undo, and a second call returns
+// ErrNoPreviousAdapter until the next SetAdapter.
+func (s *Service) RestorePreviousAdapter() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.hasPrev {
+		return ErrNoPreviousAdapter
+	}
+	s.adapter, s.adapterHash = s.prevAdapter, s.prevAdapterHash
+	s.prevAdapter, s.prevAdapterHash, s.hasPrev = nil, "", false
 	return nil
 }
 

@@ -153,10 +153,15 @@ func NewHEARTServiceWithConfig(cfg *HEARTConfig) (*HEARTService, error) {
 	}
 
 	var engine *hands.Engine
-	// Do not allocate an untrained default engine as a fallback: its default
-	// vocabulary and 768-dimensional weights can exhaust a normal server.
-	// A configured checkpoint is an explicit opt-in to that legacy path.
-	if semanticMemory == nil && cfg.ModelCheckpointPath != "" {
+	// Semantic memory still comes first. A shared HANDS GPT engine
+	// (KNIRV_HEART_BACKEND=hands) is used as it is: the daemon builds it once and
+	// HANDS serves the same instance.
+	if semanticMemory == nil && cfg.GorgoniteEngine != nil {
+		engine = cfg.GorgoniteEngine
+	} else if semanticMemory == nil && cfg.ModelCheckpointPath != "" {
+		// Do not allocate an untrained default engine as a fallback: its default
+		// vocabulary and 768-dimensional weights can exhaust a normal server.
+		// A configured checkpoint is an explicit opt-in to that legacy path.
 		engine = hands.NewEngine(&cfg.Gorgonite, "")
 		if err := engine.Load(cfg.ModelCheckpointPath); err != nil {
 			log.Printf("no trained checkpoint at %s (%v); starting from random init", cfg.ModelCheckpointPath, err)

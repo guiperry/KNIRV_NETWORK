@@ -242,6 +242,33 @@ message CapabilityMetadata {
   map<string, string> schema = 4;
   repeated string location_hints = 5;
   optional uint64 gas_fee_nrn = 6;
+  // F4 grant IDs that list this capability. Additive metadata only: nothing
+  // enforces or checks grants yet.
+  repeated string grant_ids = 7;
+}
+
+// F4 grant object: what a Stem may touch, spend and read. Additive; no
+// enforcement is defined by this message.
+message CapabilityGrant {
+  string grant_id = 1;
+  string cortex_id = 2;
+  string stem_id = 3;
+  GrantScope scopes = 4;
+  // Capability IDs the grant lists (spec F4, lines 477 and 508). Not the spending cap.
+  repeated string capability_ids = 5;
+  // Unix seconds after which the grant no longer applies.
+  uint64 expires_at = 6;
+  // Owner signature over the canonical grant encoding (algorithm defined by the SDK).
+  bytes owner_signature = 7;
+  // Spending cap in NRN for this grant (spec §6.1, line 157; line 195). Separate
+  // from capability_ids. Enforcement is not defined by this message.
+  optional uint64 spending_cap_nrn = 8;
+}
+
+// Scopes of an F4 grant: resource pointers (knirv:// URIs) and record types.
+message GrantScope {
+  repeated string resource_pointers = 1;
+  repeated string record_types = 2;
 }
 
 message CapabilityInvocationRequest {

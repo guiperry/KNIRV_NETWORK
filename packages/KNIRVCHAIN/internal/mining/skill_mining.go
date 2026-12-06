@@ -193,17 +193,36 @@ func (sm *SkillMiner) createMiningProposalTransaction(proposal *MiningProposal) 
 }
 
 // ValidateSkillProposal validates a skill proposal using KNIRVSERVER DVE
+//
+// Lifecycle guard (tla/FINDINGS.md M8): only a proposal in the Proposed state
+// is validated, and only while its error node is still eligible for mining
+// (raw status Open or InProgress). A validated, rejected or in-flight proposal,
+// or one whose error was resolved meanwhile, is refused without side effects.
 func (sm *SkillMiner) ValidateSkillProposal(proposal *MiningProposal) (*types.SkillNode, error) {
 	startTime := time.Now()
 
-	// Update proposal status
-	proposal.Status = MiningStatusValidating
+	if proposal == nil {
+		return nil, fmt.Errorf("mining proposal is required")
+	}
+	if proposal.Status != MiningStatusProposed {
+		return nil, fmt.Errorf("mining proposal is %q, not %q", proposal.Status, MiningStatusProposed)
+	}
 
 	// Get the error node
 	errorNode, err := sm.nodeStore.GetErrorNode(proposal.ErrorNodeID)
 	if err != nil {
 		return nil, fmt.Errorf("error node not found: %w", err)
 	}
+	rawStatus, err := sm.nodeStore.ErrorNodeRawStatus(proposal.ErrorNodeID)
+	if err != nil {
+		return nil, fmt.Errorf("error node not found: %w", err)
+	}
+	if !graph.RawErrorNodeStatusEligible(rawStatus) {
+		return nil, fmt.Errorf("error node is no longer available for mining (status: %s)", rawStatus)
+	}
+
+	// Update proposal status
+	proposal.Status = MiningStatusValidating
 
 	// Call KNIRVSERVER DVE for validation
 	validationResult, err := sm.validateWithKNIRVNEXUS(errorNode, proposal.LoRAAdapter)
@@ -384,11 +403,15 @@ func (sm *SkillMiner) ConfirmSkillNode(skillNodeID string) error {
 		return fmt.Errorf("failed to submit confirmation transaction: %w", err)
 	}
 
-	// Update error node status if this is the first confirmed skill
+	// Resolve the error node on the first confirmation. The decision reads the
+	// error node's own status instead of counting skills (len(skills)==1 raced
+	// with concurrent confirmations, FINDINGS M8): an eligible (Open or
+	// InProgress) node becomes Resolved; any other status is left alone, so a
+	// repeated or concurrent confirmation is idempotent.
 	errorNode, err := sm.nodeStore.GetErrorNode(skillNode.ErrorNodeID)
 	if err == nil {
-		skills, _ := sm.graphQueries.GetSkillsForError(skillNode.ErrorNodeID)
-		if len(skills) == 1 { // This is the first skill
+		rawStatus, rawErr := sm.nodeStore.ErrorNodeRawStatus(skillNode.ErrorNodeID)
+		if rawErr == nil && graph.RawErrorNodeStatusEligible(rawStatus) {
 			errorNode.Status = graph.ErrorNodeStatusResolved
 			if err := sm.nodeStore.StoreErrorNode(errorNode); err != nil {
 				log.Printf("Warning: failed to store resolved error node %s: %v", errorNode.GetId(), err)

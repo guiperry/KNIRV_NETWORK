@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/guiperry/knirv-sdk-go/authority"
+	"github.com/knirvcorp/knirvoracle/internal/oracle"
 	"github.com/knirvcorp/knirvoracle/internal/oracle/registry"
 )
 
@@ -89,13 +90,37 @@ func decodeAuthorityRecord(w wireAuthorityRecord) (*authority.Record, error) {
 	return rec, nil
 }
 
-// requireOperatorToken checks the explicitly configured operator token, the same
-// one verifier registration uses. Both routes can change what the Oracle holds
-// against an operator, so they share one gate (AUTHORITY_SPEC section 10, D14).
+// operatorTokenEnvs are the variables whose values are accepted as the operator
+// token, in order. KNIRV_INTERNAL_AUTH_TOKEN is the shared internal token the
+// KNIRVSERVER launcher generates at startup and passes to its children, so no
+// manual setup is needed. KNIRV_VERIFIER_REGISTRATION_TOKEN remains an optional
+// extra accepted value for existing deployments and scripts.
+var operatorTokenEnvs = []string{"KNIRV_INTERNAL_AUTH_TOKEN", "KNIRV_VERIFIER_REGISTRATION_TOKEN"}
+
+// operatorTokenMatches reports whether supplied equals any configured, non-empty
+// operator token. Every configured token is compared in constant time (no early
+// exit). With none configured it is false, so the callers fail closed.
+func operatorTokenMatches(supplied string) bool {
+	ok := 0
+	for _, env := range operatorTokenEnvs {
+		token := strings.TrimSpace(os.Getenv(env))
+		if token == "" {
+			continue
+		}
+		ok |= subtle.ConstantTimeCompare([]byte(supplied), []byte(token))
+	}
+	return ok == 1
+}
+
+// requireOperatorToken checks the operator token: the launcher-generated
+// KNIRV_INTERNAL_AUTH_TOKEN, or the optional KNIRV_VERIFIER_REGISTRATION_TOKEN
+// (Authorization: Bearer). Verifier registration, authority report, violation
+// resolution, and replica-divergence clear share this gate, because each can
+// change what the Oracle holds against an operator (AUTHORITY_SPEC section 10,
+// D14). No token configured, or a wrong one: 403.
 func requireOperatorToken(w http.ResponseWriter, req *http.Request) bool {
-	token := strings.TrimSpace(os.Getenv("KNIRV_VERIFIER_REGISTRATION_TOKEN"))
-	supplied := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
-	if token == "" || subtle.ConstantTimeCompare([]byte(supplied), []byte(token)) != 1 {
+	supplied := strings.TrimSpace(strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
+	if !operatorTokenMatches(supplied) {
 		respondJSON(w, http.StatusForbidden, map[string]interface{}{"error": "requires the explicitly configured operator token"})
 		return false
 	}
@@ -164,4 +189,38 @@ func (r *OracleRoutes) enrollAuthorityOperator(id string, pub []byte, kind strin
 		scopes = []string{id} // conservative: own address only
 	}
 	return r.oracle.SetAuthorityOperator(registry.OperatorEntry{Address: id, Kind: kind, LongTermPub: pub, Scopes: scopes})
+}
+
+// handleResolveAuthorityViolation marks a recorded authority violation resolved
+// (FINDINGS H3). It is internal-only (unix socket) and requires the same
+// operator token as authority/report and verifiers/register
+// (requireOperatorToken). With the token unset the route refuses everything.
+// Body: {"key","resolved_by","reason"}.
+func (r *OracleRoutes) handleResolveAuthorityViolation(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireOperatorToken(w, req) {
+		return
+	}
+	if r.oracle.Mode() != oracle.ModeActive {
+		standbyRefusal(w, req)
+		return
+	}
+	var body struct {
+		Key        string `json:"key"`
+		ResolvedBy string `json:"resolved_by"`
+		Reason     string `json:"reason"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		http.Error(w, fmt.Sprintf("Invalid request: %v", err), http.StatusBadRequest)
+		return
+	}
+	v, err := r.oracle.ResolveAuthorityViolation(body.Key, body.ResolvedBy, body.Reason)
+	if err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	respondJSON(w, http.StatusOK, map[string]interface{}{"violation": v})
 }

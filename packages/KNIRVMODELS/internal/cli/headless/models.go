@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	sdk "github.com/guiperry/knirv-sdk-go/models"
@@ -54,8 +55,19 @@ func (s *Server) registerModels() {
 		wcancel()
 	}()
 	go hasher.StartWitnessing(wctx)
+	// One HANDS GPT engine when KNIRV_HEART_BACKEND is hands or gpt and HANDS is
+	// enabled: built once on first use by HEART or HANDS and shared (spec §3.3).
+	// Nil keeps HEART's own path, so no engine is built when HANDS is off.
+	shared := newSharedHandsForDaemon(func() (*handspkg.Engine, error) {
+		return loadHandsGPT(models.HandsDir(), handsEngineConfig())
+	})
 	heart := models.NewHeart(func() (*transformer.HEARTService, error) {
 		cfg := heartConfigFromEnv()
+		// If the shared HANDS engine cannot be built HEART keeps its own path,
+		// as it does for the HASHER engine below.
+		if err := applyHeartHandsShare(cfg, shared); err != nil {
+			log.Printf("HEART: %v; building its own", err)
+		}
 		// Share the engine the HASHER model serves; if it cannot be built HEART
 		// builds its own, as it always has.
 		if e, err := hasher.Engine(); err == nil {
@@ -69,7 +81,17 @@ func (s *Server) registerModels() {
 
 	if models.HandsEnabled() {
 		fin := transformer.NewWASMFinisher(heartConfigFromEnv())
-		if h := s.buildHands(reg, hasher, fin); h != nil {
+		var handsBuild func() (models.Generator, error)
+		if shared != nil {
+			handsBuild = func() (models.Generator, error) {
+				eng, err := shared.get()
+				if err != nil {
+					return nil, err
+				}
+				return eng, nil
+			}
+		}
+		if h := s.buildHandsWith(reg, hasher, fin, handsBuild); h != nil {
 			reg.Register(h)
 		}
 	} else {
@@ -135,6 +157,16 @@ func (s *Server) buildHandsWith(reg *models.Registry, hasher *models.Hasher, fin
 // return 503 (no training runs are triggered here). A corrupt checkpoint is a
 // load error, not a silent fallback.
 func loadHandsEngine(dir string, cfg *gpt.Config) (models.Generator, error) {
+	eng, err := loadHandsGPT(dir, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return eng, nil
+}
+
+// loadHandsGPT is loadHandsEngine returning the concrete engine, so the same
+// instance can be shared with HEART.
+func loadHandsGPT(dir string, cfg *gpt.Config) (*handspkg.Engine, error) {
 	eng := handspkg.NewEngine(cfg, "")
 	if dir == "" {
 		return eng, nil
@@ -147,6 +179,58 @@ func loadHandsEngine(dir string, cfg *gpt.Config) (models.Generator, error) {
 		return nil, fmt.Errorf("load HANDS checkpoint %s: %w", cp, lerr)
 	}
 	return eng, nil
+}
+
+// handsShared is the one HANDS GPT engine that HANDS and HEART share when
+// KNIRV_HEART_BACKEND is hands or gpt. The first caller builds it and both get
+// the same pointer. A failed build is not cached: the next caller retries.
+type handsShared struct {
+	mu    sync.Mutex
+	eng   *handspkg.Engine
+	build func() (*handspkg.Engine, error)
+}
+
+func newHandsShared(build func() (*handspkg.Engine, error)) *handsShared {
+	return &handsShared{build: build}
+}
+
+// newSharedHandsForDaemon returns the shared HANDS holder only when KNIRV_HEART_BACKEND
+// is hands or gpt AND HANDS is enabled. Otherwise it returns nil, so HEART keeps
+// its own path and no HANDS engine is built.
+func newSharedHandsForDaemon(build func() (*handspkg.Engine, error)) *handsShared {
+	if !models.HeartBackendIsHands() || !models.HandsEnabled() {
+		return nil
+	}
+	return newHandsShared(build)
+}
+
+func (h *handsShared) get() (*handspkg.Engine, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.eng != nil {
+		return h.eng, nil
+	}
+	eng, err := h.build()
+	if err != nil {
+		return nil, err
+	}
+	h.eng = eng
+	return eng, nil
+}
+
+// applyHeartHandsShare points HEART's config at the shared HANDS engine. A nil
+// holder (the alias is unset) leaves the config alone, so HEART builds its own
+// path exactly as before.
+func applyHeartHandsShare(cfg *transformer.HEARTConfig, shared *handsShared) error {
+	if shared == nil {
+		return nil
+	}
+	eng, err := shared.get()
+	if err != nil {
+		return fmt.Errorf("shared HANDS engine: %w", err)
+	}
+	cfg.GorgoniteEngine = eng
+	return nil
 }
 
 // heartConfigFromEnv is the daemon's equivalent of cmd/heart's flags.
@@ -192,7 +276,11 @@ func (s *Server) enableQwen(reg *models.Registry, heart *models.Heart, hasher *m
 	// backend (spec §3.3): both keep the local Gorgonite/HANDS model and skip the
 	// Qwen wrapper. Only the default (qwen) path enables Qwen.
 	if models.HeartBackendIsHands() {
-		log.Printf("HEART stays on the Gorgonite/HANDS GPT backend (KNIRV_HEART_BACKEND=%s)", models.HeartBackend())
+		if models.HandsEnabled() {
+			log.Printf("HEART shares the HANDS GPT engine with HANDS, one copy in memory (KNIRV_HEART_BACKEND=%s)", models.HeartBackend())
+		} else {
+			log.Printf("HEART stays on the Gorgonite/HANDS GPT backend (KNIRV_HEART_BACKEND=%s)", models.HeartBackend())
+		}
 		return
 	}
 	sock := llamaSocketPath()

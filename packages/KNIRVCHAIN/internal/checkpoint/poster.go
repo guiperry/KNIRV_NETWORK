@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -137,30 +139,108 @@ func (p *Poster) SubmitStatusOf(cp *Checkpoint) (SubmitStatus, error) {
 	return SubmitStatus(b), nil
 }
 
+// oracleTarget is one Oracle transport (unix socket, gateway, failover, local).
+type oracleTarget struct {
+	base   string
+	client *http.Client
+}
+
+// oracleTargets lists the Oracle transports in the §1.4 tier order.
+func (p *Poster) oracleTargets() []oracleTarget {
+	targets := make([]oracleTarget, 0, 4)
+	if p.oracleUnixClient != nil {
+		targets = append(targets, oracleTarget{base: "http://oracle", client: p.oracleUnixClient})
+	}
+	targets = append(targets, oracleTarget{base: p.baseURL, client: p.httpClient})
+	if p.failoverURL != "" && p.failoverURL != p.baseURL {
+		targets = append(targets, oracleTarget{base: p.failoverURL, client: p.httpClient})
+	}
+	if DefaultOracleLocalURL != p.baseURL && DefaultOracleLocalURL != p.failoverURL {
+		targets = append(targets, oracleTarget{base: DefaultOracleLocalURL, client: p.httpClient})
+	}
+	return targets
+}
+
+// getJSON sends a GET to path on the first Oracle transport that answers 2xx
+// and decodes the JSON body into out.
+func (p *Poster) getJSON(ctx context.Context, path string, out interface{}) error {
+	var lastErr error
+	for _, target := range p.oracleTargets() {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.base+path, nil)
+		if err != nil {
+			return err
+		}
+		if p.token != "" {
+			req.Header.Set("Authorization", "Bearer "+p.token)
+		}
+		resp, err := target.client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		resp.Body.Close()
+		if readErr != nil {
+			lastErr = readErr
+			continue
+		}
+		if resp.StatusCode/100 != 2 {
+			lastErr = fmt.Errorf("GET %s: status %d", target.base+path, resp.StatusCode)
+			continue
+		}
+		return json.Unmarshal(body, out)
+	}
+	return fmt.Errorf("all Oracle transports failed: %w", lastErr)
+}
+
+// OracleCheckpointRecord is the subset of the Oracle's checkpoint record that
+// the runtime needs to reconcile (GET /oracle/v3/checkpoints/<chain>).
+type OracleCheckpointRecord struct {
+	Checkpoint struct {
+		StartHeight uint64   `json:"start_height"`
+		EndHeight   uint64   `json:"end_height"`
+		Root        [32]byte `json:"root"`
+	} `json:"checkpoint"`
+	MMRPosition uint64   `json:"mmr_position"`
+	LeafHash    [32]byte `json:"leaf_hash"`
+	Status      string   `json:"status"`
+	Source      string   `json:"source,omitempty"`
+}
+
+// OracleChainCursor is the Oracle's continuity cursor for a chain
+// (GET /oracle/v3/registry/<chain>).
+type OracleChainCursor struct {
+	LastHeight    uint64   `json:"last_height"`
+	LastCheckHash [32]byte `json:"last_check_hash"`
+}
+
+// OracleCheckpoints lists the Oracle's records for a chain.
+func (p *Poster) OracleCheckpoints(ctx context.Context, chainID string) ([]OracleCheckpointRecord, error) {
+	var out struct {
+		Checkpoints []OracleCheckpointRecord `json:"checkpoints"`
+	}
+	if err := p.getJSON(ctx, "/oracle/v3/checkpoints/"+url.PathEscape(chainID), &out); err != nil {
+		return nil, err
+	}
+	return out.Checkpoints, nil
+}
+
+// OracleCursor reads the Oracle's continuity cursor for a chain.
+func (p *Poster) OracleCursor(ctx context.Context, chainID string) (OracleChainCursor, error) {
+	var out OracleChainCursor
+	err := p.getJSON(ctx, "/oracle/v3/registry/"+url.PathEscape(chainID), &out)
+	return out, err
+}
+
 // postJSON sends a JSON POST to path and decodes a JSON response.
 func (p *Poster) postJSON(ctx context.Context, path string, body interface{}) (map[string]interface{}, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
-	type target struct {
-		base   string
-		client *http.Client
-	}
-	targets := make([]target, 0, 3)
-	if p.oracleUnixClient != nil {
-		targets = append(targets, target{base: "http://oracle", client: p.oracleUnixClient})
-	}
-	targets = append(targets, target{base: p.baseURL, client: p.httpClient})
-	if p.failoverURL != "" && p.failoverURL != p.baseURL {
-		targets = append(targets, target{base: p.failoverURL, client: p.httpClient})
-	}
-	if DefaultOracleLocalURL != p.baseURL && DefaultOracleLocalURL != p.failoverURL {
-		targets = append(targets, target{base: DefaultOracleLocalURL, client: p.httpClient})
-	}
 	var lastErr error
 	for attempt := 0; attempt < p.retries; attempt++ {
-		for _, target := range targets {
+		for _, target := range p.oracleTargets() {
 			out, retry, err := p.doPost(ctx, target.client, target.base+path, payload)
 			if err == nil {
 				return out, nil

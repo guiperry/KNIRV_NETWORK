@@ -22,30 +22,34 @@ type EmbeddingProvider interface {
 
 // LocatorSystem manages Resolution Locators
 type LocatorSystem struct {
-	localPeerID     string
-	vectors         map[string]*ResolutionLocator
-	errorNodes      map[string]*ErrorNode
-	errorStore      ErrorNodeKV                  // nil: error nodes are memory-only
-	errorDedup      map[string]*errorDedupRecord // per-node originator and sightings (D5a)
-	nearMatch       NearMatchFunc                // nil until the DRQ similarity config exists
-	skillNodes      map[string]*SkillNode
-	contextNodes    map[string]*ContextNode
-	ideaNodes       map[string]*IdeaNode
-	capabilityNodes map[string]*CapabilityNode
-	propertyNodes   map[string]*PropertyNode
-	vectorsMutex    sync.RWMutex
-	errorsMutex     sync.RWMutex
-	skillsMutex     sync.RWMutex
-	contextMutex    sync.RWMutex
-	ideaMutex       sync.RWMutex
-	capabilityMutex sync.RWMutex
-	propertyMutex   sync.RWMutex
-	updateChannel   chan LocatorUpdate
-	config          *LocatorConfig
-	embedding       EmbeddingProvider
-	ctx             context.Context
-	cancel          context.CancelFunc
-	stopOnce        sync.Once
+	localPeerID        string
+	vectors            map[string]*ResolutionLocator
+	errorNodes         map[string]*ErrorNode
+	errorStore         ErrorNodeKV                       // nil: error nodes are memory-only
+	errorDedup         map[string]*errorDedupRecord      // per-node originator and sightings (D5a)
+	nearMatch          NearMatchFunc                     // nil until the DRQ similarity config exists
+	errorVisibility    map[string]*ErrorVisibilityRecord // per-node visibility sidecars (15.1)
+	visibilityVerifier VisibilityVerifier                // nil: visibility changes fail closed
+	skillNodes         map[string]*SkillNode
+	contextNodes       map[string]*ContextNode
+	ideaNodes          map[string]*IdeaNode
+	ideaVectors        map[string][]float64 // Story 4B: description embedding per private idea ID
+	ideaRefusals       int                  // Story 4B: candidates refused at the owner gate
+	capabilityNodes    map[string]*CapabilityNode
+	propertyNodes      map[string]*PropertyNode
+	vectorsMutex       sync.RWMutex
+	errorsMutex        sync.RWMutex
+	skillsMutex        sync.RWMutex
+	contextMutex       sync.RWMutex
+	ideaMutex          sync.RWMutex
+	capabilityMutex    sync.RWMutex
+	propertyMutex      sync.RWMutex
+	updateChannel      chan LocatorUpdate
+	config             *LocatorConfig
+	embedding          EmbeddingProvider
+	ctx                context.Context
+	cancel             context.CancelFunc
+	stopOnce           sync.Once
 }
 
 // NewLocatorSystem creates a new NRV system instance
@@ -62,6 +66,7 @@ func NewLocatorSystem(peerID string, config *LocatorConfig) *LocatorSystem {
 		errorNodes:      make(map[string]*ErrorNode),
 		skillNodes:      make(map[string]*SkillNode),
 		contextNodes:    make(map[string]*ContextNode),
+		ideaVectors:     make(map[string][]float64),
 		ideaNodes:       make(map[string]*IdeaNode),
 		capabilityNodes: make(map[string]*CapabilityNode),
 		propertyNodes:   make(map[string]*PropertyNode),
@@ -349,8 +354,17 @@ func (nrv *LocatorSystem) CreateContextNode(contextType, description string, sch
 }
 
 // CreateIdeaNode creates a new idea node (collaborative → property)
-func (nrv *LocatorSystem) CreateIdeaNode(ideaType, description string, feasibilityData map[string]interface{}) (*IdeaNode, error) {
-	ideaID := nrv.generateIdeaID(ideaType, description)
+func (nrv *LocatorSystem) CreateIdeaNode(ideaType, description string, feasibilityData map[string]interface{}, owner IdeaOwnership) (*IdeaNode, error) {
+	return nrv.createIdeaNodeWithID(nrv.generateIdeaID(ideaType, description), ideaType, description, feasibilityData, owner)
+}
+
+// createIdeaNodeWithID stores a new idea under ideaID. It refuses an ID that is
+// already in use, so a record (including another owner's) is never overwritten.
+// Idea-to-idea links are built only against the same owner's ideas.
+func (nrv *LocatorSystem) createIdeaNodeWithID(ideaID, ideaType, description string, feasibilityData map[string]interface{}, owner IdeaOwnership) (*IdeaNode, error) {
+	if err := owner.validate(); err != nil {
+		return nil, err
+	}
 
 	ideaNode := &IdeaNode{
 		ID:              ideaID,
@@ -361,10 +375,39 @@ func (nrv *LocatorSystem) CreateIdeaNode(ideaType, description string, feasibili
 		Stakes:          make(map[string]float64),
 		Timestamp:       time.Now(),
 		Status:          "pending",
+		OwnerCortexID:   owner.OwnerCortexID,
+		RepoPath:        owner.RepoPath,
+		Visibility:      owner.Visibility,
+		Symbols:         append([]string(nil), owner.Symbols...),
 	}
 
-	// Store idea node
+	// Embed outside the lock: providers can be slow. Nil vectors mean semantic matching is off.
+	descVec, err := nrv.embedIdeaText(description)
+	if err != nil {
+		return nil, err
+	}
+	pathVec, err := nrv.embedIdeaText(ideaNode.RepoPath)
+	if err != nil {
+		return nil, err
+	}
+
+	// Store idea node. Refuse an existing ID; match only against the same owner's private ideas.
 	nrv.ideaMutex.Lock()
+	if _, exists := nrv.ideaNodes[ideaID]; exists {
+		nrv.ideaMutex.Unlock()
+		return nil, fmt.Errorf("idea %s already exists", ideaID)
+	}
+	if descVec != nil && ideaNode.Visibility == IdeaVisibilityPrivate {
+		links, projects, refused, err := nrv.semanticMatchLocked(ideaNode, descVec, pathVec)
+		if err != nil {
+			nrv.ideaMutex.Unlock()
+			return nil, err
+		}
+		ideaNode.SimilarIdeaIDs = links
+		ideaNode.ProjectLinks = projects
+		nrv.ideaRefusals += refused
+		nrv.ideaVectors[ideaID] = descVec
+	}
 	nrv.ideaNodes[ideaID] = ideaNode
 	nrv.ideaMutex.Unlock()
 
@@ -378,7 +421,7 @@ func (nrv *LocatorSystem) CreateIdeaNode(ideaType, description string, feasibili
 		"transformation": "idea_to_property",
 	}
 
-	_, err := nrv.CreateVector(ideaID, coordinates, metadata)
+	_, err = nrv.CreateVector(ideaID, coordinates, metadata)
 	if err != nil {
 		log.Printf("Warning: Failed to create NRV for idea node: %v", err)
 	}
@@ -469,10 +512,15 @@ func (nrv *LocatorSystem) generateContextID(contextType, description string) str
 	return hex.EncodeToString(hash[:])
 }
 
-func (nrv *LocatorSystem) generateIdeaID(ideaType, description string) string {
+// ideaIDGenerator produces the ID for a new idea. Tests replace it to force a collision.
+var ideaIDGenerator = func(ideaType, description string) string {
 	data := fmt.Sprintf("idea:%s:%s:%d", ideaType, description, time.Now().UnixNano())
 	hash := sha256.Sum256([]byte(data))
 	return hex.EncodeToString(hash[:])
+}
+
+func (nrv *LocatorSystem) generateIdeaID(ideaType, description string) string {
+	return ideaIDGenerator(ideaType, description)
 }
 
 func (nrv *LocatorSystem) calculateErrorCoordinates(errorNode *ErrorNode) []float64 {
@@ -661,26 +709,6 @@ func (nrv *LocatorSystem) GetAllContextNodes() []*ContextNode {
 		out = append(out, node)
 	}
 	nrv.contextMutex.RUnlock()
-	sort.Slice(out, func(i, j int) bool { return out[i].Timestamp.After(out[j].Timestamp) })
-	return out
-}
-
-// GetIdeaNode returns an idea node by ID.
-func (nrv *LocatorSystem) GetIdeaNode(id string) (*IdeaNode, bool) {
-	nrv.ideaMutex.RLock()
-	defer nrv.ideaMutex.RUnlock()
-	node, ok := nrv.ideaNodes[id]
-	return node, ok
-}
-
-// GetAllIdeaNodes returns every idea node, newest first.
-func (nrv *LocatorSystem) GetAllIdeaNodes() []*IdeaNode {
-	nrv.ideaMutex.RLock()
-	out := make([]*IdeaNode, 0, len(nrv.ideaNodes))
-	for _, node := range nrv.ideaNodes {
-		out = append(out, node)
-	}
-	nrv.ideaMutex.RUnlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Timestamp.After(out[j].Timestamp) })
 	return out
 }

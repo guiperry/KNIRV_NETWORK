@@ -1,0 +1,115 @@
+package locator
+
+import (
+	"fmt"
+	"math"
+	"sort"
+)
+
+// Story 4B: semantic matching at idea creation (owner decision Q411: private-only,
+// owner-scoped). Idea-to-idea and idea-to-project matching both run through the
+// locator's injected EmbeddingProvider (SetEmbeddingProvider). With no provider set,
+// semantic matching is off and no links are made.
+//
+// Owner scope is fail closed at one gate, ideaCandidateRefusal. Every candidate passes
+// it. A refused candidate is never linked and never returned; it is counted in
+// IdeaCandidateRefusals so the refusal is visible.
+
+// ideaLinkMinCosine is the minimum cosine similarity for two ideas of one owner to be linked.
+const ideaLinkMinCosine = 0.80
+
+// ideaCandidateRefusal returns why other may not be matched against an idea owned by owner.
+// Only the owner's own private ideas are candidates. An empty string means allowed.
+func ideaCandidateRefusal(owner string, other *IdeaNode) string {
+	switch {
+	case other == nil:
+		return "missing record"
+	case other.OwnerCortexID != owner:
+		return "other owner"
+	case other.Visibility != IdeaVisibilityPrivate:
+		return "not private"
+	}
+	return ""
+}
+
+// embedIdeaText vectorises text with the locator's embedding provider.
+// It returns nil, with no error, when no provider is set or text is empty.
+func (nrv *LocatorSystem) embedIdeaText(text string) ([]float64, error) {
+	if nrv.embedding == nil || text == "" {
+		return nil, nil
+	}
+	v, err := nrv.embedding.Embed(text)
+	if err != nil {
+		return nil, fmt.Errorf("idea embedding: %w", err)
+	}
+	return v, nil
+}
+
+// semanticMatchLocked runs the creation-time semantic search for node. The caller holds
+// ideaMutex for writing. It returns the same-owner idea IDs whose description vector
+// reaches ideaLinkMinCosine, the project links for node's repo path, and the number of
+// candidates refused at the owner gate.
+func (nrv *LocatorSystem) semanticMatchLocked(node *IdeaNode, descVec, pathVec []float64) (links []string, projects []ProjectLink, refused int, err error) {
+	// Q411 private-only, both sides: a public idea is never linked or matched by semantics.
+	// Fail closed: anything that is not exactly "private" makes no links.
+	if node.Visibility != IdeaVisibilityPrivate {
+		return nil, nil, 0, nil
+	}
+	for id, vec := range nrv.ideaVectors {
+		if ideaCandidateRefusal(node.OwnerCortexID, nrv.ideaNodes[id]) != "" {
+			refused++
+			continue
+		}
+		if cosineSim(descVec, vec) >= ideaLinkMinCosine {
+			links = append(links, id)
+		}
+	}
+	sort.Strings(links)
+
+	if node.RepoPath == "" || pathVec == nil {
+		return links, nil, refused, nil
+	}
+	seen := make(map[string]bool)
+	for _, other := range nrv.ideaNodes {
+		if ideaCandidateRefusal(node.OwnerCortexID, other) != "" {
+			refused++
+			continue
+		}
+		// Path rule: the candidate project must equal the idea's repo path or be a parent of it.
+		if other.RepoPath == "" || seen[other.RepoPath] || !ideaRepoMatches(other.RepoPath, node.RepoPath) {
+			continue
+		}
+		seen[other.RepoPath] = true
+		candVec, err := nrv.embedIdeaText(other.RepoPath)
+		if err != nil {
+			return nil, nil, refused, err
+		}
+		projects = append(projects, ProjectLink{RepoPath: other.RepoPath, Score: cosineSim(pathVec, candVec)})
+	}
+	sort.Slice(projects, func(i, j int) bool { return projects[i].RepoPath < projects[j].RepoPath })
+	return links, projects, refused, nil
+}
+
+// IdeaCandidateRefusals reports how many candidates the owner gate has refused since start.
+func (nrv *LocatorSystem) IdeaCandidateRefusals() int {
+	nrv.ideaMutex.RLock()
+	defer nrv.ideaMutex.RUnlock()
+	return nrv.ideaRefusals
+}
+
+// cosineSim returns the cosine similarity of a and b, or 0 when either is empty or zero.
+func cosineSim(a, b []float64) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return 0
+	}
+	var dot, na, nb float64
+	for i := range a {
+		dot += a[i] * b[i]
+		na += a[i] * a[i]
+		nb += b[i] * b[i]
+	}
+	if na == 0 || nb == 0 {
+		return 0
+	}
+	return dot / (math.Sqrt(na) * math.Sqrt(nb))
+}

@@ -126,13 +126,26 @@ func newTurnSessionIdentifier(socketPath string) turnIdentifier {
 	}
 }
 
+// turnPeerKey returns the failure-budget key for the TCP peer. IPv4 peers are
+// keyed by address. IPv6 peers are keyed by their /64 prefix, because a single
+// host commonly owns a whole /64 and would otherwise get a fresh key per address,
+// exhausting the bounded failure table with one attacker.
+func turnPeerKey(r *http.Request) string {
+	ip := net.ParseIP(dhtClientIP(r))
+	if ip == nil {
+		return dhtClientIP(r)
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	masked := ip.Mask(net.CIDRMask(64, 128))
+	return masked.String() + "/64"
+}
+
 // turnFailureBlocked reports whether key has already used its failure budget in
 // the current window. It does not count the current request.
 func turnFailureBlocked(l *dhtRateLimiter, key string, limit int) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	w, ok := l.windows[key]
-	return ok && l.now().Sub(w.start) < dhtRateWindow && w.count >= limit
+	return l.blocked(key, limit)
 }
 
 func turnRateLimited(w http.ResponseWriter) {
@@ -155,14 +168,17 @@ func withTurnCredentials(deps turnCredentialDeps, lim turnLimiters, next http.Ha
 			http.Error(w, `{"error":"TURN credentials not configured"}`, http.StatusServiceUnavailable)
 			return
 		}
-		failKey := "turn|" + dhtClientIP(r)
-		if turnFailureBlocked(lim.failures, failKey, turnCredentialsFailureLimitPerMinute) {
+		failKey := "turn|" + turnPeerKey(r)
+		// FINDINGS L1: reserve a failure slot atomically BEFORE the credential
+		// is evaluated, so concurrent guesses cannot all pass a check-then-count
+		// gap. The slot is refunded when the credential is valid or the
+		// identity service is unavailable; a failed guess keeps it.
+		if !lim.failures.allow(failKey, turnCredentialsFailureLimitPerMinute) {
 			turnRateLimited(w)
 			return
 		}
 		authorization := strings.TrimSpace(r.Header.Get("Authorization"))
 		if authorization == "" {
-			lim.failures.allow(failKey, turnCredentialsFailureLimitPerMinute)
 			turnUnauthorized(w)
 			return
 		}
@@ -175,16 +191,17 @@ func withTurnCredentials(deps turnCredentialDeps, lim turnLimiters, next http.Ha
 			}
 			if err != nil {
 				if !errors.Is(err, errInvalidSession) {
+					lim.failures.release(failKey)
 					w.Header().Set("Cache-Control", "no-store")
 					http.Error(w, `{"error":"authorization service unavailable"}`, http.StatusServiceUnavailable)
 					return
 				}
-				lim.failures.allow(failKey, turnCredentialsFailureLimitPerMinute)
 				turnUnauthorized(w)
 				return
 			}
 			subject = "user:" + strings.TrimSpace(userID)
 		}
+		lim.failures.release(failKey)
 
 		if !lim.identity.allow("turn|"+subject, turnCredentialsRateLimitPerMinute) {
 			turnRateLimited(w)

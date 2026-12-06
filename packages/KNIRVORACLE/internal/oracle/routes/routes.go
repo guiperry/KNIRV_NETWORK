@@ -3,7 +3,6 @@ package routes
 import (
 	"bytes"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -1115,10 +1114,9 @@ func (r *OracleRoutes) handleRegisterVerifier(w http.ResponseWriter, req *http.R
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	registrationToken := strings.TrimSpace(os.Getenv("KNIRV_VERIFIER_REGISTRATION_TOKEN"))
-	suppliedToken := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
-	if registrationToken == "" || subtle.ConstantTimeCompare([]byte(suppliedToken), []byte(registrationToken)) != 1 {
-		respondJSON(w, http.StatusForbidden, map[string]interface{}{"error": "verifier registration requires an explicitly configured operator token"})
+	// Same operator-token gate as authority/report (KNIRV_INTERNAL_AUTH_TOKEN, or
+	// the optional KNIRV_VERIFIER_REGISTRATION_TOKEN); fails closed with 403.
+	if !requireOperatorToken(w, req) {
 		return
 	}
 	var body struct {

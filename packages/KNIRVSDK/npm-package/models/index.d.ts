@@ -388,6 +388,9 @@ export declare class ModelsClient {
     /** HEART decision core manifest; the manifest Advise needs. */
     decisionManifest(): Promise<Manifest>;
     reason(tokens: number[]): Promise<Reasoning>;
+    /** Go-parity name (`Decide` in go-package/models/heart.go). Same HEART decision
+     *  route as `reason`; it adds no new endpoint. */
+    decide(tokens: number[]): Promise<Reasoning>;
     /** Choice-set questions (knirv-heart/v2 models). A v1 model answers with a
      *  "no choice-set heads" error, rejecting the request just like every other runtime. */
     reasonSets(questions: SetQuestion[]): Promise<Reasoning>;

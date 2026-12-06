@@ -45,6 +45,21 @@ type State struct {
 	Params        json.RawMessage                       `json:"params,omitempty"`
 	Governance    json.RawMessage                       `json:"governance,omitempty"`
 	Bonds         map[string]BondState                  `json:"bonds,omitempty"`
+	SpendHolds    map[string]SpendState                 `json:"spend_holds,omitempty"`
+}
+
+// SpendState is the durable part of a per-Connection spend hold.
+type SpendState struct {
+	HoldID         string            `json:"hold_id"`
+	ConnectionID   string            `json:"connection_id"`
+	Operator       string            `json:"operator"`
+	Cap            string            `json:"cap"`
+	Spent          string            `json:"spent"`
+	RootRegistryID string            `json:"root_registry_id"`
+	ExpiresAtUnix  uint64            `json:"expires_at_unix"`
+	EscrowAddr     string            `json:"escrow_addr"`
+	Status         string            `json:"status"`
+	Captures       map[string]string `json:"captures,omitempty"`
 }
 
 // NewState returns an empty state with every map allocated.
@@ -57,6 +72,7 @@ func NewState() *State {
 		Proposals:  map[string]json.RawMessage{},
 		Votes:      map[string]map[string]json.RawMessage{},
 		Bonds:      map[string]BondState{},
+		SpendHolds: map[string]SpendState{},
 	}
 }
 
@@ -95,6 +111,16 @@ func (s *State) Clone() *State {
 	out.Bonds = make(map[string]BondState, len(s.Bonds))
 	for k, v := range s.Bonds {
 		out.Bonds[k] = v
+	}
+	out.SpendHolds = make(map[string]SpendState, len(s.SpendHolds))
+	for k, v := range s.SpendHolds {
+		cs := make(map[string]string, len(v.Captures))
+		for ck, cv := range v.Captures {
+			cs[ck] = cv
+		}
+		vv := v
+		vv.Captures = cs
+		out.SpendHolds[k] = vv
 	}
 	return out
 }

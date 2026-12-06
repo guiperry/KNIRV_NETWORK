@@ -4090,13 +4090,35 @@ func (app *ServerApp) startBackend() error {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	return fmt.Errorf("unified backend did not become healthy within %s (not ready: %s)", backendHealthTimeout, readiness.BlockingSummary())
+	return &backendHealthTimeoutError{
+		timeout:  backendHealthTimeout,
+		blocking: readiness.BlockingSummary(),
+	}
 }
 
-const defaultBackendHealthTimeout = 8 * time.Minute
+// backendHealthTimeoutError is deliberately distinct from a child-start or
+// configuration error. Only an otherwise-running backend that has not reached
+// readiness is safe to restart automatically.
+type backendHealthTimeoutError struct {
+	timeout  time.Duration
+	blocking string
+}
+
+func (e *backendHealthTimeoutError) Error() string {
+	return fmt.Sprintf("unified backend did not become healthy within %s (not ready: %s)", e.timeout, e.blocking)
+}
+
+const (
+	// A cold root-node launch starts several services serially and can also
+	// provision local model assets. Eight minutes is shorter than a legitimate
+	// first start on a slower disk or network.
+	defaultBackendHealthTimeout = 30 * time.Minute
+	defaultBackendStartAttempts = 2
+	backendRestartBackoff       = 5 * time.Second
+)
 
 // configuredBackendHealthTimeout reads KNIRV_BACKEND_HEALTH_TIMEOUT. Values below
-// 30 seconds or above 30 minutes are rejected so a typo cannot make startup fail
+// 30 seconds or above one hour are rejected so a typo cannot make startup fail
 // immediately or wait indefinitely.
 func configuredBackendHealthTimeout() time.Duration {
 	raw := strings.TrimSpace(os.Getenv("KNIRV_BACKEND_HEALTH_TIMEOUT"))
@@ -4104,11 +4126,60 @@ func configuredBackendHealthTimeout() time.Duration {
 		return defaultBackendHealthTimeout
 	}
 	d, err := time.ParseDuration(raw)
-	if err != nil || d < 30*time.Second || d > 30*time.Minute {
+	if err != nil || d < 30*time.Second || d > time.Hour {
 		log.Printf("Invalid KNIRV_BACKEND_HEALTH_TIMEOUT=%q; using %s", raw, defaultBackendHealthTimeout)
 		return defaultBackendHealthTimeout
 	}
 	return d
+}
+
+// configuredBackendStartAttempts controls complete backend start attempts. A
+// health probe is retried within each attempt; this setting controls the extra
+// restart after a full readiness timeout. It is intentionally small because a
+// configuration or asset problem should remain visible to the operator.
+func configuredBackendStartAttempts() int {
+	raw := strings.TrimSpace(os.Getenv("KNIRV_BACKEND_START_ATTEMPTS"))
+	if raw == "" {
+		return defaultBackendStartAttempts
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > 3 {
+		log.Printf("Invalid KNIRV_BACKEND_START_ATTEMPTS=%q; using %d", raw, defaultBackendStartAttempts)
+		return defaultBackendStartAttempts
+	}
+	return n
+}
+
+// startBackendWithRetries retries only a complete, timed-out readiness attempt.
+// startBackend already retries individual /health probes; restarting here gives a
+// child stuck during first-run provisioning one clean second attempt without
+// hiding immediate launch/configuration failures.
+var backendRetrySleep = time.Sleep
+
+func retryBackendStart(attempts int, start func() error, stop func()) error {
+	for attempt := 1; attempt <= attempts; attempt++ {
+		err := start()
+		if err == nil {
+			return nil
+		}
+
+		var timedOut *backendHealthTimeoutError
+		if !errors.As(err, &timedOut) || attempt == attempts {
+			return err
+		}
+
+		log.Printf("Backend readiness attempt %d/%d timed out after %s (%s); restarting in %s", attempt, attempts, timedOut.timeout, timedOut.blocking, backendRestartBackoff)
+		stop()
+		backendRetrySleep(backendRestartBackoff)
+	}
+	return errors.New("backend startup attempts exhausted")
+}
+
+func (app *ServerApp) startBackendWithRetries() error {
+	return retryBackendStart(configuredBackendStartAttempts(), app.startBackend, func() {
+		app.stopBackend()
+		app.backendCmd = nil
+	})
 }
 
 func ollamaHarnessEnv() []string {
@@ -4423,8 +4494,9 @@ func (app *ServerApp) Start() (err error) {
 	// supervisor in the background. Must precede startBackend (children inherit env).
 	app.startLocalInference()
 
-	// Start backend (spawns KNIRVORACLE among other services)
-	if err := app.startBackend(); err != nil {
+	// Start backend (spawns KNIRVORACLE among other services). A cold backend
+	// gets one clean retry after a full readiness timeout.
+	if err := app.startBackendWithRetries(); err != nil {
 		return err
 	}
 

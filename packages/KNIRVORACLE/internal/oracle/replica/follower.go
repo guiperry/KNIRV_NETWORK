@@ -31,7 +31,21 @@ var (
 	// ErrGap is recoverable: callers should try the next source or retry once
 	// that source has published the missing heads.
 	ErrGap = errors.New("replica: source has a gap")
+
+	// ErrSourceFault marks a source that served data (leaves, state records,
+	// registry, checkpoints, aux) that does not match a correctly signed head
+	// that extends the local history. That is a fault of the source, not a fork
+	// of the signed history, so it never marks the follower diverged (FINDINGS
+	// M4). Errors carrying it also match ErrGap, so callers try the next source.
+	ErrSourceFault = errors.New("replica: source data does not match its signed head")
 )
+
+// sourceFault wraps a data-mismatch error as a recoverable source fault. Any
+// ErrDiverged inside detail is flattened to text so the result does not match
+// ErrDiverged.
+func sourceFault(detail error) error {
+	return fmt.Errorf("%w: %w: %v", ErrSourceFault, ErrGap, detail)
+}
 
 // Source is deliberately narrow and transport-neutral. Production can use the
 // Gateway proxy while tests use an in-process fake without weakening any
@@ -109,6 +123,9 @@ type Follower struct {
 	mu       sync.RWMutex
 	snapshot Snapshot
 	status   Status
+	// statusDirty is set when the divergence sidecar could not be written;
+	// every later Sync retries the write first (FINDINGS L2).
+	statusDirty bool
 }
 
 type sourceRetry struct {
@@ -314,6 +331,9 @@ func (f *Follower) Sync(ctx context.Context, source Source) error {
 	if source == nil {
 		return fmt.Errorf("replica: source is nil")
 	}
+	if err := f.retryStatusPersist(); err != nil {
+		return err
+	}
 	f.mu.RLock()
 	if f.status.Diverged {
 		f.mu.RUnlock()
@@ -336,8 +356,7 @@ func (f *Follower) Sync(ctx context.Context, source Source) error {
 	}
 	f.setRemote(head)
 	if head.Seq == localSeq && localSeq != 0 && head != localHead {
-		f.markDiverged(head)
-		return fmt.Errorf("%w: conflicting head at sequence %d", replication.ErrDiverged, head.Seq)
+		return f.diverge(head, fmt.Errorf("%w: conflicting head at sequence %d", replication.ErrDiverged, head.Seq))
 	}
 	if head.Seq < localSeq {
 		return fmt.Errorf("%w: source head %d is behind local head %d", ErrGap, head.Seq, localSeq)
@@ -386,8 +405,7 @@ func (f *Follower) applyHead(ctx context.Context, source Source, signed replicat
 		}
 	} else {
 		if head.ConsensusHeight < local.Head.Head.ConsensusHeight {
-			f.markDiverged(head)
-			return fmt.Errorf("%w: consensus height moved backwards", replication.ErrDiverged)
+			return f.diverge(head, fmt.Errorf("%w: consensus height moved backwards", replication.ErrDiverged))
 		}
 		result, compareErr := f.compare(local.Head.Head, head)
 		if result == replication.FollowOld {
@@ -397,11 +415,10 @@ func (f *Follower) applyHead(ctx context.Context, source Source, signed replicat
 			return ErrGap
 		}
 		if compareErr != nil || result == replication.FollowDiverged {
-			f.markDiverged(head)
 			if compareErr != nil {
-				return compareErr
+				return f.diverge(head, compareErr)
 			}
-			return replication.ErrDiverged
+			return f.diverge(head, replication.ErrDiverged)
 		}
 	}
 
@@ -410,14 +427,16 @@ func (f *Follower) applyHead(ctx context.Context, source Source, signed replicat
 		return err
 	}
 	allLeaves := append(append([]string(nil), local.Leaves...), leaves...)
+	// The signed head was verified and extends the local history (compare
+	// above). From here on, data that does not match it is a source fault, not
+	// a fork: return a recoverable error and keep the mirror unchanged.
 	if uint64(len(allLeaves)) != head.MMRSize || !matchesRoot(allLeaves, head.MMRRoot) {
-		f.markDiverged(head)
-		return fmt.Errorf("%w: MMR leaves do not extend local head", replication.ErrDiverged)
+		return sourceFault(fmt.Errorf("MMR leaves do not match signed head %d", head.Seq))
 	}
 	records, state, err := f.fetchState(ctx, source, local.Records, local.State, head.StateLogSize, allLeaves)
 	if err != nil {
 		if errors.Is(err, replication.ErrDiverged) {
-			f.markDiverged(head)
+			return sourceFault(err)
 		}
 		return err
 	}
@@ -426,32 +445,31 @@ func (f *Follower) applyHead(ctx context.Context, source Source, signed replicat
 		return err
 	}
 	if root != head.StateRoot {
-		f.markDiverged(head)
-		return fmt.Errorf("%w: state root mismatch", replication.ErrDiverged)
+		return sourceFault(fmt.Errorf("state root mismatch"))
 	}
 	registry, err := source.Registry(ctx)
 	if err != nil {
 		return fmt.Errorf("replica: fetch registry: %w", err)
 	}
 	if registry.Hash != head.RegistryHash || registryHash(registry.Chains) != head.RegistryHash {
-		f.markDiverged(head)
-		return fmt.Errorf("%w: registry hash mismatch", replication.ErrDiverged)
+		return sourceFault(fmt.Errorf("registry hash mismatch"))
 	}
 	checkpoints, err := fetchCheckpoints(ctx, source, registry.Chains)
 	if err != nil {
+		if errors.Is(err, replication.ErrDiverged) {
+			return sourceFault(err)
+		}
 		return err
 	}
 	if err := verifyCheckpoints(checkpoints, allLeaves); err != nil {
-		f.markDiverged(head)
-		return err
+		return sourceFault(err)
 	}
 	aux, err := source.Aux(ctx)
 	if err != nil {
 		return fmt.Errorf("replica: fetch aux: %w", err)
 	}
 	if aux.Hash != head.AuxHash || auxHash(aux) != head.AuxHash {
-		f.markDiverged(head)
-		return fmt.Errorf("%w: auxiliary snapshot hash mismatch", replication.ErrDiverged)
+		return sourceFault(fmt.Errorf("auxiliary snapshot hash mismatch"))
 	}
 
 	verified := replication.SignedHead{Head: head, Signed: signed.Signed}
@@ -581,16 +599,53 @@ func (f *Follower) persist(snapshot Snapshot, status Status) error {
 	return os.Rename(tmp, f.path)
 }
 
-func (f *Follower) markDiverged(remote replication.Head) {
+// diverge marks the follower diverged and returns cause, noting when the
+// divergence could not yet be made durable.
+func (f *Follower) diverge(remote replication.Head, cause error) error {
+	if err := f.markDiverged(remote); err != nil {
+		return fmt.Errorf("%w (divergence not yet durable, will retry: %v)", cause, err)
+	}
+	return cause
+}
+
+func (f *Follower) markDiverged(remote replication.Head) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.status.Diverged = true
 	f.status.LagSeq = sequenceLag(remote.Seq, f.snapshot.Head.Head.Seq)
 	f.status.LagSeconds = age(remote.ProducedAt, f.now())
-	// Keep the verified snapshot byte-identical when a source forks.
-	// A failure to write this diagnostic sidecar cannot make the verified
-	// snapshot unsafe, but leaving the in-memory gate set still fails closed.
-	_ = f.persistStatus(f.status)
+	// Keep the verified snapshot byte-identical when a source forks. The
+	// in-memory gate fails closed at once; a failed sidecar write is retried
+	// at the start of every later Sync until it is durable (FINDINGS L2).
+	if err := f.persistStatus(f.status); err != nil {
+		f.statusDirty = true
+		return err
+	}
+	f.statusDirty = false
+	return nil
+}
+
+// retryStatusPersist rewrites the divergence sidecar when an earlier write
+// failed. It returns the write error, so the caller does no further work until
+// the divergence is durable.
+func (f *Follower) retryStatusPersist() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.statusDirty {
+		return nil
+	}
+	if err := f.persistStatus(f.status); err != nil {
+		return fmt.Errorf("replica: divergence status still not durable: %w", err)
+	}
+	f.statusDirty = false
+	return nil
+}
+
+// StatusDurable reports whether the in-memory safety status has been written.
+func (f *Follower) StatusDurable() bool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return !f.statusDirty
 }
 
 func (f *Follower) persistStatus(status Status) error {
@@ -732,6 +787,10 @@ func verifyCheckpoints(records []*types.CheckpointRecord, leaves []string) error
 			return fmt.Errorf("%w: invalid checkpoint replica record", replication.ErrDiverged)
 		}
 		key := fmt.Sprintf("%s/%d", record.Checkpoint.ChainID, record.Checkpoint.StartHeight)
+		if record.Source != "" {
+			// Projected rollups live in their own keyspace (FINDINGS H2).
+			key = "rollup|" + key
+		}
 		if seen[key] {
 			return fmt.Errorf("%w: duplicate checkpoint %s", replication.ErrDiverged, key)
 		}

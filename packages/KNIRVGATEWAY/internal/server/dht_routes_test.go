@@ -269,20 +269,15 @@ func TestDHTReadIgnoresForgedForwardedFor(t *testing.T) {
 func TestDHTReadTableIsBounded(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)}
 	l := newDHTRateLimiter(clock.now)
-	for i := 0; i < dhtRateMaxTrackedKeys; i++ {
-		if !l.allow("read|flood-"+strconv.Itoa(i), 1) {
-			t.Fatalf("key %d refused before table was full", i)
+	// Under pressure the table evicts instead of refusing: every first request
+	// of a new key is admitted, and the table stays bounded.
+	for i := 0; i < 2*dhtRateMaxTrackedKeys; i++ {
+		if !l.allow("read|flood-"+strconv.Itoa(i), 2) {
+			t.Fatalf("key %d refused on its first request", i)
 		}
 	}
-	if l.allow("read|one-too-many", 1) {
-		t.Error("new key admitted while table is full of unexpired windows")
-	}
-	if n := len(l.windows); n != dhtRateMaxTrackedKeys {
-		t.Errorf("tracked keys = %d, want %d (bounded)", n, dhtRateMaxTrackedKeys)
-	}
-	// Existing keys keep their own count; the flood does not reset them.
-	if l.allow("read|flood-0", 1) {
-		t.Error("existing key regained budget while table was full")
+	if n := l.trackedKeys(); n > dhtRateMaxTrackedKeys {
+		t.Errorf("tracked keys = %d, want <= %d (bounded)", n, dhtRateMaxTrackedKeys)
 	}
 }
 
@@ -293,8 +288,9 @@ func TestDHTReadFloodDoesNotStarveWrites(t *testing.T) {
 		remote := "10.0." + strconv.Itoa(i/250) + "." + strconv.Itoa(i%250) + ":1000"
 		serveDHT(r, http.MethodGet, "/api/dht/find", remote, nil)
 	}
-	if rec := serveDHT(r, http.MethodGet, "/api/dht/find", "10.9.9.9:1000", nil); rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("new read IP while read table full: got %d, want 429", rec.Code)
+	// A new read IP under pressure is still served with its own budget.
+	if rec := serveDHT(r, http.MethodGet, "/api/dht/find", "10.9.9.9:1000", nil); rec.Code == http.StatusTooManyRequests {
+		t.Fatalf("new read IP while read table under pressure: got 429, want it admitted")
 	}
 	internal := map[string]string{"X-KNIRV-Internal-Token": dhtTestInternalToken}
 	if rec := serveDHT(r, http.MethodPost, "/api/dht/announce", "10.9.9.9:1000", internal); rec.Code != http.StatusServiceUnavailable {
@@ -517,9 +513,13 @@ func TestDHTRateLimiterPrunesExpiredKeys(t *testing.T) {
 	for i := 0; i <= dhtRateMaxTrackedKeys; i++ {
 		l.allow("read|synthetic-"+strconv.Itoa(i), 1)
 	}
+	// One window later the old generation is still held, but its windows are
+	// expired and it is dropped at the next rotation.
 	clock.t = clock.t.Add(dhtRateWindow)
 	l.allow("read|fresh", 1)
-	if n := len(l.windows); n > 1 {
+	clock.t = clock.t.Add(dhtRateWindow)
+	l.allow("read|fresher", 1)
+	if n := l.trackedKeys(); n > 2 {
 		t.Errorf("expired windows not pruned: %d tracked keys remain", n)
 	}
 }

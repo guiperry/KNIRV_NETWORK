@@ -444,18 +444,18 @@ func (s *Server) setupRoutes() error {
 		s.logger.Warn("Backend proxy not configured — /api/v1/* will not be proxied")
 	}
 
+	// /api/xion/* is the gated Xion route group: reads open, transaction sends
+	// need a verified login. Registered before the legacy /xion/* prefixes.
+	if err := registerXionGatewayRoutes(r, s.config.XionRPCURL, s.config.XionRESTURL, dhtAPIDeps{
+		internalToken: s.config.InternalAuthToken,
+		authorizer:    newBackendSessionAuthorizer(s.config.BackendSocketPath),
+	}); err != nil {
+		return fmt.Errorf("configure /api/xion gateway routes: %w", err)
+	}
 	// Xion and IPFS are local KNIRVSERVER-owned subprocesses. Their private
-	// listeners are exposed only through these Gateway prefixes.
-	if xionRPC, err := newHTTPProxy(s.config.XionRPCURL); err == nil {
-		r.PathPrefix("/xion/rpc/").Handler(http.StripPrefix("/xion/rpc", xionRPC))
-	} else {
-		return fmt.Errorf("configure Xion RPC proxy: %w", err)
-	}
-	if xionREST, err := newHTTPProxy(s.config.XionRESTURL); err == nil {
-		r.PathPrefix("/xion/rest/").Handler(http.StripPrefix("/xion/rest", xionREST))
-	} else {
-		return fmt.Errorf("configure Xion REST proxy: %w", err)
-	}
+	// listeners are exposed only through these Gateway prefixes. The legacy
+	// /xion/rpc/ and /xion/rest/ prefixes are registered by
+	// registerXionGatewayRoutes behind the same send gate (FINDINGS H4).
 	if ipfsAPI, err := newHTTPProxy(s.config.IPFSAPIURL); err == nil {
 		r.PathPrefix("/ipfs/api/").Handler(newIPFSAPIHandler(http.StripPrefix("/ipfs", ipfsAPI), s.config.InternalAuthToken))
 	} else {
@@ -1999,7 +1999,7 @@ func monitorRouteTarget(path string) (target, protocol, probe string) {
 		return "KNIRVCHAIN", "unix-socket", "knirvchain"
 	case strings.HasPrefix(path, "/api/graph/") || strings.HasPrefix(path, "/graph/"):
 		return "KNIRVGRAPH", "unix-socket", "knirvgraph"
-	case strings.HasPrefix(path, "/xion/"):
+	case strings.HasPrefix(path, "/xion/") || strings.HasPrefix(path, "/api/xion/"):
 		return "XION", "http", "xion"
 	case strings.HasPrefix(path, "/ipfs/"):
 		return "IPFS", "http", "ipfs"

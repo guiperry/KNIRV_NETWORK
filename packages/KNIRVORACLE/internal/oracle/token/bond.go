@@ -119,10 +119,10 @@ func (n *NRN) Hold(holdID string, hold knirvsigning.BondHold, signed knirvsignin
 		return fmt.Errorf("bond hold: %w", err)
 	}
 	if err := n.recordBatch([]ledger.BatchEntry{
-		{ledger.KindTokenTransfer, ledger.TokenTransfer{
+		{Kind: ledger.KindTokenTransfer, Payload: ledger.TokenTransfer{
 			From: operator.String(), To: escrow.String(), Amount: amount.String(),
 		}},
-		{ledger.KindBondHold, ledger.BondHold{
+		{Kind: ledger.KindBondHold, Payload: ledger.BondHold{
 			HoldID: holdID, Operator: operator.String(), Amount: amount.String(),
 			RootRegistryID: hold.RootRegistryID, ExpiresAtUnix: hold.ExpiresAtUnix,
 			EscrowAddr: escrow.String(), Status: bondStatusPending,
@@ -203,10 +203,10 @@ func (n *NRN) Release(holdID string, release knirvsigning.BondRelease, signed kn
 		return fmt.Errorf("bond release: %w", err)
 	}
 	if err := n.recordBatch([]ledger.BatchEntry{
-		{ledger.KindTokenTransfer, ledger.TokenTransfer{
+		{Kind: ledger.KindTokenTransfer, Payload: ledger.TokenTransfer{
 			From: hold.EscrowAddr.String(), To: bootAddr.String(), Amount: hold.Amount.String(),
 		}},
-		{ledger.KindBondRelease, ledger.BondRelease{
+		{Kind: ledger.KindBondRelease, Payload: ledger.BondRelease{
 			HoldID: holdID, BootNodeChainID: release.BootNodeChainID,
 			BootNodeAddress: bootAddr.String(), Status: bondStatusReleased,
 		}},
@@ -248,10 +248,10 @@ func (n *NRN) Refund(holdID string, now time.Time) error {
 		return fmt.Errorf("bond refund: %w", err)
 	}
 	if err := n.recordBatch([]ledger.BatchEntry{
-		{ledger.KindTokenTransfer, ledger.TokenTransfer{
+		{Kind: ledger.KindTokenTransfer, Payload: ledger.TokenTransfer{
 			From: hold.EscrowAddr.String(), To: hold.Operator.String(), Amount: hold.Amount.String(),
 		}},
-		{ledger.KindBondRelease, ledger.BondRelease{
+		{Kind: ledger.KindBondRelease, Payload: ledger.BondRelease{
 			HoldID: holdID, Status: bondStatusRefunded,
 		}},
 	}); err != nil {
@@ -281,10 +281,10 @@ func (n *NRN) RefundExpiredHolds(now time.Time) (int, error) {
 			return refunded, fmt.Errorf("bond refund sweep: hold %q: %w", holdID, err)
 		}
 		if err := n.recordBatch([]ledger.BatchEntry{
-			{ledger.KindTokenTransfer, ledger.TokenTransfer{
+			{Kind: ledger.KindTokenTransfer, Payload: ledger.TokenTransfer{
 				From: hold.EscrowAddr.String(), To: hold.Operator.String(), Amount: hold.Amount.String(),
 			}},
-			{ledger.KindBondRelease, ledger.BondRelease{
+			{Kind: ledger.KindBondRelease, Payload: ledger.BondRelease{
 				HoldID: holdID, Status: bondStatusRefunded,
 			}},
 		}); err != nil {
@@ -354,7 +354,7 @@ func (n *NRN) ConsumeHold(holdID, chainID string, to types.Address) error {
 	// — redirecting the hold to another chain after binding is rejected, so
 	// registration can never double-spend the escrow.
 	if err := n.recordBatch([]ledger.BatchEntry{
-		{ledger.KindBondRelease, ledger.BondRelease{
+		{Kind: ledger.KindBondRelease, Payload: ledger.BondRelease{
 			HoldID: holdID, BootNodeAddress: to.String(), ConsumedChainID: chainID, Status: bondStatusConsumed,
 		}},
 	}); err != nil {

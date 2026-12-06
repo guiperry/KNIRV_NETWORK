@@ -78,8 +78,8 @@ func TestIdeaNodeLifecycle(t *testing.T) {
 	if created.FeasibilityData["submitted_by"] != "user-42" || created.FeasibilityData["score"] != 0.7 {
 		t.Fatalf("unexpected node: %+v", created)
 	}
-	if rec := doJSON(t, h, "GET", "/graph/ideas/"+created.ID, "", nil); rec.Code != http.StatusOK {
-		t.Fatalf("get: %d", rec.Code)
+	if rec := doJSONAs(t, h, "GET", "/graph/ideas/"+created.ID, "secret", "user-42", nil); rec.Code != http.StatusOK {
+		t.Fatalf("owner get: %d", rec.Code)
 	}
 }
 

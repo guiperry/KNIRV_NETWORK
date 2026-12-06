@@ -26,9 +26,11 @@
     <PFile>components/chain/llm_registry.p</PFile>
     <PFile>components/chain/mcp_capability.p</PFile>
     <PFile>components/chain/node_transformation.p</PFile>
+    <PFile>components/chain/checkpoint_poster.p</PFile>
 
     <!-- KNIRVGRAPH Components -->
     <PFile>components/graph/knowledge_graph.p</PFile>
+    <PFile>components/graph/error_visibility.p</PFile>
 
     <!-- KNIRVROUTER Components -->
     <PFile>components/router/p2p_network.p</PFile>

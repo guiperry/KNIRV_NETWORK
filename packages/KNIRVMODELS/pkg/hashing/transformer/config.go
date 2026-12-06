@@ -3,6 +3,7 @@ package transformer
 import (
 	"path/filepath"
 
+	hands "knirvmodels/pkg/hands"
 	gpt "knirvmodels/pkg/hands/gpt"
 )
 
@@ -47,6 +48,11 @@ type HEARTConfig struct {
 	// passes the one it already serves so the two models share one set of seeds
 	// instead of building a second engine.
 	Engine *UnifiedHasherEngine `json:"-" yaml:"-"`
+
+	// GorgoniteEngine, when set, is the HANDS GPT engine HEART generates with
+	// (KNIRV_HEART_BACKEND=hands). The daemon builds it once and HANDS serves the
+	// same instance, so there is one copy in memory. Nil keeps the checkpoint path.
+	GorgoniteEngine *hands.Engine `json:"-" yaml:"-"`
 }
 
 func DefaultHEARTConfig(useHashNetwork, useCerebras bool) *HEARTConfig {

@@ -174,6 +174,27 @@ type IdeaNode struct {
 	Stakes          map[string]float64     `json:"stakes"`        // Agent stakes in resulting property
 	Timestamp       time.Time              `json:"timestamp"`
 	Status          string                 `json:"status"` // "pending", "collaborative", "property_created"
+	// OwnerCortexID is the Cortex that captured the idea. Reads are filtered on it.
+	OwnerCortexID string `json:"owner_cortex_id"`
+	// RepoPath is the absolute repo the idea concerns; empty when it has none.
+	RepoPath string `json:"repo_path,omitempty"`
+	// Visibility is "private" (default) or "public". Q411 private-only: matching and
+	// idea-to-idea links use only private ideas; a public idea is never matched or linked.
+	Visibility string `json:"visibility"`
+	// Symbols are optional symbol names that annotate a repo match. They never surface an idea alone.
+	Symbols []string `json:"symbols,omitempty"`
+	// SimilarIdeaIDs links this idea to earlier ideas of the SAME owner that it resembles (fix b).
+	// Q411 private-only: only private ideas are linked, on both sides. Never holds another owner's idea ID.
+	SimilarIdeaIDs []string `json:"similar_idea_ids,omitempty"`
+	// ProjectLinks are the owner's repo paths this idea concerns (Story 4B). A link needs the
+	// path rule to pass; the semantic Score is recorded alongside it, never used alone.
+	ProjectLinks []ProjectLink `json:"project_links,omitempty"`
+}
+
+// ProjectLink ties an idea to one of its owner's repo paths (Story 4B).
+type ProjectLink struct {
+	RepoPath string  `json:"repo_path"`
+	Score    float64 `json:"score"`
 }
 
 // CapabilityNode represents capabilities created from context nodes

@@ -978,8 +978,43 @@ pub fn verify_message(
         now_unix,
     )
     .map(|_| ())
+        .map_err(|check| Error::Validation(check.message().into()))
+}
+
+/// Verify a signed message exactly as it stood when issued: the validity window
+/// is checked at the envelope's own `issued_at_unix` rather than a caller-supplied
+/// time. This lets an archival reader re-verify an envelope that may now be outside
+/// its original validity window, while still checking domain, purpose, chain_id,
+/// nonce, public key, address and signature.
+pub fn verify_message_at_issue(
+    signed: &SignedMessageEnvelope,
+    expected_domain: &str,
+    expected_purpose: &str,
+    expected_chain_id: &str,
+    expected_nonce: &str,
+) -> Result<()> {
+    // Re-verify at the envelope's own issued time. `check_message` treats the
+    // window as [issued_at_unix - 60, expires_at_unix]; at `issued_at_unix` the
+    // lower bound is always satisfied, so only an envelope issued after it
+    // expires can fail the window check.
+    let envelope = BASE64
+        .decode(&signed.envelope)
+        .map_err(|_| Error::Validation("message envelope is not valid base64".into()))?;
+    let issued_at_unix = parse_message_envelope(&envelope)
+        .map_err(|_| Error::Validation("signed message envelope is malformed".into()))?
+        .issued_at_unix;
+    check_message(
+        signed,
+        expected_domain,
+        expected_purpose,
+        expected_chain_id,
+        expected_nonce,
+        issued_at_unix,
+    )
+    .map(|_| ())
     .map_err(|check| Error::Validation(check.message().into()))
 }
+
 pub fn verify_message_payload(
     signed: &SignedMessageEnvelope,
     expected_domain: &str,

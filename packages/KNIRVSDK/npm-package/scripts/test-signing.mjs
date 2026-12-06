@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import {
   initLocal, publicKeyToKNIRVAddress, marshalAction, buildDirectSignDoc, marshalTxRaw, signDirectTransaction,
-  marshalMessageEnvelope, signMessageEnvelope, parseMessageEnvelope, verifyMessage, verifyMessagePayload, verifyMessageEnvelope,
+  marshalMessageEnvelope, signMessageEnvelope, parseMessageEnvelope, verifyMessage, verifyMessagePayload, verifyMessageAtIssue, verifyMessageEnvelope,
   marshalRelayEnvelope, parseRelayEnvelope, newCLISupervisorRelay, signCLISupervisorRelayResponse,
   marshalWasmPublicationPayload, marshalWasmManifestPayload, parseWasmManifestPayload,
   CONTROLLER_DOMAIN, PURPOSE_RELAY_RESPONSE, RELAY_TARGET_CLI_SUPERVISOR,
@@ -58,6 +58,24 @@ await verifyMessagePayload(signed, env.domain, env.purpose, env.chainId, env.pay
 await assert.rejects(verifyMessage(signed, env.domain, "login", env.chainId, env.nonce, now), /domain/);
 await assert.rejects(verifyMessage(signed, env.domain, env.purpose, env.chainId, env.nonce, new Date(1_750_001_000 * 1000)), /validity window/);
 await assert.rejects(verifyMessagePayload(signed, env.domain, env.purpose, env.chainId, new TextEncoder().encode("other"), now), /payload/);
+
+// U22: archival verify at issue time. The low-S pre-check must reject a high-S
+// signature before any core binding is reached, so this holds even though the
+// shipped wasm has not been rebuilt with signing.verify_message_at_issue. (The
+// positive / expired-now / wrong-domain cases live in test-signing-atissue.mjs,
+// which requires that wasm rebuild to run.)
+{
+  const atEnv = { domain: CONTROLLER_DOMAIN, purpose: "cli-sign", chainId: "knirv-testnet-1", nonce: "at-issue-lows", issuedAtUnix: 1_750_000_000, expiresAtUnix: 1_750_000_300, payload: new TextEncoder().encode("approve") };
+  const at = await signMessageEnvelope(key, atEnv);
+  const N = 2n ** 256n - 2n ** 32n - 977n; // secp256k1 group order
+  const sig = Uint8Array.from(Buffer.from(at.signature, "base64"));
+  // s occupies the last 32 bytes and is encoded big-endian, like the core reads it.
+  let s = 0n; for (let i = 32; i <= 63; i++) s = (s << 8n) | BigInt(sig[i]);
+  const hi = N - s; // high-S twin (s' = n - s); s' > n/2 whenever s < n/2
+  for (let i = 32; i <= 63; i++) sig[i] = Number((hi >> BigInt((63 - i) * 8)) & 0xffn);
+  const high = { ...at, signature: Buffer.from(sig).toString("base64") };
+  await assert.rejects(verifyMessageAtIssue(high, CONTROLLER_DOMAIN, "cli-sign", "knirv-testnet-1", "at-issue-lows"), /signature s must be low-S/);
+}
 assert.equal(await verifyMessageEnvelope(signed, env), true);
 assert.equal(await verifyMessageEnvelope(signed, { ...env, nonce: "different" }), false);
 assert.equal(await verifyMessageEnvelope({ ...signed, signature: Buffer.from(new Uint8Array(64)).toString("base64") }, env), false);

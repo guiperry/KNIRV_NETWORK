@@ -39,6 +39,10 @@ type Runtime struct {
 	work           chan uint64
 	registrationMu sync.Mutex
 	registered     bool
+	// pending is the newest finalized checkpoint the Oracle has not
+	// acknowledged. It is re-posted (and reconciled) before any new checkpoint
+	// is built (FINDINGS M1). Guarded by mu.
+	pending *Checkpoint
 	// ctx is cancelled by Close. It bounds the verifier retries in proveAndVerify.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -61,6 +65,11 @@ func NewRuntime(source RuntimeSource, builder *Builder, poster *Poster, signers 
 		r.status.LastEndHeight = latest.EndHeight
 		if state, stateErr := poster.SubmitStatusOf(latest); stateErr == nil {
 			r.status.LastSubmitStatus = state
+			// A checkpoint persisted but never acknowledged is re-posted
+			// (or reconciled with the Oracle) before anything new is built.
+			if state == SubmitPending || state == SubmitFailed {
+				r.pending = latest
+			}
 		}
 	}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
@@ -125,6 +134,15 @@ func (r *Runtime) process(height uint64) {
 	if err := r.ensureRegistration(); err != nil {
 		return
 	}
+	// FINDINGS M1: an unacknowledged checkpoint is delivered (or reconciled)
+	// first. While it is outstanding nothing new is built: every later
+	// checkpoint would be refused as non-contiguous.
+	r.mu.RLock()
+	pending := r.pending
+	r.mu.RUnlock()
+	if pending != nil && !r.deliver(pending) {
+		return
+	}
 	cp, err := r.builder.OnNewBlock(height)
 	if err != nil || cp == nil {
 		if err != nil {
@@ -136,25 +154,108 @@ func (r *Runtime) process(height uint64) {
 		r.fail(err)
 		return
 	}
+	r.mu.Lock()
+	r.pending = cp
+	r.mu.Unlock()
+	r.deliver(cp)
+}
+
+// deliver posts a finalized checkpoint. On success it clears pending and
+// starts the prover. A continuity refusal from the Oracle triggers a
+// reconcile. Any other failure keeps the checkpoint pending for the next
+// block. It reports whether the runtime may go on building checkpoints.
+func (r *Runtime) deliver(cp *Checkpoint) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	out, err := r.poster.PostCheckpoint(ctx, cp)
 	cancel()
-	if err != nil {
-		r.update(func(s *RuntimeStatus) {
-			s.LastEndHeight = cp.EndHeight
-			s.LastSubmitStatus = SubmitFailed
-			s.LastError = err.Error()
-			s.UpdatedAt = time.Now().UTC()
-		})
-		return
+	if err == nil {
+		r.markDelivered(cp)
+		go r.proveAndVerify(cp, out)
+		return true
+	}
+	if isContinuityRefusal(err) {
+		ok, rerr := r.reconcile(cp)
+		if rerr == nil && ok {
+			return true
+		}
+		if rerr != nil {
+			err = fmt.Errorf("%v; reconcile: %v", err, rerr)
+		}
 	}
 	r.update(func(s *RuntimeStatus) {
 		s.LastEndHeight = cp.EndHeight
-		s.LastSubmitStatus = SubmitSubmitted
-		s.LastError = ""
+		s.LastSubmitStatus = SubmitFailed
+		s.LastError = err.Error()
 		s.UpdatedAt = time.Now().UTC()
 	})
-	go r.proveAndVerify(cp, out)
+	return false
+}
+
+func (r *Runtime) markDelivered(cp *Checkpoint) {
+	r.mu.Lock()
+	if r.pending == cp {
+		r.pending = nil
+	}
+	r.status.LastEndHeight = cp.EndHeight
+	r.status.LastSubmitStatus = SubmitSubmitted
+	r.status.LastError = ""
+	r.status.UpdatedAt = time.Now().UTC()
+	r.mu.Unlock()
+}
+
+// isContinuityRefusal reports an Oracle refusal caused by the chain's
+// continuity cursor rather than by the checkpoint itself: a repeated post
+// whose response was lost, or a cursor the Oracle rewound after a window miss.
+func isContinuityRefusal(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "non-contiguous") || strings.Contains(msg, "prev check hash mismatch") ||
+		strings.Contains(msg, "already recorded")
+}
+
+// reconcile resolves a continuity refusal against the Oracle's view of the
+// chain (FINDINGS M1). If the Oracle already holds this exact checkpoint (the
+// earlier response was lost) it counts as delivered and the prover starts. If
+// the Oracle's cursor is behind this checkpoint (an earlier post was lost, or
+// the Oracle rewound after a window miss) the builder is rewound to the
+// Oracle's cursor, so the range is rebuilt and re-posted. Anything else is a
+// conflict left for an operator; the checkpoint stays pending.
+func (r *Runtime) reconcile(cp *Checkpoint) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	records, err := r.poster.OracleCheckpoints(ctx, cp.ChainID)
+	if err != nil {
+		return false, err
+	}
+	for _, rec := range records {
+		if rec.Source != "" || rec.Status == "rejected" || rec.Checkpoint.StartHeight != cp.StartHeight ||
+			rec.Checkpoint.EndHeight != cp.EndHeight || rec.Checkpoint.Root != cp.Root {
+			continue
+		}
+		_ = r.poster.SetSubmitStatus(cp, SubmitSubmitted)
+		r.markDelivered(cp)
+		if rec.Status == "provisional" {
+			out := map[string]interface{}{"mmr_position": float64(rec.MMRPosition), "leaf_hash": hex.EncodeToString(rec.LeafHash[:])}
+			go r.proveAndVerify(cp, out)
+		}
+		return true, nil
+	}
+	cursor, err := r.poster.OracleCursor(ctx, cp.ChainID)
+	if err != nil {
+		return false, err
+	}
+	if cp.StartHeight > 0 && cursor.LastHeight < cp.StartHeight-1 {
+		r.builder.SetProgress(cursor.LastHeight, cursor.LastCheckHash)
+		r.mu.Lock()
+		if r.pending == cp {
+			r.pending = nil
+		}
+		r.status.LastEndHeight = cursor.LastHeight
+		r.status.LastError = fmt.Sprintf("rewound checkpoint builder to the Oracle cursor %d", cursor.LastHeight)
+		r.status.UpdatedAt = time.Now().UTC()
+		r.mu.Unlock()
+		return true, nil
+	}
+	return false, fmt.Errorf("Oracle cursor %d conflicts with checkpoint %d-%d", cursor.LastHeight, cp.StartHeight, cp.EndHeight)
 }
 
 func (r *Runtime) proveAndVerify(cp *Checkpoint, oracleResponse map[string]interface{}) {

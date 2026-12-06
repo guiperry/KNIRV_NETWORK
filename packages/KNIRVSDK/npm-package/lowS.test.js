@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { assertLowS, verifyMessage } from './signing.js';
+import { assertLowS, verifyMessage, verifyMessageAtIssue } from './signing.js';
 const N = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141');
 const HALF = N >> 1n;
 function sigWithS(s) {
@@ -47,4 +47,15 @@ verifyMessage(high, vector.domain, vector.purpose, vector.chain_id, vector.nonce
     if (!String(err).includes('low-S'))
         throw new Error(`unexpected error: ${String(err)}`);
     console.log('lowS.test: ok');
+});
+// verifyMessageAtIssue shares the same low-S pre-check: the high-S vector must be
+// rejected before any core binding is reached (so this holds even though the
+// shipped wasm has not been rebuilt with signing.verify_message_at_issue).
+verifyMessageAtIssue(high, vector.domain, vector.purpose, vector.chain_id, vector.nonce)
+    .then(() => {
+    throw new Error('high-S vector was accepted by verifyMessageAtIssue');
+}, (err) => {
+    if (!String(err).includes('low-S'))
+        throw new Error(`unexpected error: ${String(err)}`);
+    console.log('lowS.test verifyMessageAtIssue: ok');
 });

@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"knirvmodels/pkg/hashing/schema"
 	"knirvmodels/pkg/hashing/supervision/pipeline"
 )
 
@@ -138,7 +139,7 @@ func Run(ctx context.Context, cfg Config) (State, error) {
 	gold := filepath.Join(cfg.WorkDir, "gold.jsonl")
 	n, err := materialize(cfg.BronzeDir, gold)
 	if err != nil {
-		if errors.Is(err, errNoBronze) {
+		if errors.Is(err, errNoBronze) || errors.Is(err, errNoVerified) {
 			st.Episodes = 0
 			return finish(Skipped, err.Error(), nil)
 		}
@@ -215,6 +216,50 @@ func gateReason(metricsPath string) string {
 
 var errNoBronze = errors.New("no Bronze events yet")
 
+// errNoVerified means Bronze exists but no event carries a verified outcome yet.
+var errNoVerified = errors.New("no verified outcomes yet")
+
+// admissible is the M6 verified-outcome gate: only an outcome that was verified,
+// passed its tests, or was confirmed by a human may enter gold.
+func admissible(o schema.OutcomeLabel) bool {
+	return o.Verified || o.TestsPassed || o.HumanOverride
+}
+
+// admissionRecord is one line of gold_admissions.jsonl: an episode admitted to
+// gold, with the outcome flags that admitted it. The file is append-only.
+type admissionRecord struct {
+	EpisodeID     string    `json:"episode_id"`
+	Source        string    `json:"source"`
+	Verified      bool      `json:"verified"`
+	TestsPassed   bool      `json:"tests_passed"`
+	HumanOverride bool      `json:"human_override"`
+	Gate          string    `json:"gate"`
+	AdmittedAt    time.Time `json:"admitted_at"`
+}
+
+const admissionGate = "verified-outcome-v1"
+
+func recordAdmissions(path string, eps []schema.SupervisionEpisode) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	enc := json.NewEncoder(f)
+	now := time.Now().UTC()
+	for _, ep := range eps {
+		rec := admissionRecord{
+			EpisodeID: ep.EpisodeID, Source: ep.Provenance.Source,
+			Verified: ep.Outcome.Verified, TestsPassed: ep.Outcome.TestsPassed,
+			HumanOverride: ep.Outcome.HumanOverride, Gate: admissionGate, AdmittedAt: now,
+		}
+		if err := enc.Encode(rec); err != nil {
+			return err
+		}
+	}
+	return f.Sync()
+}
+
 // materialize normalises every Bronze file under dir and writes Gold episodes.
 // It returns the episode count.
 func materialize(dir, goldPath string) (int, error) {
@@ -247,13 +292,29 @@ func materialize(dir, goldPath string) (int, error) {
 	if len(clean) == 0 {
 		return 0, errNoBronze
 	}
+	// M6 gate: only verified outcomes are admitted to gold. Unverified events stay
+	// in Bronze and are never materialized.
+	admitted := make([]pipeline.SilverEvent, 0, len(clean))
+	for _, ev := range clean {
+		if admissible(ev.Outcome) {
+			admitted = append(admitted, ev)
+		}
+	}
+	if len(admitted) == 0 {
+		return 0, errNoVerified
+	}
 	g := &pipeline.SplitGenerator{Splits: []pipeline.SplitSpec{{Name: "train"}}}
-	eps, _, err := pipeline.Materialize(clean, g, "deterministic-v1", "v1", "supervision-v1", 768)
+	eps, _, err := pipeline.Materialize(admitted, g, "deterministic-v1", "v1", "supervision-v1", 768)
 	if err != nil {
 		return 0, err
 	}
 	if err := pipeline.WriteJSONL(goldPath, eps); err != nil {
 		return 0, err
+	}
+	// Record each admission next to gold so every gold episode is traceable to the
+	// outcome flags that admitted it.
+	if err := recordAdmissions(filepath.Join(filepath.Dir(goldPath), "gold_admissions.jsonl"), eps); err != nil {
+		return 0, fmt.Errorf("record admissions: %w", err)
 	}
 	return len(eps), nil
 }

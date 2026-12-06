@@ -38,7 +38,9 @@ func TestWindowMissSlashesBondAndQueuesConsensusEvidence(t *testing.T) {
 	if err := o.RegisterChain(reg); err != nil {
 		t.Fatalf("register bonded chain: %v", err)
 	}
-	rec := projectTestRollupAs(t, o, "bonded-chain", reg.Authors[0].Address, reg.Authors[0].PubKey, key)
+	// Phase 2 (FINDINGS H2): projected rollups are never slashed, so the window
+	// miss is exercised on a signed checkpoint.
+	rec := admitTestCheckpointAs(t, o, "bonded-chain", reg.Authors[0].Address, key)
 	rec.FinalBy = time.Now().Add(-time.Second) // force an already-expired window
 	o.sweepOnce()
 

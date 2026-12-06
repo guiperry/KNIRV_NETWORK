@@ -44,6 +44,20 @@ COMPONENT_TESTS=(
 	"AuthoritySessionRetirement"
 	"AuthorityRollout"
 	"ReplicationFollower"
+	"ErrorNodeVisibility"
+	"CheckpointPosterDelivery"
+	# Phase 2 (2026-12-03): fixed behaviour of the former OpenFinding* tests.
+	"CheckpointProofGriefFixed"
+	"CheckpointRollupOverwriteFixed"
+	"CheckpointViolationCascadeFixed"
+	"CheckpointRejectedPredecessorFixed"
+	"CheckpointOrderedFinality"
+	"ReplicationSourceFaultRecovers"
+	"ErrorVisibilityNoVerifierHonest"
+	"ErrorOwnerSpoofRefused"
+	"ErrorDuplicatePublicRefused"
+	"CheckpointPosterLostPostRecovers"
+	"CheckpointPosterLostAckRecovers"
 )
 
 # Negative tests: each is a deliberately broken variant of an invariant above
@@ -63,6 +77,24 @@ NEGATIVE_TESTS=(
 	"BrokenAuthorityRolloutBreakGlass"
 	"BrokenAuthorityRolloutRejectValid"
 	"BrokenReplicationNonExtendingApply"
+	# Phase 2: audited (pre-fix) behaviour of the fixed findings; each must
+	# still find its bug, which shows the monitors detect the original issue.
+	"BrokenCheckpointProofGrief"
+	"BrokenCheckpointRollupOverwrite"
+	"BrokenCheckpointViolationCascade"
+	"BrokenCheckpointRejectedPredecessor"
+	"BrokenReplicationSourceFault"
+	"BrokenErrorOwnerSpoof"
+	"BrokenErrorDuplicatePublic"
+	"BrokenPosterLostPostStall"
+	"BrokenPosterLostAckNoProver"
+)
+
+# Open findings (tla/FINDINGS.md): tests that model CURRENT code behaviour on
+# a scenario the code gets wrong. Empty since the phase-2 fixes (2026-12-03):
+# every former OpenFinding* test became a positive *Fixed/*Recovers/*Refused
+# test plus a Broken* negative test. M6 (launcher) has no P model.
+OPEN_FINDING_TESTS=(
 )
 
 # P compiler configuration
@@ -174,6 +206,24 @@ run_negative_test() {
     fi
     echo -e "${RED}✗ Broken variant was NOT caught: $test_name${NC}"
     return 1
+}
+
+# Run open-finding tests: report which findings are still present (bug found)
+# and which no longer reproduce (fixed, or the model drifted).
+run_open_finding_tests() {
+    local present=0
+    local gone=0
+    for test in "${OPEN_FINDING_TESTS[@]}"; do
+        if run_negative_test "$test"; then
+            ((++present))
+        else
+            ((++gone)) || true
+        fi
+        echo ""
+    done
+    echo -e "Open findings still present: $present"
+    echo -e "No longer reproduced:        $gone"
+    return 0
 }
 
 # Run negative tests
@@ -417,6 +467,7 @@ usage() {
     echo "  network       Run network-wide tests only"
     echo "  component     Run component tests only"
     echo "  compile       Compile P modules only"
+    echo "  findings      Run open-finding tests (tla/FINDINGS.md)"
     echo "  test <name>   Run a specific test"
     echo "  list          List available tests"
     echo "  report        Generate test report"
@@ -462,6 +513,11 @@ main() {
             initialize
             compile_modules
             ;;
+        findings)
+            initialize
+            compile_modules
+            run_open_finding_tests
+            ;;
         test)
             if [ -z "$2" ]; then
                 echo -e "${RED}Error: Test name required${NC}"
@@ -485,6 +541,11 @@ main() {
             echo ""
             echo "Negative tests (must find a bug):"
             for test in "${NEGATIVE_TESTS[@]}"; do
+                echo "  - $test"
+            done
+            echo ""
+            echo "Open findings (bug found = finding still present):"
+            for test in "${OPEN_FINDING_TESTS[@]}"; do
                 echo "  - $test"
             done
             ;;

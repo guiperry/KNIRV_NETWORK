@@ -130,6 +130,32 @@ type VerifierAttestation struct {
 	Approved   bool   `json:"approved"`
 	Envelope   []byte `json:"envelope"`
 	Signature  []byte `json:"signature"` // Cosmos secp256k1 r|s over the KNIRV envelope
+	// ProofHash optionally binds the attestation to one exact transition
+	// proof: TransitionProofHash(proofSystem, transitionProof). When it is set
+	// (32 bytes) the signed payload is AttestationMessage || ProofHash and the
+	// Oracle accepts the attestation only for that proof (FINDINGS H1).
+	// Attestations without it are the legacy format and are still accepted.
+	ProofHash []byte `json:"proof_hash,omitempty"`
+}
+
+// TransitionProofHash is the proof binding carried by VerifierAttestation.ProofHash:
+// sha256(proofSystem || 0x00 || transitionProof). An empty proofSystem means
+// hashchain-v0.
+func TransitionProofHash(proofSystem string, transitionProof []byte) []byte {
+	if proofSystem == "" {
+		proofSystem = "hashchain-v0"
+	}
+	h := sha256.New()
+	h.Write([]byte(proofSystem))
+	h.Write([]byte{0})
+	h.Write(transitionProof)
+	return h.Sum(nil)
+}
+
+// AttestationMessageWithProof is the payload a verifier signs when it binds its
+// attestation to a transition proof: AttestationMessage || proofHash.
+func AttestationMessageWithProof(leafIndex uint64, checkpointHash [32]byte, approved bool, proofHash []byte) []byte {
+	return append(AttestationMessage(leafIndex, checkpointHash, approved), proofHash...)
 }
 
 // AttestationMessage is the canonical payload wrapped by the KNIRV service

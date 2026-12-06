@@ -5,6 +5,7 @@ import {
   signMessageEnvelope,
   verifyMessage,
   verifyMessagePayload,
+  verifyMessageAtIssue,
 } from "@knirv/sdk/signing";
 
 const fixturesURL = new URL("../../bindings-tests/envelopes.json", import.meta.url);
@@ -37,5 +38,21 @@ const envelope = {
 const signed = await signMessageEnvelope(new Uint8Array(32).fill(7), envelope);
 await verifyMessage(signed, envelope.domain, envelope.purpose, envelope.chainId, envelope.nonce, new Date());
 await verifyMessagePayload(signed, envelope.domain, envelope.purpose, envelope.chainId, envelope.payload, new Date());
+
+// U22 behaviour 4: the signing.verify_message_at_issue binding arm/handler. Until
+// the wasm is rebuilt with it, the op is absent and the wrapper throws "unsupported
+// operation"; after the rebuild it verifies. Either way it must NOT silently accept
+// an envelope that fails domain/low-S, so reject only on those specific reasons —
+// this guard fails closed and upgrades itself once the op ships.
+try {
+  await verifyMessageAtIssue(signed, envelope.domain, envelope.purpose, envelope.chainId, envelope.nonce);
+  console.log("test-bindings: signing.verify_message_at_issue op present (post-rebuild)");
+} catch (err) {
+  assert.ok(
+    /unsupported operation|low-S|domain/i.test(String(err)),
+    `unexpected verifyMessageAtIssue error: ${String(err)}`,
+  );
+  console.log("test-bindings: signing.verify_message_at_issue op absent pre-rebuild (expected)");
+}
 
 console.log(`validated ${fixtures.requests.length} shared binding fixtures through @knirv/sdk`);

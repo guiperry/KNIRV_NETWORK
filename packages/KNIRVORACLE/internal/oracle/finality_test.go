@@ -251,7 +251,9 @@ func TestFinalityAttestationAccumulation(t *testing.T) {
 
 func TestFinalityWindowMissSweeper(t *testing.T) {
 	o := newPhase4Oracle(t)
-	rec := projectTestRollup(t, o, "knirvchain-sweep")
+	// Phase 2 (FINDINGS H2): the sweeper skips projected rollups; it rejects
+	// signed checkpoints.
+	rec := admitTestCheckpoint(t, o, "knirvchain-sweep")
 	// Force a window miss: the wall-clock deadline is already in the past.
 	rec.FinalBy = time.Now().Add(-time.Second)
 	rootBefore := o.MMRRoot()
@@ -288,7 +290,7 @@ func TestFinalityWindowExpiresByWallClockEvenWithHeartbeatDisabled(t *testing.T)
 	defer engine.Stop()
 	heightAtStart := engine.GetHeight()
 
-	rec := projectTestRollup(t, o, "clock-window")
+	rec := admitTestCheckpoint(t, o, "clock-window") // phase 2: rollups are not swept (H2)
 	// Force an already-expired deadline instead of waiting on a real window.
 	rec.FinalBy = time.Now().Add(-time.Millisecond)
 
@@ -383,8 +385,11 @@ func TestFinalityTamperedProofRejected(t *testing.T) {
 	if _, err := o.SubmitFinality(fin); err == nil {
 		t.Fatal("expected rejection of tampered transition proof")
 	}
-	if got := o.GetCheckpointRecords("knirvchain-tamper")[0].Status; got != types.CheckpointRejected {
-		t.Fatalf("status = %s, want rejected tombstone", got)
+	// Phase 2 (FINDINGS H1): the tampered proof is refused but the checkpoint
+	// is NOT tombstoned or slashed; anyone can submit a bad proof.
+	got := o.GetCheckpointRecords("knirvchain-tamper")[0]
+	if got.Status != types.CheckpointProvisional || got.RejectionLeaf != nil {
+		t.Fatalf("status = %s rejection=%v, want provisional and untouched", got.Status, got.RejectionLeaf)
 	}
 }
 

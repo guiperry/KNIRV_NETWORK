@@ -60,7 +60,15 @@ type Violation struct {
 	Reason     string    `json:"reason"`
 	Amount     uint64    `json:"amount"`
 	OccurredAt time.Time `json:"occurred_at"`
+	// Resolution (FINDINGS H3). A resolved violation no longer blocks finality
+	// for the chain; it stays in the list as evidence.
+	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
+	ResolvedBy string     `json:"resolved_by,omitempty"`
+	Resolution string     `json:"resolution,omitempty"`
 }
+
+// Open reports whether the violation is still unresolved.
+func (v Violation) Open() bool { return v.ResolvedAt == nil }
 
 type authorityState struct {
 	mu         sync.Mutex
@@ -219,7 +227,51 @@ func (r *Registry) AddViolation(v Violation) (bool, error) {
 	return true, r.auth.persistLocked()
 }
 
-// Violations lists the violations recorded against a chain.
+// ResolveViolation marks a recorded violation resolved (FINDINGS H3). It returns
+// the violation's chain id. Resolving an unknown or already resolved violation
+// is an error, so a replayed resolution changes nothing.
+func (r *Registry) ResolveViolation(key, by, reason string) (string, error) {
+	if key == "" || by == "" || reason == "" {
+		return "", fmt.Errorf("violation key, resolver and reason are required")
+	}
+	r.auth.mu.Lock()
+	defer r.auth.mu.Unlock()
+	for i := range r.auth.violations {
+		v := &r.auth.violations[i]
+		if v.Key != key {
+			continue
+		}
+		if !v.Open() {
+			return v.ChainID, fmt.Errorf("violation %q is already resolved", key)
+		}
+		now := time.Now().UTC()
+		v.ResolvedAt = &now
+		v.ResolvedBy = by
+		v.Resolution = reason
+		if err := r.auth.persistLocked(); err != nil {
+			v.ResolvedAt, v.ResolvedBy, v.Resolution = nil, "", ""
+			return v.ChainID, err
+		}
+		return v.ChainID, nil
+	}
+	return "", fmt.Errorf("violation %q not found", key)
+}
+
+// OpenViolations lists the unresolved violations recorded against a chain.
+// Only these block finality and pause the proof-window clock.
+func (r *Registry) OpenViolations(chainID string) []Violation {
+	r.auth.mu.Lock()
+	defer r.auth.mu.Unlock()
+	var out []Violation
+	for _, v := range r.auth.violations {
+		if v.ChainID == chainID && v.Open() {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// Violations lists the violations recorded against a chain (open and resolved).
 func (r *Registry) Violations(chainID string) []Violation {
 	r.auth.mu.Lock()
 	defer r.auth.mu.Unlock()

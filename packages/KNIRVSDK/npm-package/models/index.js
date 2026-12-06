@@ -221,6 +221,11 @@ export class ModelsClient {
             method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tokens }),
         });
     }
+    /** Go-parity name (`Decide` in go-package/models/heart.go). Same HEART decision
+     *  route as `reason`; it adds no new endpoint. */
+    decide(tokens) {
+        return this.reason(tokens);
+    }
     /** Choice-set questions (knirv-heart/v2 models). A v1 model answers with a
      *  "no choice-set heads" error, rejecting the request just like every other runtime. */
     reasonSets(questions) {

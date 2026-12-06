@@ -1038,7 +1038,7 @@ func (o *Oracle) applyReplicaSnapshot(snapshot replica.Snapshot) error {
 		if record == nil {
 			return fmt.Errorf("nil replicated checkpoint record")
 		}
-		records[recordKey(record.Checkpoint.ChainID, record.Checkpoint.StartHeight)] = record
+		records[recordKeyFor(record)] = record
 	}
 	o.checkpoint.records = records
 	o.checkpoint.leafLog = leaves

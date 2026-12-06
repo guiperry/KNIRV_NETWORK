@@ -67,6 +67,17 @@ type ErrorSubmission struct {
 	Severity       int
 	Source         *SourceRef
 	SubmitterDVEID string
+	// Owner is the Cortex that owns the node. A submission with an owner is
+	// private by default (15.1). Empty means no owner: a public node.
+	Owner string
+	// Visibility is set explicitly by the CLI or Forge. Empty means the default.
+	Visibility Visibility
+	// ContentBinding, when set on a private submission, binds the node ID to
+	// the submission's full content (the commit's error_root) as well as to
+	// owner and signature. Callers set it when Owner is not authenticated
+	// (FINDINGS M3), so a third party cannot squat the owner's node ID with
+	// different content. Empty keeps the owner+signature ID.
+	ContentBinding string
 }
 
 // ErrorSubmitResult reports the node a submission resolved to.
@@ -93,9 +104,10 @@ type NearMatch struct {
 // node. It runs while errorsMutex is held, from inside SubmitErrorNode. A hook
 // must not call back into the locator: no SubmitErrorNode, ErrorNodeDedup,
 // SetNearMatchHook, or any other method that takes errorsMutex, or it
-// deadlocks. It is unset in production: the similarity threshold comes from
-// the DRQ clustering config, which does not exist yet (plan D5a.3). Until then
-// no near match is ever reported.
+// deadlocks. A hook must not return or log private node data (owner decision
+// Q413, artificial_identity_pivot.md 15.1). It is unset in production: the
+// similarity threshold comes from the DRQ clustering config, which does not
+// exist yet (plan D5a.3). Until then no near match is ever reported.
 type NearMatchFunc func(signature string, sub ErrorSubmission) (NearMatch, bool)
 
 // SetNearMatchHook installs the near-match hook. Passing nil disables it. The
@@ -225,8 +237,19 @@ func (nrv *LocatorSystem) SubmitErrorNode(sub ErrorSubmission) (ErrorSubmitResul
 	if sub.SubmitterDVEID != "" && !dveSubmitterPattern.MatchString(sub.SubmitterDVEID) {
 		return ErrorSubmitResult{}, ErrInvalidSubmitterDVE
 	}
+	vis, err := resolveSubmissionVisibility(sub)
+	if err != nil {
+		return ErrorSubmitResult{}, err
+	}
 	signature := ErrorSignature(sub.ErrorType, sub.Description)
 	errorID := errorNodeIDForSignature(signature)
+	if vis == VisibilityPrivate {
+		// Scoped per owner: another Cortex filing the same failure gets its own node.
+		errorID = errorNodeIDForOwner(sub.Owner, signature)
+		if sub.ContentBinding != "" {
+			errorID = errorNodeIDForOwnerContent(sub.Owner, signature, sub.ContentBinding)
+		}
+	}
 	now := errorSightingNow()
 
 	errorContext, err := NewErrorContextStruct(sub.Context)
@@ -252,7 +275,7 @@ func (nrv *LocatorSystem) SubmitErrorNode(sub ErrorSubmission) (ErrorSubmitResul
 		candidate.Resolution = resolutionPath
 	}
 
-	result, created, err := nrv.submitErrorLocked(sub, candidate, now)
+	result, created, err := nrv.submitErrorLocked(sub, candidate, now, vis)
 	if err != nil {
 		return ErrorSubmitResult{}, err
 	}
@@ -270,15 +293,40 @@ func (nrv *LocatorSystem) SubmitErrorNode(sub ErrorSubmission) (ErrorSubmitResul
 	return result, nil
 }
 
+// namableLocked reports whether a near-match result that names node id may be
+// returned to a submitter who holds no read grant. Only a public node that
+// exists is namable. A private node is not, and an unreadable visibility record
+// is treated as private (fail closed). Callers hold errorsMutex.
+func (nrv *LocatorSystem) namableLocked(id string) bool {
+	if _, ok := nrv.errorNodes[id]; !ok {
+		return false
+	}
+	vis, _, err := nrv.effectiveVisibilityLocked(id)
+	if err != nil {
+		return false
+	}
+	return vis == VisibilityPublic
+}
+
 // submitErrorLocked is the compare-and-set. It holds errorsMutex from lookup to
 // write, so no other submission can interleave. created reports whether the
 // node is new. The stored node is replaced by a clone, so a failed write leaves
 // memory unchanged.
-func (nrv *LocatorSystem) submitErrorLocked(sub ErrorSubmission, candidate *ErrorNode, now time.Time) (ErrorSubmitResult, bool, error) {
+func (nrv *LocatorSystem) submitErrorLocked(sub ErrorSubmission, candidate *ErrorNode, now time.Time, vis Visibility) (ErrorSubmitResult, bool, error) {
 	nrv.errorsMutex.Lock()
 	defer nrv.errorsMutex.Unlock()
 
 	id := candidate.Id
+	if vis == VisibilityPublic {
+		if _, ok := nrv.errorNodes[id]; !ok {
+			// FINDINGS M7: an owner-scoped node that was published already is
+			// the public node for this signature; count the submission there
+			// instead of creating a second public node.
+			if alt := nrv.publicNodeForSignatureLocked(candidate.ErrorSignature, id); alt != "" {
+				id = alt
+			}
+		}
+	}
 	if existing, ok := nrv.errorNodes[id]; ok {
 		rec, err := nrv.errorDedupLocked(id)
 		if err != nil {
@@ -319,8 +367,12 @@ func (nrv *LocatorSystem) submitErrorLocked(sub ErrorSubmission, candidate *Erro
 		rec.Sightings[sub.SubmitterDVEID] = now.Unix()
 	}
 	res := ErrorSubmitResult{Outcome: ErrorOutcomeCreated, OriginatorDVEID: sub.SubmitterDVEID, CountIncremented: true}
-	if nrv.nearMatch != nil {
-		if m, ok := nrv.nearMatch(candidate.ErrorSignature, sub); ok && m.NodeID != id {
+	// The near-match hook is skipped for a private submission: its answer names
+	// another node, and that could reveal a private node to the submitter.
+	if nrv.nearMatch != nil && vis == VisibilityPublic {
+		// A near match is named to this submitter only if the named node is
+		// public. Submissions carry no read grant, so a private node is never named.
+		if m, ok := nrv.nearMatch(candidate.ErrorSignature, sub); ok && m.NodeID != id && nrv.namableLocked(m.NodeID) {
 			// Flagged in the same cluster, never merged.
 			candidate.ClusterId = m.ClusterID
 			rec.SuspectedDuplicateOf = m.NodeID
@@ -335,10 +387,20 @@ func (nrv *LocatorSystem) submitErrorLocked(sub ErrorSubmission, candidate *Erro
 	if err := nrv.persistErrorDedupLocked(rec); err != nil {
 		return ErrorSubmitResult{}, false, fmt.Errorf("persist duplicate record for %s: %w", id, err)
 	}
+	// The visibility record is written before the node. A node with no record
+	// reads as public, so a private node must never exist without its record.
+	visRec := newCreationVisibility(id, sub.Owner, vis, now)
+	if err := nrv.persistErrorVisibilityLocked(visRec); err != nil {
+		return ErrorSubmitResult{}, false, fmt.Errorf("persist visibility for %s: %w", id, err)
+	}
 	if err := nrv.persistErrorNodeLocked(candidate); err != nil {
 		return ErrorSubmitResult{}, false, fmt.Errorf("persist error node %s: %w", id, err)
 	}
 	nrv.errorNodes[id] = candidate
+	if nrv.errorVisibility == nil {
+		nrv.errorVisibility = map[string]*ErrorVisibilityRecord{}
+	}
+	nrv.errorVisibility[id] = visRec
 	if nrv.errorDedup == nil {
 		nrv.errorDedup = map[string]*errorDedupRecord{}
 	}

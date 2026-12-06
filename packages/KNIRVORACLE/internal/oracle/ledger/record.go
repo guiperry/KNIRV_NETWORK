@@ -27,6 +27,13 @@ const (
 	KindGovernanceState = "governance_state"
 	KindBondHold        = "bond_hold"
 	KindBondRelease     = "bond_release"
+
+	// Per-Connection NRN spend-hold records (M4 / pivot §7 + §11). These ride the
+	// same replicated ledger as the bond escrow so a promoted root reconstructs
+	// every reservation and partial capture (failover, pivot §8).
+	KindSpendHold    = "spend_hold"
+	KindSpendCapture = "spend_capture"
+	KindSpendSettle  = "spend_settle"
 )
 
 // Genesis is written once, when the log is empty.
@@ -153,4 +160,54 @@ type BondRelease struct {
 	BootNodeAddress string `json:"boot_node_address,omitempty"`
 	ConsumedChainID string `json:"consumed_chain_id,omitempty"`
 	Status          string `json:"status"`
+}
+
+// Spend-hold statuses for the on-disk record.
+const (
+	SpendStatusPending         = "spend-pending"
+	SpendStatusCapturedPartial = "spend-captured-partial"
+	SpendStatusCapturedFull    = "spend-captured-full"
+	SpendStatusSettled         = "spend-settled"
+)
+
+// SpendHold opens a per-Connection NRN spend hold: the operator escrows the
+// Connection's full allowance (cap) and the token tracks a running captured total.
+// A call that fails never captures, so it costs nothing.
+type SpendHold struct {
+	HoldID         string `json:"hold_id"`
+	ConnectionID   string `json:"connection_id"`
+	Operator       string `json:"operator"`
+	Cap            string `json:"cap"`
+	RootRegistryID string `json:"root_registry_id"`
+	ExpiresAtUnix  uint64 `json:"expires_at_unix"`
+	EscrowAddr     string `json:"escrow_addr"`
+	Status         string `json:"status"`
+}
+
+// SpendCapture records a partial capture of `Cost` from a spend hold after a
+// successful call. The captured amount is split per pivot §7 (50/25/15/10) and
+// moved from the escrow to the four destinations in one batch; the replay applies
+// the same moves so a promoted root sees identical captured totals.
+type SpendCapture struct {
+	HoldID     string `json:"hold_id"`
+	CallID     string `json:"call_id"`
+	Cost       string `json:"cost"`
+	EscrowAddr string `json:"escrow_addr"`
+	Burn       string `json:"burn"`
+	Publisher  string `json:"publisher"`
+	Host       string `json:"host"`
+	Proctor    string `json:"proctor"`
+	BurnAddr   string `json:"burn_addr"`
+	PubAddr    string `json:"pub_addr"`
+	HostAddr   string `json:"host_addr"`
+	ProcAddr   string `json:"proc_addr"`
+}
+
+// SpendSettle closes a spend hold: it marks the hold settled after the uncaptured
+// remainder has been refunded to the operator (recorded as a TokenTransfer).
+type SpendSettle struct {
+	HoldID    string `json:"hold_id"`
+	Spent     string `json:"spent"`
+	Remainder string `json:"remainder"`
+	Status    string `json:"status"`
 }

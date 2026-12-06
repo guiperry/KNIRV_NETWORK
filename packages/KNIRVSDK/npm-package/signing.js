@@ -119,6 +119,14 @@ export async function verifyMessage(signed, expectedDomain, expectedPurpose, exp
     assertLowS(fromBase64(signed.signature));
     callLocal('signing.verify_message', { signed, domain: expectedDomain, purpose: expectedPurpose, chain_id: expectedChainId, nonce: expectedNonce, now_unix: unixSeconds(now) });
 }
+// verifyMessageAtIssue verifies a signed message against its own validity window
+// (evaluated at the envelope's issued-at time) for archival re-verification of
+// envelopes that may now be outside their original window. No-op until
+// knirv_core.wasm is rebuilt with the signing.verify_message_at_issue binding.
+export async function verifyMessageAtIssue(signed, expectedDomain, expectedPurpose, expectedChainId, expectedNonce) {
+    assertLowS(fromBase64(signed.signature));
+    callLocal('signing.verify_message_at_issue', { signed, domain: expectedDomain, purpose: expectedPurpose, chain_id: expectedChainId, nonce: expectedNonce });
+}
 export async function verifyMessagePayload(signed, expectedDomain, expectedPurpose, expectedChainId, expectedPayload, now) {
     assertLowS(fromBase64(signed.signature));
     callLocal('signing.verify_message_payload', { signed, domain: expectedDomain, purpose: expectedPurpose, chain_id: expectedChainId, payload_base64: toBase64(expectedPayload), now_unix: unixSeconds(now) });

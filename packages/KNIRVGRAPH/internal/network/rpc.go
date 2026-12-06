@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -563,6 +564,9 @@ func (rpc *RPCServer) getAllVectors(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vectors := rpc.nrvSystem.GetAllVectors()
+	if !internalTokenOK(r) {
+		vectors = rpc.nrvSystem.VisibleVectors(vectors, locator.ReadGrant{})
+	}
 	json.NewEncoder(w).Encode(vectors)
 }
 
@@ -611,6 +615,9 @@ func (rpc *RPCServer) resolveTarget(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if !internalTokenOK(r) {
+		vectors = rpc.nrvSystem.VisibleVectors(vectors, locator.ReadGrant{})
+	}
 	json.NewEncoder(w).Encode(vectors)
 }
 
@@ -620,15 +627,15 @@ func (rpc *RPCServer) getAllErrors(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(getDemoErrors())
 		return
 	}
-	all := rpc.nrvSystem.GetAllErrorNodes()
 	// The backend (internal token) reads the full record, so its Testlab and
 	// dataset routes keep code_context and project_path (Q83).
 	if internalTokenOK(r) {
-		json.NewEncoder(w).Encode(all)
+		json.NewEncoder(w).Encode(rpc.nrvSystem.GetAllErrorNodes())
 		return
 	}
-	// Public listing: source cut to digests, code and absolute paths removed (plan D-12, Q83).
-	json.NewEncoder(w).Encode(locator.PublicErrorNodes(all))
+	// Public listing: private nodes are left out (15.1), and the rest have their
+	// source cut to digests, code and absolute paths removed (plan D-12, Q83).
+	json.NewEncoder(w).Encode(locator.PublicErrorNodes(rpc.nrvSystem.VisibleErrorNodes(locator.ReadGrant{})))
 }
 
 // createError serves POST /graph/errors. It is internal-only: KNIRVSERVER
@@ -711,6 +718,9 @@ type ErrorNodeCommit struct {
 	// keys and free text. ErrorRoot does not cover it yet; binding it into the
 	// signed root is a follow-up.
 	SourceRef json.RawMessage `json:"source_ref,omitempty"`
+	// Visibility is optional: "private" or "public". Empty means the default:
+	// private, since the commit names a signer (15.1).
+	Visibility string `json:"visibility,omitempty"`
 }
 
 // decodeCommitSource parses the optional source_ref of an error commit. Unknown
@@ -737,6 +747,41 @@ type errorNodeCommitClaim struct {
 	Description string                 `json:"description"`
 	Context     map[string]interface{} `json:"context"`
 	Severity    int                    `json:"severity"`
+	Visibility  string                 `json:"visibility,omitempty"`
+}
+
+// errorNodeCommitSigningDomain versions the bytes an error commit signs.
+const errorNodeCommitSigningDomain = "knirv.error-node-commit.v1"
+
+// errorNodeCommitSigned is the byte string an error commit's signature covers.
+// encoding/json writes the fields in declaration order, so the bytes are fixed.
+type errorNodeCommitSigned struct {
+	Domain        string          `json:"domain"`
+	SchemaVersion string          `json:"schema_version"`
+	ErrorRoot     string          `json:"error_root"`
+	SignerID      string          `json:"signer_id"`
+	SigningKeyID  string          `json:"signing_key_id"`
+	SourceRef     json.RawMessage `json:"source_ref,omitempty"`
+}
+
+// ErrorNodeCommitSigningPayload returns the bytes the signer of an error
+// commit signs: the domain, schema, error_root (which covers type,
+// description, context, severity and visibility), the signer identity and the
+// optional source_ref.
+func ErrorNodeCommitSigningPayload(commit ErrorNodeCommit) ([]byte, error) {
+	var src json.RawMessage
+	if len(commit.SourceRef) > 0 && string(commit.SourceRef) != "null" {
+		var buf bytes.Buffer
+		if err := json.Compact(&buf, commit.SourceRef); err != nil {
+			return nil, err
+		}
+		src = buf.Bytes()
+	}
+	return json.Marshal(errorNodeCommitSigned{
+		Domain: errorNodeCommitSigningDomain, SchemaVersion: commit.SchemaVersion,
+		ErrorRoot: commit.ErrorRoot, SignerID: commit.SignerID, SigningKeyID: commit.SigningKeyID,
+		SourceRef: src,
+	})
 }
 
 func errorNodeCommitRoot(claim errorNodeCommitClaim) (string, error) {
@@ -772,7 +817,7 @@ func (rpc *RPCServer) createErrorCommit(w http.ResponseWriter, r *http.Request) 
 	}
 	expectedRoot, err := errorNodeCommitRoot(errorNodeCommitClaim{
 		ErrorType: commit.ErrorType, Description: commit.Description,
-		Context: commit.Context, Severity: commit.Severity,
+		Context: commit.Context, Severity: commit.Severity, Visibility: commit.Visibility,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -787,6 +832,28 @@ func (rpc *RPCServer) createErrorCommit(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+
+	// FINDINGS M3: the owner is commit.SignerID. When a signature verifier is
+	// installed (the same one that checks visibility changes) the commit must
+	// be signed by that signer. Without one the owner stays unauthenticated,
+	// so a private node's ID is also bound to the committed content: a third
+	// party can no longer pre-create the owner's node with other content.
+	contentBinding := ""
+	if rpc.nrvSystem != nil {
+		payload, perr := ErrorNodeCommitSigningPayload(commit)
+		if perr != nil {
+			http.Error(w, perr.Error(), http.StatusInternalServerError)
+			return
+		}
+		switch verr := rpc.nrvSystem.VerifyOwnerSignature(commit.SignerID, payload, commit.Signature); {
+		case verr == nil:
+		case errors.Is(verr, locator.ErrVisibilityNoVerifier):
+			contentBinding = commit.ErrorRoot
+		default:
+			http.Error(w, "error commit signature does not verify for signer_id", http.StatusUnauthorized)
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -804,19 +871,33 @@ func (rpc *RPCServer) createErrorCommit(w http.ResponseWriter, r *http.Request) 
 		rpc.logger.Warn("Stripped resolver claims from committed error context",
 			zap.Strings("keys", stripped), zap.String("signer_id", commit.SignerID))
 	}
-	errorNode, err := rpc.nrvSystem.CreateErrorNode(commit.ErrorType, commit.Description, errContext, commit.Severity, source)
+	res, err := rpc.nrvSystem.SubmitErrorNode(locator.ErrorSubmission{
+		ErrorType:      commit.ErrorType,
+		Description:    commit.Description,
+		Context:        errContext,
+		Severity:       commit.Severity,
+		Source:         source,
+		Owner:          commit.SignerID,
+		Visibility:     locator.Visibility(commit.Visibility),
+		ContentBinding: contentBinding,
+	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	errorNode := res.Node
 	rpc.logger.Info("ErrorNode committed via validation-proof-style envelope",
 		zap.String("error_id", errorNode.Id), zap.String("error_root", commit.ErrorRoot),
 		zap.String("signer_id", commit.SignerID), zap.String("project_id", commit.ProjectID),
 		zap.String("session_id", commit.SessionID),
 	)
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"error_node": locator.PublicErrorNode(errorNode), "error_root": commit.ErrorRoot, "schema_version": ErrorNodeCommitSchema,
-	})
+	reply := map[string]interface{}{"error_root": commit.ErrorRoot, "schema_version": ErrorNodeCommitSchema}
+	// A private node is never echoed to an unauthenticated committer: whoever
+	// sends a repeat of its signature would otherwise read the node back.
+	if vis, _, _, verr := rpc.nrvSystem.ErrorNodeVisibility(errorNode.Id); verr == nil && vis == locator.VisibilityPublic {
+		reply["error_node"] = locator.PublicErrorNode(errorNode)
+	}
+	json.NewEncoder(w).Encode(reply)
 }
 
 func (rpc *RPCServer) getAllSkills(w http.ResponseWriter, r *http.Request) {

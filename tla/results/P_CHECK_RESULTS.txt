@@ -1,0 +1,54 @@
+FullNetworkComposition                     pass
+ErrorToSkillToCrossChain                   pass
+ValidationPipeline                         pass
+NetworkMaliciousBehaviorRejection          pass
+TokenTransferConsistency                   pass
+GovernanceLifecycle                        pass
+SkillRegistration                          pass
+NodeTransformation                         pass
+KnowledgeGraphConsistency                  pass
+P2PConnectivity                            pass
+ValidationExecution                        pass
+BaseLayerStorage                           pass
+CheckpointFinalityProtocol                 pass
+AuthorityRecordChain                       pass
+AuthorityScope                             pass
+AuthoritySessionRetirement                 pass
+AuthorityRollout                           pass
+ReplicationFollower                        pass
+ErrorNodeVisibility                        pass
+CheckpointPosterDelivery                   pass
+CheckpointProofGriefFixed                  pass
+CheckpointRollupOverwriteFixed             pass
+CheckpointViolationCascadeFixed            pass
+CheckpointRejectedPredecessorFixed         pass
+CheckpointOrderedFinality                  pass
+ReplicationSourceFaultRecovers             pass
+ErrorVisibilityNoVerifierHonest            pass
+ErrorOwnerSpoofRefused                     pass
+ErrorDuplicatePublicRefused                pass
+CheckpointPosterLostPostRecovers           pass
+CheckpointPosterLostAckRecovers            pass
+BrokenAuthorityRecordChainFork             BUG: Assertion Failed: components/authority/record_chain.p:59:13 an accepted record must extend the operator's chain head (no fork, no gap)
+BrokenAuthorityScope                       BUG: Assertion Failed: components/authority/scope.p:96:13 accepted scope is not covered by the session certificate
+BrokenAuthorityGrantIgnored                BUG: Assertion Failed: components/authority/scope.p:98:13 accepted scope is not covered by the operator's registered authority
+BrokenAuthorityTierRootIgnored             BUG: Assertion Failed: components/authority/scope.p:94:13 T2/T3 accepted from a non-root operator
+BrokenAuthorityT1OwnScopeIgnored           BUG: Assertion Failed: components/authority/scope.p:95:13 T1 accepted outside the operator's own scope
+BrokenAuthorityUnregisteredAccepted        BUG: Assertion Failed: components/authority/scope.p:92:13 accepted action from an unregistered operator
+BrokenAuthoritySessionRetirement           BUG: Assertion Failed: components/authority/session.p:89:13 a retired session key signed a record issued after its retirement
+BrokenAuthoritySessionCertStartOnly        BUG: Assertion Failed: components/authority/session.p:89:13 a retired session key signed a record issued after its retirement
+BrokenAuthorityRolloutObserveReject        BUG: Assertion Failed: components/authority/rollout.p:112:13 observe mode must never reject
+BrokenAuthorityRolloutEnforceAccept        BUG: Assertion Failed: components/authority/rollout.p:100:13 under enforce, an action without a verifying record was accepted
+BrokenAuthorityRolloutBreakGlass           BUG: Assertion Failed: components/authority/rollout.p:102:13 a break-glass record was accepted without being flagged
+BrokenAuthorityRolloutRejectValid          BUG: Assertion Failed: components/authority/rollout.p:113:13 an action with a verifying record was rejected
+BrokenReplicationNonExtendingApply         BUG: Assertion Failed: components/oracle/replication_machine.p:134:13 an applied head must extend, never shrink, the MMR
+BrokenCheckpointProofGrief                 BUG: Assertion Failed: components/oracle/checkpoint_machine.p:269:13 a valid, quorum-approved checkpoint is never slashed for a failed proof
+BrokenCheckpointRollupOverwrite            BUG: Assertion Failed: components/oracle/checkpoint_machine.p:261:13 a final checkpoint never changes status (finality is irreversible)
+BrokenCheckpointViolationCascade           BUG: Assertion Failed: components/oracle/checkpoint_machine.p:271:13 no window-miss slash while the Oracle itself refuses finality
+BrokenCheckpointRejectedPredecessor        BUG: Assertion Failed: components/oracle/checkpoint_machine.p:263:17 a checkpoint never finalizes on top of a rejected predecessor
+BrokenReplicationSourceFault               BUG: Assertion Failed: components/oracle/replication_machine.p:164:13 a source data fault (signed head, mismatched unsigned data) must not put the standby in absorbing diverge
+BrokenErrorOwnerSpoof                      BUG: Assertion Failed: components/graph/error_visibility.p:152:13 the recorded owner of an error node is the party that wrote it
+BrokenErrorDuplicatePublic                 BUG: Assertion Failed: components/graph/error_visibility.p:170:13 dedup: at most one public node per error signature
+BrokenPosterLostPostStall                  BUG: Assertion Failed: components/chain/checkpoint_poster.p:166:13 every checkpoint the builder finalized is eventually admitted by the Oracle
+BrokenPosterLostAckNoProver                BUG: Assertion Failed: components/chain/checkpoint_poster.p:168:17 every admitted checkpoint gets a prover (otherwise it can only expire and be slashed)
+done rc=0

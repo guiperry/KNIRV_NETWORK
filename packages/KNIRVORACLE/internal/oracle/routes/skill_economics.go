@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/guiperry/knirv-sdk-go/signing"
 	"github.com/knirvcorp/knirvoracle/internal/oracle/types"
 )
 
@@ -36,9 +37,12 @@ func (r *OracleRoutes) checkInternalServiceToken(w http.ResponseWriter, req *htt
 }
 
 // handleSkillBurn burns NRN as the cost of canonicalizing a skill, on
-// behalf of an internal service caller (KNIRVGRAPH's DRQ skill-minting
-// pipeline) rather than a signed end user — see
-// token.NRN.BurnForSkillInvocation.
+// behalf of an internal service caller but authorized by the payer: the
+// request must carry a payer-signed SignedMessage (canonical KNIRV
+// signing, domain "knirv.oracle" / purpose "oracle-burn") over the burn,
+// exactly like the public /oracle/v3/token/burn/signed route. The internal
+// service token still gates the *caller service* (checkInternalServiceToken)
+// but no longer authorizes an arbitrary payer.
 func (r *OracleRoutes) handleSkillBurn(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -49,9 +53,11 @@ func (r *OracleRoutes) handleSkillBurn(w http.ResponseWriter, req *http.Request)
 	}
 
 	var burnReq struct {
-		From    string `json:"from"`
-		SkillID string `json:"skill_id"`
-		Amount  string `json:"amount"`
+		From      string `json:"from"`
+		SkillID   string `json:"skill_id"`
+		Amount    string `json:"amount"`
+		Nonce     uint64 `json:"nonce"`
+		Signature string `json:"signature"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&burnReq); err != nil {
 		http.Error(w, fmt.Sprintf("Invalid request: %v", err), http.StatusBadRequest)
@@ -71,8 +77,18 @@ func (r *OracleRoutes) handleSkillBurn(w http.ResponseWriter, req *http.Request)
 		http.Error(w, "Invalid amount", http.StatusBadRequest)
 		return
 	}
+	if strings.TrimSpace(burnReq.Signature) == "" {
+		http.Error(w, "signature is required", http.StatusBadRequest)
+		return
+	}
+	var signed signing.SignedMessage
+	if err := json.Unmarshal([]byte(burnReq.Signature), &signed); err != nil {
+		http.Error(w, fmt.Sprintf("Invalid signature: %v", err), http.StatusBadRequest)
+		return
+	}
 
-	receipt, err := r.oracle.GetNRNToken().BurnForSkillInvocation(fromAddr, burnReq.SkillID, amount)
+	reason := "skill-invocation:" + burnReq.SkillID
+	receipt, err := r.oracle.GetNRNToken().BurnSigned(fromAddr, amount, reason, burnReq.Nonce, signed)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Burn failed: %v", err), http.StatusBadRequest)
 		return

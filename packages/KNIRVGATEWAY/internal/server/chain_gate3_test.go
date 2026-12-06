@@ -405,6 +405,7 @@ func TestChainGate3_UnsetGatewayTokenHeaderAbsent(t *testing.T) {
 	}{
 		{http.MethodPost, "/api/chain/poaud/enable", chainGateToken(t, secret, "admin")},
 		{http.MethodPost, "/api/chain/api/v1/validation-proofs/mint", chainGateToken(t, secret, "admin")},
+		{http.MethodPost, "/api/chain/validation-proofs/mint", chainGateToken(t, secret, "admin")},
 		{http.MethodGet, "/api/chain/poaud/status", ""},
 		{http.MethodPost, "/api/chain/transaction", ""},
 	}

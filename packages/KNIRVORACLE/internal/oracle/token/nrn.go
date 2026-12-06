@@ -33,6 +33,11 @@ type NRN struct {
 	// ledger on replay, so a restart sees the same holds as the live process.
 	bondHolds  map[string]*bondHold
 	mu          sync.RWMutex
+
+	// spendHolds tracks per-Connection NRN spend holds (M4). Like bondHolds it is
+	// the in-memory read model reconstructed from the ledger on replay.
+	spendHolds map[string]*spendHold
+
 	// recorder, when set, is called with one semantic event per mutation
 	// before the in-memory state changes. The Oracle wires it to the durable
 	// ledger; a token used without a ledger (tests, tools) leaves it nil.
@@ -161,6 +166,7 @@ func (n *NRN) Hydrate(chainID, owner string, totalSupply *big.Int, balances map[
 		n.registered[addr] = true
 	}
 	n.bondHolds = map[string]*bondHold{}
+	n.spendHolds = map[string]*spendHold{}
 	for holdID, bs := range bonds {
 		operator, err := types.AddressFromString(bs.Operator)
 		if err != nil {
@@ -230,6 +236,7 @@ func NewNRN(name, symbol string, initialSupply, maxSupply *big.Int, ownerPrivate
 		nonces:      make(map[types.Address]uint64),
 		registered:  make(map[types.Address]bool),
 		bondHolds:   make(map[string]*bondHold),
+		spendHolds:  make(map[string]*spendHold),
 		owner:       keyPair.Address,
 		ownerKey:    keyPair,
 		chainID:     "knirvoracle-1",

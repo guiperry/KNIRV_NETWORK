@@ -299,14 +299,23 @@ func TestKNIRVGraphLauncherCallSitesWired(t *testing.T) {
 	}
 	ulora := one("startULoRA")
 	graph := one("startKNIRVGraphOptional")
-	backend := one("startBackend")
+	// Start reaches the backend through startBackendWithRetries (a one-time
+	// restart after a full readiness timeout); that wrapper is the call site.
+	backend := one("startBackendWithRetries")
 	if !(ulora < graph && graph < backend) {
 		t.Fatalf("KNIRVGRAPH start must sit between startULoRA and startBackend")
 	}
 	if len(pos["graphOwnershipEnv"]) != 1 {
 		t.Fatalf("app.graphOwnershipEnv must be called exactly once in launcher.go")
 	}
-	if !(one("stopBackend") < one("stopKNIRVGraph")) {
+	// stopBackend is also called by the startup-retry wrapper before it restarts a
+	// timed-out backend. The shutdown call is the last one and must precede the
+	// graph stop.
+	stops := pos["stopBackend"]
+	if len(stops) == 0 {
+		t.Fatalf("app.stopBackend is never called in launcher.go")
+	}
+	if !(stops[len(stops)-1] < one("stopKNIRVGraph")) {
 		t.Fatalf("KNIRVGRAPH must stop after the backend")
 	}
 }

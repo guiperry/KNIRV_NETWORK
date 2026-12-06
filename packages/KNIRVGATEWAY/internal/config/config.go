@@ -307,14 +307,20 @@ func Load() (*Config, error) {
 }
 
 // validateTurnPublicHost accepts an empty value or a bare hostname or IPv4
-// address. Scheme, port, path, userinfo, IPv6 literals and whitespace are
-// refused, because the credential route writes the value into turn: urls.
+// address made only of ASCII letters, digits, '.' and '-'. Anything else is
+// refused (an allowlist, not a denylist), because the credential route writes
+// the value into turn: urls and a stray ',', '/', ':' or space would corrupt them.
 func validateTurnPublicHost(host string) error {
 	if host == "" {
 		return nil
 	}
-	if strings.ContainsAny(host, "/:@?#[] \t\r\n") {
-		return fmt.Errorf("TURN_PUBLIC_HOST must be a bare hostname or IPv4 address (no scheme, port, path or brackets)")
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '-':
+		default:
+			return fmt.Errorf("TURN_PUBLIC_HOST must be a bare hostname or IPv4 address using only letters, digits, '.' and '-' (got %q at byte %d)", c, i)
+		}
 	}
 	return nil
 }
