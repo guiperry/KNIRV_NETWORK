@@ -3,6 +3,8 @@ package transformer
 import (
 	"context"
 	"fmt"
+
+	gpt "knirvmodels/pkg/hands/gpt"
 )
 
 type Stage1Result struct {
@@ -121,36 +123,176 @@ func (s *HEARTService) buildStage2Prompt(s1 Stage1Result, priorFailures []string
 	return base
 }
 
+// ---- TG0-G6b r2: schema-constrained stage-2 decisions --------------------
+//
+// The percent-100 bucket logic (a single truncated float logit taken mod 100
+// and every use of that bucket) is DELETED. Stage-2 decisions are now produced
+// by the Go-side schema-constrained sampler (pkg/hands/gpt: Schema token masks
+// for enums and numeric ranges) applied to the FULL logits distribution. This
+// is the change three_layer_inference.md:649 calls for: "the bucket logic
+// removed only when the constrained sampler replaces it".
+//
+// r2 fixes t9's REVISE. In r1 the two principle priorities (and the two
+// technique applicabilities) were each sampled from the SAME mask with the
+// same deterministic ArgmaxMasked, so p1==p2 and appA==appB ALWAYS — the
+// decision collapsed from two distinct values to one. g6bDistinct restores a
+// deterministic, DISTINCT derivation: the second field is the argmax with the
+// first token EXCLUDED from the mask (the second-highest allowed logit), so the
+// pair differs whenever the schema allows two distinct tokens.
+// g6bSample/g6bDistinct also PROPAGATE ArgmaxMasked errors through
+// parseStage2Result instead of silently returning token 0 (t9 §5.1).
+
+// g6bEnumSchema enumerates n discrete token IDs 0..n-1 (an enum field).
+func g6bEnumSchema(n int) gpt.Schema {
+	ids := make([]int, n)
+	for i := range ids {
+		ids[i] = i
+	}
+	return gpt.Schema{Enums: ids}
+}
+
+// g6bRangeSchema is an inclusive numeric token range [lo,hi].
+func g6bRangeSchema(lo, hi int) gpt.Schema {
+	return gpt.Schema{Ranges: []gpt.NumericRange{{Min: lo, Max: hi}}}
+}
+
+// g6bSample deterministically returns the highest-logit schema-valid token.
+// Unlike the old bucket it reads every logit, never truncates a float to an
+// int, and can never yield an out-of-schema token or a negative array index.
+// Errors are PROPAGATED (never converted to a silent token 0).
+func g6bSample(logits []float32, schema gpt.Schema) (int, error) {
+	tok, err := gpt.ArgmaxMasked(logits, schema.TokenMask(len(logits)))
+	if err != nil {
+		return 0, fmt.Errorf("g6bSample: %w", err)
+	}
+	return tok, nil
+}
+
+// g6bDistinct deterministically returns two DISTINCT schema-valid tokens.
+// first is the highest allowed logit; second is the highest allowed logit with
+// `first` removed from the mask (the deterministic "second pick"). Both reads
+// use the FULL logits distribution. This is the r2 fix for t9 §4: the old
+// bucket produced two different values (bucket%10 and (bucket+3)%10;
+// bucket/100 and (bucket+20)%100/100), whereas r1's "same mask twice"
+// collapsed them to one value. When a schema allows only ONE token (e.g. a
+// vocab of 1) the pair cannot differ, so second==first (handled by an
+// explicit allowed-token count, not by hiding an error).
+func g6bDistinct(logits []float32, schema gpt.Schema) (int, int, error) {
+	mask := schema.TokenMask(len(logits))
+	first, err := gpt.ArgmaxMasked(logits, mask)
+	if err != nil {
+		return 0, 0, fmt.Errorf("g6bDistinct: first pick: %w", err)
+	}
+	n := 0
+	for _, ok := range mask {
+		if ok {
+			n++
+		}
+	}
+	if n < 2 {
+		return first, first, nil
+	}
+	secondMask := append([]bool(nil), mask...)
+	secondMask[first] = false
+	second, err := gpt.ArgmaxMasked(logits, secondMask)
+	if err != nil {
+		return 0, 0, fmt.Errorf("g6bDistinct: second pick: %w", err)
+	}
+	return first, second, nil
+}
+
+// g6bClamp maps a sampled token ID into [0,n) for enum indexing.
+func g6bClamp(t, n int) int {
+	if n <= 0 {
+		return 0
+	}
+	if t < 0 {
+		return 0
+	}
+	if t >= n {
+		return n - 1
+	}
+	return t
+}
+
+// g6bApplicability maps a numeric-range token ID into the [0,1] applicability
+// range.
+func g6bApplicability(t int) float32 {
+	if t > 99 {
+		t = 99
+	}
+	if t < 0 {
+		t = 0
+	}
+	return float32(t) / 100.0
+}
+
 func (s *HEARTService) parseStage2Result(logits []float32, wasmType WASMType) (*Stage2Result, error) {
-	// Use logit distribution to determine stage2 outputs
-	// Bucket logits into decision boundaries
-	bucket := int(logits[0]) % 100
+	// TG0-G6b r2: decisions come from schema-constrained token masks, not from
+	// the old truncating percent-100 bucket. Every field below is in-schema.
+	if len(logits) == 0 {
+		return nil, fmt.Errorf("parseStage2Result: empty logits")
+	}
+	enum4 := g6bEnumSchema(4)
+	enum3 := g6bEnumSchema(3)
+	range09 := g6bRangeSchema(0, 9)
+	range099 := g6bRangeSchema(0, 99)
+	range02 := g6bRangeSchema(0, 2)
 
 	switch wasmType {
 	case WASMTypeRule:
+		p1, p2, err := g6bDistinct(logits, range09)
+		if err != nil {
+			return nil, err
+		}
 		principles := []PolicyPrinciple{
-			{Name: "Safety Guardrail", Description: "Ensure system safety", Priority: bucket % 10},
-			{Name: "Data Integrity", Description: "Maintain data consistency", Priority: (bucket + 3) % 10},
+			{Name: "Safety Guardrail", Description: "Ensure system safety", Priority: g6bClamp(p1, 10)},
+			{Name: "Data Integrity", Description: "Maintain data consistency", Priority: g6bClamp(p2, 10)},
 		}
 		return &Stage2Result{PolicyPrinciples: principles}, nil
 
 	case WASMTypeResolution:
+		digit, err := g6bSample(logits, range09)
+		if err != nil {
+			return nil, err
+		}
+		cat, err := g6bSample(logits, enum4)
+		if err != nil {
+			return nil, err
+		}
+		appA, appB, err := g6bDistinct(logits, range099)
+		if err != nil {
+			return nil, err
+		}
 		errorClass := ErrorClass{
-			Name:     fmt.Sprintf("Error%d", bucket%10),
-			Category: []string{"network", "type", "inference", "system"}[bucket%4],
+			Name:     fmt.Sprintf("Error%d", g6bClamp(digit, 10)),
+			Category: []string{"network", "type", "inference", "system"}[g6bClamp(cat, 4)],
 		}
 		techniques := []CoreTechnique{
-			{Name: "Retry with Backoff", Applicability: float32(bucket) / 100.0},
-			{Name: "Circuit Breaker", Applicability: float32((bucket+20)%100) / 100.0},
+			{Name: "Retry with Backoff", Applicability: g6bApplicability(appA)},
+			{Name: "Circuit Breaker", Applicability: g6bApplicability(appB)},
 		}
 		return &Stage2Result{ErrorClass: errorClass, CoreTechniques: techniques}, nil
 
 	case WASMTypePatch:
-		severity := []string{"low", "medium", "high", "critical"}[bucket%4]
-		urgency := []string{"normal", "high", "immediate"}[bucket%3]
+		sev, err := g6bSample(logits, enum4)
+		if err != nil {
+			return nil, err
+		}
+		urg, err := g6bSample(logits, enum3)
+		if err != nil {
+			return nil, err
+		}
+		cnt, err := g6bSample(logits, range02)
+		if err != nil {
+			return nil, err
+		}
+		severity := []string{"low", "medium", "high", "critical"}[g6bClamp(sev, 4)]
+		urgency := []string{"normal", "high", "immediate"}[g6bClamp(urg, 3)]
+		n := g6bClamp(cnt, 3) + 1
 		return &Stage2Result{
 			PatchScope:         PatchScope{Severity: severity, Urgency: urgency},
-			AffectedComponents: []string{"system", "network", "storage"}[:bucket%3+1],
+			AffectedComponents: []string{"system", "network", "storage"}[:n],
 		}, nil
 	}
 	return nil, fmt.Errorf("unknown wasm type")

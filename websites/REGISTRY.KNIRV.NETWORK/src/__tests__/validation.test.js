@@ -23,12 +23,13 @@ function healthyBody(overrides = {}) {
   return { status: "healthy", chainId: "chain-1", dht: { peer_id: "peer-1", self_addrs: [`/ip4/${IP}/tcp/4001`] }, ...overrides };
 }
 
-function fakeProbes({ tcp = { ok: true, ms: 20 }, https = { reached: true, status: 200, body: healthyBody(), ms: 50 } } = {}) {
-  const calls = { tcp: 0, https: 0 };
+// Connectivity is probed only through the KNIRVGATEWAY HTTPS health endpoint
+// (registry-to-node traffic is gateway HTTPS; there is no raw TCP probe).
+function fakeProbes({ gateway = { reached: true, status: 200, body: healthyBody(), ms: 50 } } = {}) {
+  const calls = { https: 0, urls: [] };
   return {
     calls,
-    async tcp() { calls.tcp++; return tcp; },
-    async https() { calls.https++; return https; },
+    async https(url) { calls.https++; calls.urls.push(url); return gateway; },
   };
 }
 
@@ -58,25 +59,36 @@ describe("validateNode", () => {
     expect(result.checks).toEqual({ connectivity: true, health: true, security: true, performance: true });
   });
 
-  it("fails connectivity when TCP cannot connect", async () => {
-    const result = await validateNode(target, settings, fakeProbes({ tcp: { ok: false, ms: 5000, error: "timeout" } }));
-    expect(result.passed).toBe(false);
-    expect(result.checks.connectivity).toBe(false);
+  it("probes connectivity only through the gateway HTTPS URL and opens no raw socket", async () => {
+    const probes = fakeProbes();
+    await validateNode(target, settings, probes);
+    expect(probes.calls.urls).toHaveLength(settings.samples);
+    for (const url of probes.calls.urls) expect(url).toBe("https://gw-1.knirv.com/health");
+    expect("tcp" in probes).toBe(false);
   });
 
-  it("fails health and security without an fqdn", async () => {
-    const result = await validateNode({ ...target, fqdn: "" }, settings, fakeProbes());
-    expect(result.checks).toMatchObject({ connectivity: true, health: false, security: false, performance: false });
+  it("fails connectivity when the gateway HTTPS cannot be reached", async () => {
+    const result = await validateNode(target, settings, fakeProbes({ gateway: { reached: false, ms: 5000, error: "timeout" } }));
+    expect(result.passed).toBe(false);
+    expect(result.checks.connectivity).toBe(false);
+    expect(result.details.connectivity.error).toBe("timeout");
+  });
+
+  it("fails health and security without an fqdn, and never probes the gateway", async () => {
+    const probes = fakeProbes();
+    const result = await validateNode({ ...target, fqdn: "" }, settings, probes);
+    expect(result.checks).toMatchObject({ connectivity: false, health: false, security: false, performance: false });
+    expect(probes.calls.https).toBe(0);
   });
 
   it("fails security when TLS cannot be established", async () => {
-    const result = await validateNode(target, settings, fakeProbes({ https: { reached: false, ms: 10, error: "tls" } }));
+    const result = await validateNode(target, settings, fakeProbes({ gateway: { reached: false, ms: 10, error: "tls" } }));
     expect(result.checks.security).toBe(false);
     expect(result.passed).toBe(false);
   });
 
   it("fails health when the node reports a different chainId", async () => {
-    const probes = fakeProbes({ https: { reached: true, status: 200, body: healthyBody({ chainId: "someone-else" }), ms: 10 } });
+    const probes = fakeProbes({ gateway: { reached: true, status: 200, body: healthyBody({ chainId: "someone-else" }), ms: 10 } });
     const result = await validateNode(target, settings, probes);
     expect(result.checks.health).toBe(false);
     expect(result.details.health.error).toMatch(/chainId/);
@@ -84,12 +96,12 @@ describe("validateNode", () => {
 
   it("fails health when self_addrs do not include the registered ip", async () => {
     const body = healthyBody({ dht: { peer_id: "peer-1", self_addrs: ["/ip4/9.9.9.9/tcp/4001"] } });
-    const result = await validateNode(target, settings, fakeProbes({ https: { reached: true, status: 200, body, ms: 10 } }));
+    const result = await validateNode(target, settings, fakeProbes({ gateway: { reached: true, status: 200, body, ms: 10 } }));
     expect(result.checks.health).toBe(false);
   });
 
   it("fails performance when median latency exceeds the limit", async () => {
-    const result = await validateNode(target, settings, fakeProbes({ https: { reached: true, status: 200, body: healthyBody(), ms: 9000 } }));
+    const result = await validateNode(target, settings, fakeProbes({ gateway: { reached: true, status: 200, body: healthyBody(), ms: 9000 } }));
     expect(result.checks.performance).toBe(false);
     expect(result.checks.health).toBe(true);
   });
@@ -107,7 +119,7 @@ describe("registerNode", () => {
 
   it("rejects a bootnode that fails validation and stores nothing", async () => {
     const { store } = createStore();
-    const result = await registerNode(store, bootPayload, IP, 3600000, {}, fakeProbes({ tcp: { ok: false, ms: 1, error: "refused" } }));
+    const result = await registerNode(store, bootPayload, IP, 3600000, {}, fakeProbes({ gateway: { reached: false, ms: 1, error: "refused" } }));
     expect(result.status).toBe(422);
     expect(result.validation.checks.connectivity).toBe(false);
     expect((await store.lookup("chain-1")).status).toBe(404);
@@ -118,34 +130,37 @@ describe("registerNode", () => {
     const probes = fakeProbes();
     const result = await registerNode(store, { ...bootPayload, ip: "10.0.0.5" }, "10.0.0.5", 3600000, {}, probes);
     expect(result.status).toBe(422);
-    expect(probes.calls.tcp).toBe(0);
+    expect(probes.calls.https).toBe(0);
   });
 
   it("reuses a passing validation instead of re-probing on heartbeat", async () => {
     const { store } = createStore();
     const probes = fakeProbes();
     await registerNode(store, bootPayload, IP, 3600000, {}, probes);
+    const probedOnce = probes.calls.https;
+    expect(probedOnce).toBe(settings.samples);
     const second = await registerNode(store, bootPayload, IP, 3600000, {}, probes);
     expect(second.status).toBe(201);
-    expect(probes.calls.tcp).toBe(1);
+    expect(probes.calls.https).toBe(probedOnce);
   });
 
   it("re-validates when the registered address changes", async () => {
     const { store } = createStore();
-    const probes = fakeProbes({ https: { reached: true, status: 200, body: healthyBody({ dht: { peer_id: "peer-1", self_addrs: [] } }), ms: 10 } });
+    const probes = fakeProbes({ gateway: { reached: true, status: 200, body: healthyBody({ dht: { peer_id: "peer-1", self_addrs: [] } }), ms: 10 } });
     await registerNode(store, bootPayload, IP, 3600000, {}, probes);
     await registerNode(store, { ...bootPayload, port: 4002 }, IP, 3600000, {}, probes);
-    expect(probes.calls.tcp).toBe(2);
+    expect(probes.calls.https).toBe(2 * settings.samples);
   });
 
   it("applies a cooldown after a failed validation", async () => {
     const { store } = createStore();
-    const probes = fakeProbes({ tcp: { ok: false, ms: 1, error: "refused" } });
+    const probes = fakeProbes({ gateway: { reached: false, ms: 1, error: "refused" } });
     await registerNode(store, bootPayload, IP, 3600000, {}, probes);
+    const probedOnce = probes.calls.https;
     const again = await registerNode(store, bootPayload, IP, 3600000, {}, probes);
     expect(again.status).toBe(429);
     expect(again.retryAfter).toBeGreaterThan(0);
-    expect(probes.calls.tcp).toBe(1);
+    expect(probes.calls.https).toBe(probedOnce);
   });
 
   it("does not validate clients and never hides them", async () => {
@@ -153,7 +168,7 @@ describe("registerNode", () => {
     const probes = fakeProbes();
     const result = await registerNode(store, { chainID: "client-1", port: 9090, type: "client" }, IP, 3600000, {}, probes);
     expect(result.status).toBe(201);
-    expect(probes.calls.tcp).toBe(0);
+    expect(probes.calls.https).toBe(0);
     expect(Object.keys(await store.nodes(true))).toContain("client-1");
   });
 
@@ -176,7 +191,7 @@ describe("registerNode", () => {
 
   it("monitor mode records the result but still registers", async () => {
     const { store } = createStore();
-    const result = await registerNode(store, bootPayload, IP, 3600000, { BOOTNODE_VALIDATION: "monitor" }, fakeProbes({ tcp: { ok: false, ms: 1, error: "refused" } }));
+    const result = await registerNode(store, bootPayload, IP, 3600000, { BOOTNODE_VALIDATION: "monitor" }, fakeProbes({ gateway: { reached: false, ms: 1, error: "refused" } }));
     expect(result.status).toBe(201);
     expect(result.validation.passed).toBe(false);
     expect((await store.lookup("chain-1")).node.validated).toBeUndefined();
@@ -187,7 +202,7 @@ describe("registerNode", () => {
     const probes = fakeProbes();
     const result = await registerNode(store, bootPayload, IP, 3600000, { BOOTNODE_VALIDATION: "off" }, probes);
     expect(result.status).toBe(201);
-    expect(probes.calls.tcp).toBe(0);
+    expect(probes.calls.https).toBe(0);
   });
 
   it("stores nodeID (sent by KNIRVGATEWAY) as the peer id", async () => {

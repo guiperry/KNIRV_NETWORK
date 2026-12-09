@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // maxArtifactBytes bounds a download and an extraction (the Linux release with CUDA
@@ -189,8 +191,12 @@ func EnsureBinary(ctx context.Context, cfg Config, hc *http.Client) (string, err
 		if err := extractTarGz(tmp.Name(), stage); err != nil {
 			return "", err
 		}
+	case strings.HasSuffix(name, ".tar.zst"):
+		if err := extractTarZst(tmp.Name(), stage); err != nil {
+			return "", err
+		}
 	case strings.HasSuffix(name, ".zst") || strings.HasSuffix(name, ".zip"):
-		return "", fmt.Errorf("artifact %q: only .tgz/.tar.gz archives and bare binaries are supported (pin a .tgz release)", name)
+		return "", fmt.Errorf("artifact %q: only .tgz/.tar.gz/.tar.zst archives and bare binaries are supported (pin a .tgz or .tar.zst release)", name)
 	default:
 		if err := os.MkdirAll(filepath.Join(stage, "bin"), 0o755); err != nil {
 			return "", err
@@ -253,8 +259,8 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	return out.Close()
 }
 
-// extractTarGz unpacks a release archive into dir. Entries that would leave dir,
-// device nodes and hard links are refused.
+// extractTarGz unpacks a gzip-compressed tar release archive into dir. Entries
+// that would leave dir, device nodes and hard links are refused.
 func extractTarGz(archive, dir string) error {
 	f, err := os.Open(archive)
 	if err != nil {
@@ -266,9 +272,31 @@ func extractTarGz(archive, dir string) error {
 		return fmt.Errorf("artifact is not a gzip archive: %w", err)
 	}
 	defer gz.Close()
+	return unpackTar(gz, dir)
+}
+
+// extractTarZst unpacks a zstd-compressed tar release archive (.tar.zst) into
+// dir, applying the same entry checks as extractTarGz.
+func extractTarZst(archive, dir string) error {
+	f, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	zr, err := zstd.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("artifact is not a zstd archive: %w", err)
+	}
+	defer zr.Close()
+	return unpackTar(zr, dir)
+}
+
+// unpackTar reads a tar stream and materializes it under dir. Entries that would
+// leave dir, device nodes and hard links are refused.
+func unpackTar(r io.Reader, dir string) error {
 	root := filepath.Clean(dir) + string(os.PathSeparator)
 	var total int64
-	tr := tar.NewReader(gz)
+	tr := tar.NewReader(r)
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {

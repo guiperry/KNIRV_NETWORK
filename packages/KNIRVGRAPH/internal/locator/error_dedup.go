@@ -217,6 +217,9 @@ func (nrv *LocatorSystem) ErrorNodeDedup(id string) (ErrorDedupView, bool, error
 	if _, ok := nrv.errorNodes[id]; !ok {
 		return ErrorDedupView{}, false, nil
 	}
+	if vis, _, err := nrv.effectiveVisibilityLocked(id); err != nil || vis != VisibilityPublic {
+		return ErrorDedupView{}, false, nil
+	}
 	rec, err := nrv.errorDedupLocked(id)
 	if err != nil {
 		return ErrorDedupView{}, true, err

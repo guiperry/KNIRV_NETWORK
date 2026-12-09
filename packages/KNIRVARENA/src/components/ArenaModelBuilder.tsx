@@ -3,12 +3,12 @@ import React from 'react';
 import { useState, useEffect } from 'react';
 import { Brain, Settings, Download, Play, Save, Trash2, BarChart3, Layers, Cpu, Upload, Bot } from 'lucide-react';
 import { personalKNIRVGRAPHService, GraphNode } from '../services/PersonalKNIRVGRAPHService';
-import { cortexTrainingService, TrainingConfig, CortexModel, TrainingProgress } from '../services/CortexTrainingService';
+import { cortexTrainingService, TrainingConfig, CortexModel, TrainingProgress } from '../services/ArenaModelTrainingService';
 import { agentManagementService, Agent, AgentUploadRequest } from '../services/AgentManagementService';
 import { MemoryGraphView } from './chat-brain/MemoryGraphView';
 import { ChatBrainProvider } from '../contexts/ChatBrainContext';
 
-interface CortexBuilderProps {
+interface ArenaModelBuilderProps {
   isOpen: boolean;
   onClose: () => void;
 }
@@ -16,7 +16,7 @@ interface CortexBuilderProps {
 // Use imported types from service
 type ModelVersion = CortexModel;
 
-export const CortexBuilder: React.FC<CortexBuilderProps> = ({ isOpen, onClose }) => {
+export const ArenaModelBuilder: React.FC<ArenaModelBuilderProps> = ({ isOpen, onClose }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'training' | 'data' | 'versions' | 'upload'>('overview');
   const [trainingConfig, setTrainingConfig] = useState<TrainingConfig>({
     learningRate: 0.001,
@@ -30,7 +30,7 @@ export const CortexBuilder: React.FC<CortexBuilderProps> = ({ isOpen, onClose })
   const [isTraining, setIsTraining] = useState(false);
   const [trainingProgress, setTrainingProgress] = useState(0);
   const [graphData, setGraphData] = useState<GraphNode[]>([]);
-  const [cortexModels, setCortexModels] = useState<Agent[]>([]);
+  const [cortexModels, setArenaModels] = useState<Agent[]>([]);
   const [uploadingModel, setUploadingModel] = useState(false);
   const [, setSelectedFile] = useState<File | null>(null);
 
@@ -38,7 +38,7 @@ export const CortexBuilder: React.FC<CortexBuilderProps> = ({ isOpen, onClose })
     if (isOpen) {
       loadGraphData();
       loadModelVersions();
-      loadCortexModels();
+      loadArenaModels();
     }
   }, [isOpen]);
 
@@ -63,14 +63,14 @@ export const CortexBuilder: React.FC<CortexBuilderProps> = ({ isOpen, onClose })
     }
   };
 
-  const loadCortexModels = async () => {
+  const loadArenaModels = async () => {
     try {
       const availableModels = await agentManagementService.getAgents();
       const cortexModelsOnly = availableModels.filter(agent => agent.type === 'wasm');
-      setCortexModels(cortexModelsOnly);
+      setArenaModels(cortexModelsOnly);
     } catch (error) {
       console.error('Failed to load cortex models:', error);
-      setCortexModels([]);
+      setArenaModels([]);
     }
   };
 
@@ -93,7 +93,7 @@ export const CortexBuilder: React.FC<CortexBuilderProps> = ({ isOpen, onClose })
       };
 
       const newModel = await agentManagementService.uploadAgent(uploadRequest);
-      await loadCortexModels();
+      await loadArenaModels();
       console.log('Cortex model uploaded successfully:', newModel);
     } catch (error) {
       console.error('Model upload failed:', error);

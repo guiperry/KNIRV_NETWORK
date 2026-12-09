@@ -478,3 +478,64 @@ func normalizeZ3(status string) string {
 		return Z3Unknown
 	}
 }
+
+// ToolTraceOwnerTools is the closed tool list for the reserved-range mapping
+// (Q472 option b). OWNER INPUT: not in the tree. Empty refuses every tool call.
+var ToolTraceOwnerTools []string
+
+// ToolTraceOwnerOutcomes is the closed outcome list (Q472 option b). OWNER INPUT.
+// "" is an entry too: it must be listed to be accepted.
+var ToolTraceOwnerOutcomes []string
+
+// ToolTraceWindowsFixed maps each tool call to one token ID in a reserved block
+// of the vocabulary (Q472 option b):
+// id = reservedBase + (toolIdx*(MaxToolTier+1) + tier)*len(outcomes) + outcomeIdx.
+// An unknown tool, outcome or tier, or a block outside [0, vocabSize), is an
+// error (fail closed). Nothing is aliased.
+func ToolTraceWindowsFixed(a *Asset, reservedBase, vocabSize, contextLen, stride int) ([][]int, error) {
+	if contextLen < 2 {
+		contextLen = 2
+	}
+	if stride <= 0 {
+		stride = contextLen
+	}
+	if len(ToolTraceOwnerTools) == 0 || len(ToolTraceOwnerOutcomes) == 0 {
+		return nil, fmt.Errorf("tool trace: owner tool and outcome lists are empty; refusing")
+	}
+	nTier := int(nrv.MaxToolTier) + 1
+	nOut := len(ToolTraceOwnerOutcomes)
+	block := len(ToolTraceOwnerTools) * nTier * nOut
+	if reservedBase < 0 || reservedBase+block > vocabSize {
+		return nil, fmt.Errorf("tool trace: reserved block [%d,%d) outside vocabulary [0,%d)", reservedBase, reservedBase+block, vocabSize)
+	}
+	var out [][]int
+	for _, f := range a.Frames {
+		if !f.Valid() || f.Payload.SupervisionEpisode == nil {
+			continue
+		}
+		var tokens []int
+		for i, t := range f.Payload.SupervisionEpisode.ToolTrace {
+			ti := toolTraceIndex(ToolTraceOwnerTools, t.Tool)
+			oi := toolTraceIndex(ToolTraceOwnerOutcomes, t.Outcome)
+			if ti < 0 || oi < 0 || int(t.Tier) >= nTier {
+				return nil, fmt.Errorf("frame %s tool_trace[%d]: tool %q, tier %d, outcome %q not in the closed set", f.ID, i, t.Tool, t.Tier, t.Outcome)
+			}
+			tokens = append(tokens, reservedBase+(ti*nTier+int(t.Tier))*nOut+oi)
+		}
+		for start := 0; start+contextLen <= len(tokens); start += stride {
+			w := make([]int, contextLen)
+			copy(w, tokens[start:start+contextLen])
+			out = append(out, w)
+		}
+	}
+	return out, nil
+}
+
+func toolTraceIndex(list []string, s string) int {
+	for i, v := range list {
+		if v == s {
+			return i
+		}
+	}
+	return -1
+}

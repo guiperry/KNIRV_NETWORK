@@ -4,12 +4,26 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 )
+
+// tuiBuildBudget is the wall-clock budget for the in-test `go build ./cmd/cli`.
+// The default is 120 s: the link of the ~286 MB debug binary is load-bound on a
+// shared host (a 25 s pass was followed by a 30 s timeout under load). Override
+// with KNIRV_TUI_BUILD_TIMEOUT (whole seconds, > 0).
+func tuiBuildBudget() time.Duration {
+	if v := os.Getenv("KNIRV_TUI_BUILD_TIMEOUT"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return time.Duration(n) * time.Second
+		}
+	}
+	return 120 * time.Second
+}
 
 // TestTUICompiles verifies the code compiles without errors
 func TestTUICompiles(t *testing.T) {
@@ -29,6 +43,7 @@ func TestTUICompiles(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Give it time to compile
+	budget := tuiBuildBudget()
 	done := make(chan error, 1)
 	go func() {
 		done <- cmd.Wait()
@@ -36,13 +51,13 @@ func TestTUICompiles(t *testing.T) {
 
 	select {
 	case err = <-done:
-		// Cleanup the executable
-		os.Remove("hasher")
+		// Cleanup the executable (go build without -o writes "cli")
+		os.Remove("cli")
 		assert.NoError(t, err, "Compilation failed: %s", errOut.String())
-	case <-time.After(30 * time.Second):
+	case <-time.After(budget):
 		cmd.Process.Kill()
-		os.Remove("hasher")
-		t.Fatal("Compilation timed out")
+		os.Remove("cli")
+		t.Fatalf("Compilation timed out after %s", budget)
 	}
 }
 

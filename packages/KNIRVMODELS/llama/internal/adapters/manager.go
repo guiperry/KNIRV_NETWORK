@@ -14,10 +14,11 @@ import (
 
 // Errors a caller maps to HTTP statuses.
 var (
-	ErrInvalid      = errors.New("invalid adapter")
-	ErrBaseMismatch = errors.New("adapter was bound to a different base model")
-	ErrNotFound     = errors.New("adapter not found")
-	ErrUnmanaged    = errors.New("llama-server is not managed by this process, so its adapter set cannot be changed")
+	ErrInvalid        = errors.New("invalid adapter")
+	ErrBaseMismatch   = errors.New("adapter was bound to a different base model")
+	ErrNotFound       = errors.New("adapter not found")
+	ErrCortexMismatch = errors.New("adapter belongs to a different Cortex")
+	ErrUnmanaged      = errors.New("llama-server is not managed by this process, so its adapter set cannot be changed")
 )
 
 // Base describes the model llama-server runs.
@@ -42,6 +43,12 @@ type Manager struct {
 
 	// DrainTimeout bounds how long a change waits for in-flight requests.
 	DrainTimeout time.Duration
+
+	// ExpectedCortexID, when set, is the Cortex this registry serves. Register
+	// refuses any adapter whose knirv.cortex_id differs, including one that has no
+	// knirv.cortex_id at all. Empty means no owner check (ULoRA does not write the
+	// key yet, so enforcement is opt-in).
+	ExpectedCortexID string
 
 	mu     sync.RWMutex
 	loaded []Entry // what llama-server actually has; index = adapter id
@@ -123,7 +130,13 @@ func (m *Manager) Register(ctx context.Context, name, path string) (Entry, error
 	if !strings.EqualFold(info.BaseSHA256, want) {
 		return Entry{}, fmt.Errorf("%w: adapter %s was bound to base %s…, but llama-server runs %s…", ErrBaseMismatch, name, short(info.BaseSHA256), short(want))
 	}
-	e := Entry{Name: name, Path: path, BaseSHA256: info.BaseSHA256, BundleHash: info.BundleHash, Skill: info.Skill, Alpha: info.Alpha}
+	if m.ExpectedCortexID != "" && info.CortexID != m.ExpectedCortexID {
+		if info.CortexID == "" {
+			return Entry{}, fmt.Errorf("%w: adapter %s records no knirv.cortex_id; this registry serves Cortex %s", ErrCortexMismatch, name, m.ExpectedCortexID)
+		}
+		return Entry{}, fmt.Errorf("%w: adapter %s is bound to Cortex %s, not %s", ErrCortexMismatch, name, info.CortexID, m.ExpectedCortexID)
+	}
+	e := Entry{Name: name, Path: path, BaseSHA256: info.BaseSHA256, BundleHash: info.BundleHash, Skill: info.Skill, Alpha: info.Alpha, CortexID: info.CortexID}
 
 	next := m.store.List()
 	replaced := false

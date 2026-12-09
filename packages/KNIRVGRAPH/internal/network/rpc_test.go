@@ -63,6 +63,8 @@ func TestRPCServerHealthEndpoint(t *testing.T) {
 	gc := graphchain.NewGraphChain(storage)
 	logger, _ := zap.NewDevelopment()
 	server := NewRPCServer(gc, logger, 8080)
+	// Health is "healthy" only with a signer trust store installed; without one the verifier is degraded (Q461).
+	server.SetErrorCommitVerifier(acceptTestCommitSignature)
 
 	req := httptest.NewRequest("GET", "/health", nil)
 	w := httptest.NewRecorder()

@@ -4,7 +4,7 @@
 
 KNIRVBASE is a lightweight, local-first streaming database prototype implemented in Go. It demonstrates a minimal, self-contained implementation of:
 
-- **PQC Encryption Layer**: Post-quantum cryptography using Kyber-768 (encryption) and Dilithium-3 (signatures) for secure data storage
+- **PQC Encryption Layer**: Post-quantum cryptography using Kyber-768 (encryption) and ML-DSA-65 (signatures, FIPS 204; formerly Dilithium-3) for secure data storage
 - CRDT-based conflict resolution using **vector clocks**,
 - Local file-backed **storage** for metadata and blobs (blobs are stored locally),
 - **Real P2P networking** with DHT-like peer discovery and TCP-based communication,
@@ -16,7 +16,7 @@ This package is intended as an architectural prototype and reference implementat
 
 ## 🔍 Features
 
-- **PQC Encryption at Rest**: Field-level encryption for sensitive data using Kyber-768 KEM + AES-256-GCM, with Dilithium-3 signatures for integrity
+- **PQC Encryption at Rest**: Field-level encryption for sensitive data using Kyber-768 KEM + AES-256-GCM, with ML-DSA-65 signatures (FIPS 204) for integrity
 - Local-first operations and background sync
 - CRDT resolve using vector clocks (merge rules + LWW tie-breakers)
 - File-based storage for documents and local blob files
@@ -99,7 +99,7 @@ The language is intentionally minimal and aimed at quick integration and demos �
 ## 📦 Package Overview (what's inside)
 
 - `cmd/` — small demo CLI (`cmd/main.go`) showing initialization and sample operations.
-- `internal/crypto/pqc` — Post-quantum cryptography: Kyber-768 encryption, Dilithium-3 signatures, key management.
+- `internal/crypto/pqc` — Post-quantum cryptography: Kyber-768 encryption, ML-DSA-65 signatures, key management.
 - `internal/database` — `StreamingDatabase`: high-level database orchestration and collection factory.
 - `internal/collection` — `DistributedCollection` + `LocalCollection`: local storage, CRDT operation emission, sync logic.
 - `internal/storage` — `FileStorage`: file-based persistence and blob handling with PQC encryption.
@@ -249,7 +249,7 @@ Integration tests (`benchmark_integration_test.go`) validate that results meet S
 
 ## ⚠️ Limitations & Security Notes
 
-- **PQC Encryption at Rest:** Field-level encryption for all sensitive data across collections (`credentials`, `pqc_keys`, `sessions`, `audit_log`, `threat_events`, `access_control`). Encrypts specific fields like `hash`, `salt`, `token_hash`, `details`, `indicators`, `permissions`, etc. Uses Kyber-768 + AES-256-GCM for confidentiality and Dilithium-3 for integrity. Master key must be configured for encryption to be active.
+- **PQC Encryption at Rest:** Field-level encryption for all sensitive data across collections (`credentials`, `pqc_keys`, `sessions`, `audit_log`, `threat_events`, `access_control`). Encrypts specific fields like `hash`, `salt`, `token_hash`, `details`, `indicators`, `permissions`, etc. Uses Kyber-768 + AES-256-GCM for confidentiality and ML-DSA-65 for integrity. Master key must be configured for encryption to be active.
 - **Data Streaming:** Real TCP and socket-based P2P streaming with DHT-like peer discovery enables true distributed operation across multiple nodes.
 - **Blob handling:** Blobs are stored locally and only referenced in synchronized metadata; no blob distribution is implemented here.
 - **No authentication for network messages:** This prototype does not implement cryptographic signing or authenticated transports — real deployments must use TLS/Noise and authenticated peer identities.

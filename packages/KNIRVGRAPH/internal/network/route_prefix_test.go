@@ -18,7 +18,9 @@ import (
 func newLocatorServer(t *testing.T, logger *zap.Logger) (http.Handler, *locator.LocatorSystem) {
 	t.Helper()
 	sys := locator.NewLocatorSystem("test-peer", nil)
+	sys.SetVisibilityVerifier(acceptTestCommitSignature)
 	rpc := NewRPCServerWithNRV(nil, sys, logger, 0)
+	rpc.SetErrorCommitVerifier(acceptTestCommitSignature)
 	return rpc.server.Handler, sys
 }
 
@@ -58,7 +60,7 @@ func signedCommitBody(t *testing.T, errorType string) map[string]interface{} {
 	return map[string]interface{}{
 		"schema_version": ErrorNodeCommitSchema, "error_type": errorType, "description": "boom",
 		"context": errCtx, "severity": 1, "error_root": root,
-		"signer_id": "cli", "signing_key_id": "cli", "signature": root,
+		"signer_id": "cli", "signing_key_id": "cli", "signature": testCommitSignature,
 	}
 }
 

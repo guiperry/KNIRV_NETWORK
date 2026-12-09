@@ -71,13 +71,16 @@ type BurnConfig struct {
 
 // FeeReceipt represents a fee collection receipt
 type FeeReceipt struct {
-	From      types.Address `json:"from"`
-	FeeType   FeeType       `json:"fee_type"`
-	Amount    *big.Int      `json:"amount"`
-	Burned    *big.Int      `json:"burned"`
-	Rewarded  *big.Int      `json:"rewarded"`
-	TxHash    string        `json:"tx_hash"`
-	Timestamp time.Time     `json:"timestamp"`
+	From     types.Address `json:"from"`
+	FeeType  FeeType       `json:"fee_type"`
+	Amount   *big.Int      `json:"amount"`
+	Burned   *big.Int      `json:"burned"`
+	Rewarded *big.Int      `json:"rewarded"`
+	TxHash   string        `json:"tx_hash"`
+	// Reference is the caller's reference for a metered charge (for a rental
+	// hour: "<rentalID>:<kind>:<targetEndUnix>"). Empty for untagged fees.
+	Reference string    `json:"reference,omitempty"`
+	Timestamp time.Time `json:"timestamp"`
 }
 
 // FeeCollector manages fee collection
@@ -190,6 +193,13 @@ func (fc *FeeCollector) CalculateFee(feeType FeeType, amount *big.Int) *big.Int 
 
 // CollectFee collects a fee from an address
 func (fc *FeeCollector) CollectFee(from types.Address, feeType FeeType, amount *big.Int) (*FeeReceipt, error) {
+	return fc.CollectFeeWithReference(from, feeType, amount, "")
+}
+
+// CollectFeeWithReference collects a fee and stores reference on the receipt
+// and in the fee history. A failed debit returns an error before any receipt is
+// appended, so a failed charge leaves no collector entry.
+func (fc *FeeCollector) CollectFeeWithReference(from types.Address, feeType FeeType, amount *big.Int, reference string) (*FeeReceipt, error) {
 	fc.mu.Lock()
 	defer fc.mu.Unlock()
 
@@ -215,6 +225,7 @@ func (fc *FeeCollector) CollectFee(from types.Address, feeType FeeType, amount *
 		Burned:    new(big.Int).Set(burnAmount),
 		Rewarded:  new(big.Int).Set(rewardAmount),
 		TxHash:    fmt.Sprintf("%X", txHash),
+		Reference: reference,
 		Timestamp: now,
 	}
 
@@ -226,6 +237,7 @@ func (fc *FeeCollector) CollectFee(from types.Address, feeType FeeType, amount *
 		zap.String("from", from.String()),
 		zap.String("type", string(feeType)),
 		zap.String("amount", amount.String()),
+		zap.String("reference", reference),
 	)
 
 	return &feeReceipt, nil

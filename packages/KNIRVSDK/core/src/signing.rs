@@ -54,6 +54,10 @@ pub const PURPOSE_SERVICE_MESSAGE: &str = "service-message";
 pub const PURPOSE_BLOCK_PROPOSER: &str = "block-proposer";
 /// Live on the KNIRV CLI bond enrollment path (`chain-registration` under CHAIN_DOMAIN).
 pub const PURPOSE_CHAIN_REGISTRATION: &str = "chain-registration";
+/// Resource ticket purpose under CHAIN_DOMAIN (M3). Same spelling as the Go binding's
+/// `ResourceTicketPurpose`. Not listed in `RESERVED_DOMAIN_PURPOSES`: the label still
+/// needs owner confirmation there, as it does in go-package/signing/ticket.go.
+pub const PURPOSE_RESOURCE_TICKET: &str = "resource-ticket";
 
 /// Oracle domain and purposes (U12). NRN mint authorisations signed by the oracle.
 pub const ORACLE_DOMAIN: &str = "knirv.oracle";
@@ -64,6 +68,21 @@ pub const PURPOSE_ORACLE_BURN: &str = "oracle-burn";
 pub const PURPOSE_WALLET_REGISTRATION: &str = "wallet-registration";
 pub const PURPOSE_VERIFIER_ATTESTATION: &str = "verifier-attestation";
 
+/// DVE signing domain and purposes (D6A-1; DVE_Connection.md D6a step 1). Mirrors
+/// go-package/signing/domains.go and npm-package/src/signing.ts.
+pub const DVE_DOMAIN: &str = "knirv.dve";
+pub const PURPOSE_DVE_EVIDENCE_BUNDLE: &str = "evidence-bundle";
+pub const PURPOSE_DVE_VALIDATION_RESULT: &str = "validation-result";
+pub const PURPOSE_DVE_ERROR_COMMIT: &str = "error-commit";
+pub const PURPOSE_DVE_CAPSULE: &str = "capsule";
+pub const PURPOSE_DVE_VISIT_CREDENTIAL: &str = "visit-credential";
+pub const PURPOSE_DVE_LEASE_EVENT: &str = "lease-event";
+/// Session pairing request from a scanning device (D6A-1b, Q462).
+pub const PURPOSE_DVE_SESSION_PAIR: &str = "session-pair";
+
+/// Cortex command-center signing domain (constants-only reservation; purposes gated separately).
+pub const CORTEX_DOMAIN: &str = "knirv.cortex";
+
 /// Every reserved (domain, purposes) pair. The Go and TypeScript tables mirror it.
 pub const RESERVED_DOMAIN_PURPOSES: &[(&str, &[&str])] = &[
     (CONTROLLER_DOMAIN, &["relay-request", "relay-response", "wasm-publication", "wasm-assignment", "wasm-download-grant"]),
@@ -72,6 +91,7 @@ pub const RESERVED_DOMAIN_PURPOSES: &[(&str, &[&str])] = &[
     (AUTHORITY_DOMAIN, &[PURPOSE_BOOTNODE_ENROLL]),
     (CHAIN_DOMAIN, &[PURPOSE_CHAIN_CHECKPOINT, PURPOSE_SERVICE_MESSAGE, PURPOSE_BLOCK_PROPOSER, PURPOSE_CHAIN_REGISTRATION]),
     (ORACLE_DOMAIN, &[PURPOSE_ORACLE_MINT, PURPOSE_ORACLE_TRANSFER, PURPOSE_ORACLE_BURN, PURPOSE_WALLET_REGISTRATION, PURPOSE_VERIFIER_ATTESTATION]),
+    (DVE_DOMAIN, &[PURPOSE_DVE_EVIDENCE_BUNDLE, PURPOSE_DVE_VALIDATION_RESULT, PURPOSE_DVE_ERROR_COMMIT, PURPOSE_DVE_CAPSULE, PURPOSE_DVE_VISIT_CREDENTIAL, PURPOSE_DVE_LEASE_EVENT, PURPOSE_DVE_SESSION_PAIR]),
 ];
 
 /// Maximum allowed lifetime of a published root tx-chain registry record. Records
@@ -1279,6 +1299,341 @@ pub fn verify_bond_release(
         expected_boot_node_chain_id,
         now_unix,
     )
+}
+
+// ---------------------------------------------------------------------------
+// Resource tickets (M3). Mirrors go-package/signing/ticket.go: the same canonical
+// payload bytes, the same checks in the same order, the same failure for each.
+// testvectors/signing/resource_ticket_v1.json is verified by Go, Rust and TypeScript.
+// ---------------------------------------------------------------------------
+
+/// Schema tag of a resource ticket.
+pub const RESOURCE_TICKET_SCHEMA: &str = "knirv.resource_ticket.v1";
+/// Cap on `expires_at - issued_at`, in seconds (Go: `MaxResourceTicketLifetime`).
+pub const MAX_RESOURCE_TICKET_LIFETIME_SECONDS: i64 = 5 * 60;
+/// How far ahead of the verifier's clock an issue time may be (Go: `ticketClockSkew`).
+pub const RESOURCE_TICKET_CLOCK_SKEW_SECONDS: i64 = 30;
+
+/// The signed payload of a resource ticket: a short-lived admission ticket for one
+/// (resource, action) and one audience, signed by a root key through the canonical
+/// message envelope. Field order and JSON names are the Go struct's.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ResourceTicket {
+    pub schema: String,
+    pub ticket_id: String,
+    pub resource: String,
+    pub action: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cortex_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub grant_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub connection_id: String,
+    pub holder_pubkey: String,
+    pub audience: String,
+    pub max_spend_nrn: u64,
+    pub max_uses: u32,
+    pub root_epoch: u64,
+    #[serde(rename = "issued_at")]
+    pub issued_at_unix: i64,
+    #[serde(rename = "expires_at")]
+    pub expires_at_unix: i64,
+}
+
+/// The transported form: the ticket and the root's signed envelope. The envelope
+/// payload must equal `canonical_resource_ticket(&ticket)`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ResourceTicketRecord {
+    pub ticket: ResourceTicket,
+    pub signed: SignedMessageEnvelope,
+}
+
+/// Why a resource ticket was refused. `code()` is the stable name shared with the Go
+/// and TypeScript bindings and the test vectors; `message()` is the Go error text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceTicketFailure {
+    /// Go: `ErrTicketSchema`.
+    Schema,
+    /// Go: `ErrTicketUnsigned`.
+    Unsigned,
+    /// Go: `ErrTicketWrongSigner`.
+    WrongSigner,
+    /// Go: `ErrTicketBadSignature`.
+    BadSignature,
+    /// Go: `ErrTicketNoExpiry`.
+    NoExpiry,
+    /// Go: `ErrTicketLifetime`.
+    Lifetime,
+    /// Go: `ErrTicketExpired`.
+    Expired,
+    /// Go: `ErrTicketFuture`.
+    Future,
+    /// Go: `ErrTicketEpoch`.
+    Epoch,
+    /// Go: `ErrTicketNoTrustRoot`.
+    NoTrustRoot,
+    /// Go: `ErrTicketID`.
+    TicketId,
+}
+
+impl ResourceTicketFailure {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Schema => "ticket_schema",
+            Self::Unsigned => "ticket_unsigned",
+            Self::WrongSigner => "ticket_wrong_signer",
+            Self::BadSignature => "ticket_bad_signature",
+            Self::NoExpiry => "ticket_no_expiry",
+            Self::Lifetime => "ticket_lifetime",
+            Self::Expired => "ticket_expired",
+            Self::Future => "ticket_future",
+            Self::Epoch => "ticket_epoch",
+            Self::NoTrustRoot => "ticket_no_trust_root",
+            Self::TicketId => "ticket_id",
+        }
+    }
+
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Schema => "signing: unknown resource ticket schema",
+            Self::Unsigned => "signing: resource ticket has no signature",
+            Self::WrongSigner => "signing: resource ticket signer is not a trusted root key",
+            Self::BadSignature => "signing: resource ticket signature does not verify over this ticket",
+            Self::NoExpiry => "signing: resource ticket has no expiry (fail closed)",
+            Self::Lifetime => "signing: resource ticket lifetime exceeds the maximum",
+            Self::Expired => "signing: resource ticket expired",
+            Self::Future => "signing: resource ticket issued in the future",
+            Self::Epoch => "signing: resource ticket root epoch is older than the accepted floor",
+            Self::NoTrustRoot => "signing: no trusted root keys configured (fail closed)",
+            Self::TicketId => "signing: resource ticket has no unique ticket id",
+        }
+    }
+}
+
+impl std::fmt::Display for ResourceTicketFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+fn ticket_error(failure: ResourceTicketFailure) -> Error {
+    Error::Validation(failure.message().into())
+}
+
+/// Appends `value` as a JSON string exactly as Go's `encoding/json` writes it:
+/// `"` and `\` escaped, `\b \f \n \r \t` short forms, other control characters as
+/// `\u00xx`, and the HTML-safe set `<`, `>`, `&`, U+2028 and U+2029 as `\uXXXX`
+/// (lower-case hex). `serde_json` leaves that last set unescaped, so it cannot be
+/// used for bytes a Go signer produced.
+fn go_json_string(out: &mut String, value: &str) {
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || matches!(c, '<' | '>' | '&' | '\u{2028}' | '\u{2029}') => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn ticket_member_name(out: &mut String, name: &str) {
+    if out.len() > 1 {
+        out.push(',');
+    }
+    out.push('"');
+    out.push_str(name);
+    out.push_str("\":");
+}
+
+fn ticket_text(out: &mut String, name: &str, value: &str) {
+    ticket_member_name(out, name);
+    go_json_string(out, value);
+}
+
+fn ticket_optional_text(out: &mut String, name: &str, value: &str) {
+    if !value.is_empty() {
+        ticket_text(out, name, value);
+    }
+}
+
+fn ticket_number(out: &mut String, name: &str, value: impl std::fmt::Display) {
+    ticket_member_name(out, name);
+    out.push_str(&value.to_string());
+}
+
+/// The bytes the root signs for `ticket`: Go's `json.Marshal` of its `ResourceTicket`
+/// struct (fixed field order; `cortex_id`, `grant_id` and `connection_id` left out
+/// when empty; Go string escaping).
+pub fn canonical_resource_ticket(ticket: &ResourceTicket) -> Vec<u8> {
+    let mut out = String::with_capacity(384);
+    out.push('{');
+    ticket_text(&mut out, "schema", &ticket.schema);
+    ticket_text(&mut out, "ticket_id", &ticket.ticket_id);
+    ticket_text(&mut out, "resource", &ticket.resource);
+    ticket_text(&mut out, "action", &ticket.action);
+    ticket_optional_text(&mut out, "cortex_id", &ticket.cortex_id);
+    ticket_optional_text(&mut out, "grant_id", &ticket.grant_id);
+    ticket_optional_text(&mut out, "connection_id", &ticket.connection_id);
+    ticket_text(&mut out, "holder_pubkey", &ticket.holder_pubkey);
+    ticket_text(&mut out, "audience", &ticket.audience);
+    ticket_number(&mut out, "max_spend_nrn", ticket.max_spend_nrn);
+    ticket_number(&mut out, "max_uses", ticket.max_uses);
+    ticket_number(&mut out, "root_epoch", ticket.root_epoch);
+    ticket_number(&mut out, "issued_at", ticket.issued_at_unix);
+    ticket_number(&mut out, "expires_at", ticket.expires_at_unix);
+    out.push('}');
+    out.into_bytes()
+}
+
+/// The checks that do not depend on a signature (Go: `validateTicketShape`).
+fn validate_ticket_shape(ticket: &ResourceTicket) -> std::result::Result<(), ResourceTicketFailure> {
+    if ticket.schema != RESOURCE_TICKET_SCHEMA {
+        return Err(ResourceTicketFailure::Schema);
+    }
+    if ticket.ticket_id.is_empty() {
+        return Err(ResourceTicketFailure::TicketId);
+    }
+    if ticket.expires_at_unix == 0 {
+        return Err(ResourceTicketFailure::NoExpiry);
+    }
+    if ticket.expires_at_unix <= ticket.issued_at_unix {
+        return Err(ResourceTicketFailure::Expired);
+    }
+    // Widened so the subtraction cannot overflow for any pair of i64 times.
+    if i128::from(ticket.expires_at_unix) - i128::from(ticket.issued_at_unix)
+        > i128::from(MAX_RESOURCE_TICKET_LIFETIME_SECONDS)
+    {
+        return Err(ResourceTicketFailure::Lifetime);
+    }
+    Ok(())
+}
+
+/// The time check (Go: `CheckResourceTicketWindow`): refuses a ticket that is expired
+/// at `now_unix` (the expiry second itself is expired) or that claims an issue time
+/// more than `skew_seconds` ahead of it.
+pub fn check_resource_ticket_window(
+    ticket: &ResourceTicket,
+    now_unix: i64,
+    skew_seconds: i64,
+) -> std::result::Result<(), ResourceTicketFailure> {
+    if now_unix >= ticket.expires_at_unix {
+        return Err(ResourceTicketFailure::Expired);
+    }
+    if ticket.issued_at_unix > now_unix.saturating_add(skew_seconds) {
+        return Err(ResourceTicketFailure::Future);
+    }
+    Ok(())
+}
+
+/// The envelope a root signer must sign for `ticket` (Go: `ResourceTicketEnvelope`).
+/// The envelope nonce is the ticket id and its window is the ticket's.
+pub fn resource_ticket_envelope(chain_id: &str, ticket: &ResourceTicket) -> Result<MessageEnvelope> {
+    validate_ticket_shape(ticket).map_err(ticket_error)?;
+    let issued_at_unix = u64::try_from(ticket.issued_at_unix)
+        .map_err(|_| Error::Validation("signing: resource ticket issued_at must not be negative".into()))?;
+    let expires_at_unix = u64::try_from(ticket.expires_at_unix)
+        .map_err(|_| Error::Validation("signing: resource ticket expires_at must not be negative".into()))?;
+    Ok(MessageEnvelope {
+        schema_version: Some(MESSAGE_SCHEMA_VERSION.into()),
+        domain: CHAIN_DOMAIN.into(),
+        purpose: PURPOSE_RESOURCE_TICKET.into(),
+        chain_id: chain_id.into(),
+        nonce: ticket.ticket_id.clone(),
+        issued_at_unix,
+        expires_at_unix,
+        payload: Some(canonical_resource_ticket(ticket)),
+    })
+}
+
+/// Sign `ticket` with a root key held in this process (Go: `SignResourceTicket`).
+/// Production issuers sign `resource_ticket_envelope` through a remote signer.
+pub fn sign_resource_ticket(
+    private_key: &[u8; 32],
+    chain_id: &str,
+    ticket: &ResourceTicket,
+) -> Result<ResourceTicketRecord> {
+    let envelope = resource_ticket_envelope(chain_id, ticket)?;
+    Ok(ResourceTicketRecord {
+        ticket: ticket.clone(),
+        signed: sign_message_envelope(private_key, &envelope)?,
+    })
+}
+
+/// Check a record against the trusted root keys (Go: `VerifyResourceTicket`) and say
+/// which check failed. `trusted_roots` are compressed secp256k1 public keys from
+/// trusted configuration. Fail closed, in this order: non-empty trust set, schema,
+/// ticket id, signature present, signer in the trust set, expiry present, lifetime cap,
+/// root epoch at or above `min_epoch`, not expired, not issued in the future, and the
+/// envelope signature over exactly the canonical bytes of this ticket.
+///
+/// Like the Go verifier it does not check single use, the requested resource, action
+/// or audience, or the connection binding: those fields are signed here and compared
+/// with the live request by the caller.
+pub fn verify_resource_ticket_detail(
+    record: &ResourceTicketRecord,
+    trusted_roots: &[Vec<u8>],
+    chain_id: &str,
+    min_epoch: u64,
+    now_unix: i64,
+) -> std::result::Result<(), ResourceTicketFailure> {
+    if trusted_roots.is_empty() {
+        return Err(ResourceTicketFailure::NoTrustRoot);
+    }
+    let ticket = &record.ticket;
+    if ticket.schema != RESOURCE_TICKET_SCHEMA {
+        return Err(ResourceTicketFailure::Schema);
+    }
+    if ticket.ticket_id.is_empty() {
+        return Err(ResourceTicketFailure::TicketId);
+    }
+    if record.signed.signature.is_empty() || record.signed.envelope.is_empty() {
+        return Err(ResourceTicketFailure::Unsigned);
+    }
+    let trusted = match BASE64.decode(&record.signed.public_key) {
+        Ok(public_key) => trusted_roots
+            .iter()
+            .any(|root| !root.is_empty() && root.as_slice() == public_key.as_slice()),
+        Err(_) => false,
+    };
+    if !trusted {
+        return Err(ResourceTicketFailure::WrongSigner);
+    }
+    validate_ticket_shape(ticket)?;
+    if ticket.root_epoch < min_epoch {
+        return Err(ResourceTicketFailure::Epoch);
+    }
+    check_resource_ticket_window(ticket, now_unix, RESOURCE_TICKET_CLOCK_SKEW_SECONDS)?;
+    let now = u64::try_from(now_unix).map_err(|_| ResourceTicketFailure::BadSignature)?;
+    verify_message_payload(
+        &record.signed,
+        CHAIN_DOMAIN,
+        PURPOSE_RESOURCE_TICKET,
+        chain_id,
+        &canonical_resource_ticket(ticket),
+        now,
+    )
+    .map_err(|_| ResourceTicketFailure::BadSignature)
+}
+
+/// `verify_resource_ticket_detail` reported as the crate error, with the Go error text.
+pub fn verify_resource_ticket(
+    record: &ResourceTicketRecord,
+    trusted_roots: &[Vec<u8>],
+    chain_id: &str,
+    min_epoch: u64,
+    now_unix: i64,
+) -> Result<()> {
+    verify_resource_ticket_detail(record, trusted_roots, chain_id, min_epoch, now_unix).map_err(ticket_error)
 }
 
 // ---------------------------------------------------------------------------
@@ -2563,7 +2918,22 @@ mod tests {
         );
         // Existing reservations are unchanged.
         assert_eq!(lookup("knirv.registry").unwrap().len(), 3);
-        assert_eq!(RESERVED_DOMAIN_PURPOSES.len(), 6);
+        assert_eq!(RESERVED_DOMAIN_PURPOSES.len(), 7); // D6A-1 adds knirv.dve
+        // D6A-1b (Q462): pin the full knirv.dve purpose NAME list, so a dropped
+        // or renamed purpose (including session-pair) fails this test.
+        assert_eq!(PURPOSE_DVE_SESSION_PAIR, "session-pair");
+        assert_eq!(
+            lookup(DVE_DOMAIN).unwrap(),
+            vec![
+                "evidence-bundle",
+                "validation-result",
+                "error-commit",
+                "capsule",
+                "visit-credential",
+                "lease-event",
+                "session-pair",
+            ]
+        );
     }
 
     /// Build the high-S twin (s' = n - s) of a signature and check the verifier

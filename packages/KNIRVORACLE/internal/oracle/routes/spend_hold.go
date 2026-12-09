@@ -1,0 +1,150 @@
+package routes
+
+// Spend-hold routes on the root (M4, PREP_next_units4 unit 4). They expose the
+// token-level spend-hold lifecycle in token/spendhold.go over HTTP:
+//
+//	POST /oracle/v3/spend/hold     open a per-Connection hold (operator-signed)
+//	POST /oracle/v3/spend/capture  capture one call's cost against an open hold
+//	POST /oracle/v3/spend/close    settle a hold and refund the uncaptured remainder
+//
+// All three are gated by the internal service token, like the skill-economics
+// routes: the caller is the platform service that meters the Connection. The
+// operator's signature on the hold is still checked by SpendHold (through the
+// bond-hold path), so the service cannot open escrow for an operator who did not
+// sign it. The routes add no arithmetic: Capture and CloseSpendHold enforce the
+// cap under the token lock, so parallel captures cannot overspend.
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"net/http"
+	"strings"
+	"time"
+
+	signing "github.com/guiperry/knirv-sdk-go/signing"
+	"github.com/knirvcorp/knirvoracle/internal/oracle/token"
+)
+
+// spendHoldStatus maps a token-level spend-hold error to an HTTP status.
+func spendHoldStatus(err error) int {
+	switch {
+	case errors.Is(err, token.ErrSpendHoldUnknown):
+		return http.StatusNotFound
+	case errors.Is(err, token.ErrSpendHoldExhausted),
+		errors.Is(err, token.ErrSpendCaptureConflict),
+		errors.Is(err, token.ErrSpendHoldClosed):
+		return http.StatusConflict
+	default:
+		return http.StatusBadRequest
+	}
+}
+
+// handleSpendHold opens a spend hold. The body carries the Connection id, the hold
+// id (which must be the Connection's derived nonce), the bond hold and the
+// operator's signed message.
+func (r *OracleRoutes) handleSpendHold(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !r.checkInternalServiceToken(w, req) {
+		return
+	}
+	var body struct {
+		ConnectionID string           `json:"connection_id"`
+		HoldID       string           `json:"hold_id"`
+		Hold         signing.BondHold `json:"hold"`
+		Signature    string           `json:"signature"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		http.Error(w, fmt.Sprintf("Invalid request: %v", err), http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(body.ConnectionID) == "" {
+		http.Error(w, "connection_id is required", http.StatusBadRequest)
+		return
+	}
+	if body.HoldID == "" {
+		http.Error(w, "hold_id is required", http.StatusBadRequest)
+		return
+	}
+	var signed signing.SignedMessage
+	if err := json.Unmarshal([]byte(body.Signature), &signed); err != nil {
+		http.Error(w, fmt.Sprintf("Invalid signature: %v", err), http.StatusBadRequest)
+		return
+	}
+	if err := r.oracle.GetNRNToken().SpendHold(body.ConnectionID, body.HoldID, body.Hold, signed, time.Now()); err != nil {
+		http.Error(w, fmt.Sprintf("Spend hold failed: %v", err), spendHoldStatus(err))
+		return
+	}
+	respondJSON(w, http.StatusOK, map[string]string{"status": "open", "hold_id": body.HoldID})
+}
+
+// handleSpendCapture captures one call's cost against an open hold. The cost is a
+// base-10 integer string in the token's smallest unit.
+func (r *OracleRoutes) handleSpendCapture(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !r.checkInternalServiceToken(w, req) {
+		return
+	}
+	var body struct {
+		HoldID string `json:"hold_id"`
+		CallID string `json:"call_id"`
+		Cost   string `json:"cost"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		http.Error(w, fmt.Sprintf("Invalid request: %v", err), http.StatusBadRequest)
+		return
+	}
+	if body.HoldID == "" {
+		http.Error(w, "hold_id is required", http.StatusBadRequest)
+		return
+	}
+	if body.CallID == "" {
+		http.Error(w, "call_id is required", http.StatusBadRequest)
+		return
+	}
+	cost, ok := new(big.Int).SetString(strings.TrimSpace(body.Cost), 10)
+	if !ok || cost.Sign() < 0 {
+		http.Error(w, "cost must be a non-negative base-10 integer", http.StatusBadRequest)
+		return
+	}
+	if err := r.oracle.GetNRNToken().Capture(body.HoldID, body.CallID, cost, time.Now()); err != nil {
+		http.Error(w, fmt.Sprintf("Spend capture failed: %v", err), spendHoldStatus(err))
+		return
+	}
+	respondJSON(w, http.StatusOK, map[string]string{"status": "captured", "hold_id": body.HoldID, "call_id": body.CallID})
+}
+
+// handleSpendClose settles a hold: the uncaptured remainder returns to the
+// operator (or the starter allowance that funded it), and the hold is closed.
+func (r *OracleRoutes) handleSpendClose(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !r.checkInternalServiceToken(w, req) {
+		return
+	}
+	var body struct {
+		HoldID string `json:"hold_id"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		http.Error(w, fmt.Sprintf("Invalid request: %v", err), http.StatusBadRequest)
+		return
+	}
+	if body.HoldID == "" {
+		http.Error(w, "hold_id is required", http.StatusBadRequest)
+		return
+	}
+	if err := r.oracle.GetNRNToken().CloseSpendHold(body.HoldID, time.Now()); err != nil {
+		http.Error(w, fmt.Sprintf("Spend close failed: %v", err), spendHoldStatus(err))
+		return
+	}
+	respondJSON(w, http.StatusOK, map[string]string{"status": "settled", "hold_id": body.HoldID})
+}

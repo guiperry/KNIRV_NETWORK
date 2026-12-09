@@ -135,22 +135,36 @@ func (prl *PublicRelayListener) handleConnection(externalClientConn net.Conn) {
 			return
 		}
 
-		// Try to parse as JSON first
+		// External clients must identify their target as a JSON RelayMessage
+		// carrying a valid, single-use gateway challenge ticket. The legacy
+		// bare-peer-ID fallback (a raw "Qm..." / "12D3Koo..." line) has been
+		// removed: accepting an unauthenticated bare peer ID let anyone probe
+		// internal dev topology by trial, so we now fail closed (Q382).
 		var relayMessage RelayMessage
-		if err := json.Unmarshal([]byte(dataStr), &relayMessage); err == nil && relayMessage.TargetPeerID != "" {
-			targetPeerId = relayMessage.TargetPeerID
-		} else {
-			// Fallback: assume the line is the PeerID directly
-			// Basic PeerID check (starts with Qm or 12D3Koo)
-			if strings.HasPrefix(dataStr, "Qm") || strings.HasPrefix(dataStr, "12D3Koo") {
-				targetPeerId = dataStr
-			} else {
-				prl.logger.Warn("Invalid initial message from external client",
-					zap.String("message", dataStr))
-				externalClientConn.Write([]byte("ERROR: Invalid initial message. Expecting target PeerID.\n"))
-				return
-			}
+		if err := json.Unmarshal([]byte(dataStr), &relayMessage); err != nil || relayMessage.TargetPeerID == "" {
+			prl.logger.Warn("Invalid initial message from external client",
+				zap.String("message", dataStr))
+			externalClientConn.Write([]byte("ERROR: Invalid initial message. Expecting a signed gateway challenge ticket.\n"))
+			return
 		}
+
+		// Fail closed if the gateway has no way to verify tickets (no trusted
+		// keys configured): admitting relays without authentication is worse
+		// than refusing them.
+		if prl.tunnelManager.getTicketVerifier() == nil {
+			prl.logger.Warn("Relay refused: no ticket verifier configured (fail closed)")
+			externalClientConn.Write([]byte("ERROR: Relay service unavailable.\n"))
+			return
+		}
+
+		if err := prl.tunnelManager.VerifyAndConsumeTicket(&relayMessage.GatewayChallengeTicket); err != nil {
+			prl.logger.Warn("Relay refused: invalid gateway challenge ticket",
+				zap.Error(err))
+			externalClientConn.Write([]byte("ERROR: Invalid or reused gateway challenge ticket.\n"))
+			return
+		}
+
+		targetPeerId = relayMessage.TargetPeerID
 
 		prl.logger.Info("External client wants to connect",
 			zap.String("targetPeerId", targetPeerId))

@@ -502,8 +502,22 @@ func (app *ServerApp) publishRootRegistryWithRetry(ctx context.Context, rootPriv
 		return
 	}
 	if st != nil && st.State == rootRegistryStateDegraded {
-		log.Printf("[REGISTRY] DEGRADED registration remains failed: %s (attempts %d; state file %q; not retried)", st.Reason, st.Attempts, rootRegistryStatePathF())
-		return
+		// A previous version/configuration could start a root node without
+		// constructing OpenBao, which persisted this otherwise-repairable
+		// configuration error. Once OpenBao is genuinely ready, consume only
+		// that stale marker and retry. All other terminal states (bad remote
+		// signer, key mismatch, registry rejection) stay fail-closed until an
+		// operator clears them explicitly.
+		if app.canRetryAfterOpenBaoConfigurationRepair(st) {
+			if err := clearRootRegistryDegradedState(st.Reason); err != nil {
+				log.Printf("[REGISTRY] DEGRADED registration remains failed: could not clear repaired OpenBao state: %v", err)
+				return
+			}
+			log.Printf("[REGISTRY] OpenBao is now ready; retrying registration after repaired signer configuration")
+		} else {
+			log.Printf("[REGISTRY] DEGRADED registration remains failed: %s (attempts %d; state file %q; not retried)", st.Reason, st.Attempts, rootRegistryStatePathF())
+			return
+		}
 	}
 	backoff := rootRegistryRetryBackoff
 	for attempt := 1; attempt <= rootRegistryMaxAttempts; attempt++ {
@@ -533,6 +547,13 @@ func (app *ServerApp) publishRootRegistryWithRetry(ctx context.Context, rootPriv
 		}
 		backoff *= 2
 	}
+}
+
+func (app *ServerApp) canRetryAfterOpenBaoConfigurationRepair(st *rootRegistryRegistrationState) bool {
+	if st == nil || !strings.Contains(st.Reason, "OpenBao manager not configured") || app == nil || app.bao == nil {
+		return false
+	}
+	return app.bao.Health().State == knirvbao.Ready
 }
 
 // maybePublishRootRegistry gates the root-record publish on node role and the

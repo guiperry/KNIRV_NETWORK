@@ -11,7 +11,7 @@ package drq
 //
 // Rollback coverage: MintSkillFromCluster reverts the tower record for failures
 // at steps 4 (verify), 5 (uLoRA), 6 (chain mint) and, since R13 Q44, the
-// post-chain steps 7 (burn), 8 (ownership/bounty) and 9 (DHT announce).
+// post-chain steps 7 (ownership/bounty) and 8 (DHT announce).
 
 import (
 	"context"
@@ -125,7 +125,7 @@ func (s *e2eTower) count() int {
 }
 
 // e2eOracleHandler answers the /oracle/v3/skills/* routes. fail maps a route
-// suffix (verify, burn, ownership, bounty) to an HTTP status to return instead.
+// suffix (verify, ownership, bounty) to an HTTP status to return instead.
 func e2eOracleHandler(calls *e2eCalls, fail map[string]int, verified bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-KNIRV-Internal-Token") != e2eInternalToken {
@@ -370,8 +370,10 @@ func strSlice(v any) []string {
 }
 
 // TestMintSkillFromClusterEndToEnd: the happy path writes the tower record, verifies
-// with KNIRVORACLE, mints the EventBundle on KNIRVCHAIN, burns, grants ownership,
-// pays bounties and announces, in that order, with the right payloads.
+// with KNIRVORACLE, mints the EventBundle on KNIRVCHAIN, grants ownership,
+// pays bounties and announces, in that order, with the right payloads. (The NRN
+// canonicalization burn is retired from KNIRVGRAPH; the Broker is to perform it as
+// a Cortex-signed burn against KNIRVORACLE's /oracle/v3/skills/burn.)
 func TestMintSkillFromClusterEndToEnd(t *testing.T) {
 	h := newE2EHarness(t, e2eOpts{verified: true})
 	skill, err := h.mint()
@@ -385,7 +387,7 @@ func TestMintSkillFromClusterEndToEnd(t *testing.T) {
 	// Call order. The two bounty payments share one step name, so their order
 	// (map iteration) does not matter.
 	expectSteps(t, h.calls.steps(),
-		"tower.put", "oracle.verify", "chain.mint", "oracle.burn",
+		"tower.put", "oracle.verify", "chain.mint",
 		"oracle.ownership", "oracle.bounty", "oracle.bounty", "dht.announce")
 
 	// Tower record.
@@ -429,11 +431,9 @@ func TestMintSkillFromClusterEndToEnd(t *testing.T) {
 		t.Fatalf("receipt = %+v", receipt)
 	}
 
-	// Burn.
-	burn := h.calls.bodies("oracle.burn")[0]
-	if burn["from"] != "agent-a" || burn["skill_id"] != h.skillID || burn["amount"] != "50" {
-		t.Fatalf("burn body = %+v", burn)
-	}
+	// The canonicalization burn is no longer issued by KNIRVGRAPH (retired, owner
+	// decision Q380); the Broker is to perform it as a Cortex-signed burn against
+	// KNIRVORACLE's /oracle/v3/skills/burn. See TestSkillBurnRetiredFromGraph.
 
 	// Ownership: fee = 10 * (1 + 0.1*2) = 12 NRN, perpetual.
 	own := h.calls.bodies("oracle.ownership")[0]
@@ -561,7 +561,7 @@ func TestMintSkillRollbackOnFailure(t *testing.T) {
 // (R13 Q44). A failure there rolls back the tower record, because the KNIRVCHAIN
 // bundle cannot be reverted. The error must name the failed step, the chain
 // bundle and transaction, and the rollback result. None of the earlier
-// post-chain effects (burn, ownership, bounty) has an undo, so none is undone.
+// post-chain effects (ownership, bounty) has an undo, so none is undone.
 func TestMintSkillPostChainFailures(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -571,27 +571,21 @@ func TestMintSkillPostChainFailures(t *testing.T) {
 		step string
 	}{
 		{
-			name:  "burn_fails",
-			opts:  e2eOpts{verified: true, oracleFail: map[string]int{"burn": http.StatusInternalServerError}},
-			steps: []string{"tower.put", "oracle.verify", "chain.mint", "oracle.burn", "tower.delete"},
-			step:  "burn NRN",
-		},
-		{
 			name:  "ownership_fails",
 			opts:  e2eOpts{verified: true, oracleFail: map[string]int{"ownership": http.StatusInternalServerError}},
-			steps: []string{"tower.put", "oracle.verify", "chain.mint", "oracle.burn", "oracle.ownership", "tower.delete"},
+			steps: []string{"tower.put", "oracle.verify", "chain.mint", "oracle.ownership", "tower.delete"},
 			step:  "reward/ownership/bounty distribution",
 		},
 		{
 			name:  "bounty_fails",
 			opts:  e2eOpts{verified: true, oracleFail: map[string]int{"bounty": http.StatusInternalServerError}},
-			steps: []string{"tower.put", "oracle.verify", "chain.mint", "oracle.burn", "oracle.ownership", "oracle.bounty", "tower.delete"},
+			steps: []string{"tower.put", "oracle.verify", "chain.mint", "oracle.ownership", "oracle.bounty", "tower.delete"},
 			step:  "reward/ownership/bounty distribution",
 		},
 		{
 			name:  "dht_announce_fails",
 			opts:  e2eOpts{verified: true, dhtStatus: http.StatusInternalServerError},
-			steps: []string{"tower.put", "oracle.verify", "chain.mint", "oracle.burn", "oracle.ownership", "oracle.bounty", "oracle.bounty", "dht.announce", "tower.delete"},
+			steps: []string{"tower.put", "oracle.verify", "chain.mint", "oracle.ownership", "oracle.bounty", "oracle.bounty", "dht.announce", "tower.delete"},
 			step:  "announce skill",
 		},
 	}
@@ -625,7 +619,7 @@ func TestMintSkillPostChainFailures(t *testing.T) {
 	t.Run("rollback_failure_is_reported_with_step_error", func(t *testing.T) {
 		h := newE2EHarness(t, e2eOpts{
 			verified:    true,
-			oracleFail:  map[string]int{"burn": http.StatusInternalServerError},
+			oracleFail:  map[string]int{"ownership": http.StatusInternalServerError},
 			towerDelErr: errors.New("tower delete refused"),
 		})
 		_, err := h.mint()
@@ -633,7 +627,7 @@ func TestMintSkillPostChainFailures(t *testing.T) {
 			t.Fatal("expected error")
 		}
 		msg := err.Error()
-		if !strings.Contains(msg, "burn NRN failed after KNIRVCHAIN mint") ||
+		if !strings.Contains(msg, "reward/ownership/bounty distribution failed after KNIRVCHAIN mint") ||
 			!strings.Contains(msg, "tower delete refused") ||
 			!strings.Contains(msg, "chain event "+h.skillID) {
 			t.Fatalf("err = %q, want the step error, the rollback error and the chain id", msg)

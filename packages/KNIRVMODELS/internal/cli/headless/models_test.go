@@ -2,6 +2,7 @@ package headless
 
 import (
 	"knirvmodels/pkg/evidence"
+	"knirvmodels/pkg/hashing/transformer"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,9 +13,34 @@ import (
 
 // The daemon's other tests exercise the Gorgonite HEART; Qwen is the default
 // backend in production, so they opt out and the Qwen wiring is tested below.
+// Memory cap: the production defaults are GPT-2 scale (gpt.DefaultConfig: vocab 100277,
+// dim 768, 12 layers, ~2.5 GB per engine). Every test in this package runs the tiny
+// configs (the same ones hands_wiring_test.go uses) so no test builds the default model.
+// Production code is unchanged: only the package-level defaults are swapped here.
 func TestMain(m *testing.M) {
 	os.Setenv("KNIRV_HEART_BACKEND", "gpt")
+	handsEngineConfig = tinyHandsConfig
+	heartBaseConfig = tinyHEARTBase
 	os.Exit(m.Run())
+}
+
+// tinyHEARTBase is the HEART config with the tiny Gorgonite engine (the seam
+// heartBaseConfig; the rest of the production defaults are kept).
+func tinyHEARTBase(useHashNetwork, useCerebras bool) *transformer.HEARTConfig {
+	cfg := transformer.DefaultHEARTConfig(useHashNetwork, useCerebras)
+	cfg.Gorgonite = *tinyHandsConfig()
+	return cfg
+}
+
+// TestMemoryCapIsInEffect fails loudly if the cap above is ever removed: it checks the
+// two package defaults without building any engine.
+func TestMemoryCapIsInEffect(t *testing.T) {
+	if got := handsEngineConfig(); got.VocabSize > 1024 {
+		t.Fatalf("HANDS test config is production-scale (vocab %d): the test binary would build a GPT-2-scale engine", got.VocabSize)
+	}
+	if got := heartBaseConfig(false, false); got.Gorgonite.VocabSize > 1024 {
+		t.Fatalf("HEART test config is production-scale (vocab %d): the test binary would build a GPT-2-scale engine", got.Gorgonite.VocabSize)
+	}
 }
 
 func TestLlamaSocketPath(t *testing.T) {

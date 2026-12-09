@@ -16,8 +16,16 @@ import (
 // route, backed by one locator system.
 func visRouter(t *testing.T) (http.Handler, *locator.LocatorSystem) {
 	t.Helper()
+	return visRouterWith(t, acceptTestCommitSignature)
+}
+
+// visRouterWith is visRouter with the error-commit verifier chosen by the test.
+func visRouterWith(t *testing.T, verify ErrorCommitVerifyFunc) (http.Handler, *locator.LocatorSystem) {
+	t.Helper()
 	sys := locator.NewLocatorSystem("test-peer", nil)
+	sys.SetVisibilityVerifier(acceptTestCommitSignature)
 	rpc := &RPCServer{logger: zap.NewNop(), nrvSystem: sys}
+	rpc.SetErrorCommitVerifier(verify)
 	r := mux.NewRouter()
 	handleLocatorRoute(r, zap.NewNop(), "/errors/commit", rpc.createErrorCommit, "POST")
 	handleLocatorRoute(r, zap.NewNop(), "/errors", rpc.getAllErrors, "GET")
@@ -37,7 +45,7 @@ func visCommit(t *testing.T, desc, visibility string) map[string]interface{} {
 	commit := map[string]interface{}{
 		"schema_version": ErrorNodeCommitSchema, "error_type": "crash", "description": desc,
 		"context": errCtx, "severity": 1, "error_root": root,
-		"signer_id": "cortex-a", "signing_key_id": "cortex-a", "signature": root,
+		"signer_id": "cortex-a", "signing_key_id": "cortex-a", "signature": testCommitSignature,
 	}
 	if visibility != "" {
 		commit["visibility"] = visibility

@@ -57,7 +57,7 @@ export interface TrainingProgress {
   estimatedTimeRemaining: number;
 }
 
-class CortexTrainingService {
+class ArenaModelTrainingService {
   private isTraining = false;
   private currentTrainingId: string | null = null;
   private progressCallback: ((progress: TrainingProgress) => void) | null = null;
@@ -308,7 +308,7 @@ class CortexTrainingService {
   async getSavedModels(): Promise<CortexModel[]> {
     try {
       await arenaStore.initialize().catch(() => undefined);
-      const stored = await arenaStore.getAllCortexModels();
+      const stored = await arenaStore.getAllArenaModels();
       if (stored && stored.length > 0) {
         const models = stored.map(doc => this.deserializeModel(doc as unknown as Record<string, unknown>));
         this.savedModelsCache = models;
@@ -406,4 +406,4 @@ class CortexTrainingService {
   }
 }
 
-export const cortexTrainingService = new CortexTrainingService();
+export const cortexTrainingService = new ArenaModelTrainingService();

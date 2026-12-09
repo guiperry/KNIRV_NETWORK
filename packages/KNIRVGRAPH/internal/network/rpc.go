@@ -43,6 +43,13 @@ type RPCServer struct {
 	txMu            sync.Mutex
 	ragMetrics      *graphmetrics.RAGMetrics
 	errorTests      *locator.ErrorTestSuiteStore
+
+	// commitVerify checks error-commit signatures against the signer trust
+	// store. Nil refuses every error commit (fail closed, Q461).
+	commitVerify ErrorCommitVerifyFunc
+	// commitVerifyErr is why the configured signer trust store did not load.
+	// Set by LoadErrorCommitTrustStoreOrDegrade; health reports it as degraded.
+	commitVerifyErr error
 }
 
 type GraphChainInterface interface {
@@ -695,13 +702,9 @@ const ErrorNodeCommitSchema = "knirv.error-node-commit.v1"
 // severity} — the same fields createError already accepts — so a caller
 // can't submit content that doesn't match what it claims to have committed.
 //
-// Signature verification against a registered signer key is not implemented
-// here (KNIRVGRAPH has no key-resolver/trust-store infrastructure today,
-// unlike KNIRVSERVER's dveevidence.KeyResolver) — SignerID/SigningKeyID/
-// Signature are recorded as provided, matching this endpoint's current
-// trust boundary (same as every other unauthenticated /graph/* route). Adding
-// real signature verification is a natural follow-up once KNIRVGRAPH has a
-// signer-key registry to check against.
+// Signature is verified against the signer trust store (ErrorCommitSignersFile,
+// configured by ErrorCommitSignersPath). Without a configured trust store every
+// commit is refused, and so is any unknown or unverifiable signer (Q461).
 type ErrorNodeCommit struct {
 	SchemaVersion string                 `json:"schema_version"`
 	ProjectID     string                 `json:"project_id,omitempty"`
@@ -834,36 +837,37 @@ func (rpc *RPCServer) createErrorCommit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// FINDINGS M3: the owner is commit.SignerID. When a signature verifier is
-	// installed (the same one that checks visibility changes) the commit must
-	// be signed by that signer. Without one the owner stays unauthenticated,
-	// so a private node's ID is also bound to the committed content: a third
-	// party can no longer pre-create the owner's node with other content.
-	contentBinding := ""
-	if rpc.nrvSystem != nil {
-		payload, perr := ErrorNodeCommitSigningPayload(commit)
-		if perr != nil {
-			http.Error(w, perr.Error(), http.StatusInternalServerError)
-			return
+	// Fail closed (owner Q461): an error commit is stored only when the signer
+	// trust store verifies it. With no trust store configured every commit is
+	// refused, and an unverifiable or unknown signer is refused as well. The
+	// owner is commit.SignerID, and the stored node ID is bound to that owner
+	// alone (ContentBinding stays empty on the verified path).
+	if rpc.commitVerify == nil || rpc.nrvSystem == nil {
+		msg := "error commits are refused: no signer trust store is configured"
+		if rpc.commitVerifyErr != nil {
+			msg = "error commits are refused: the signer trust store did not load (see node log)"
 		}
-		switch verr := rpc.nrvSystem.VerifyOwnerSignature(commit.SignerID, payload, commit.Signature); {
-		case verr == nil:
-		case errors.Is(verr, locator.ErrVisibilityNoVerifier):
-			contentBinding = commit.ErrorRoot
+		http.Error(w, msg, http.StatusServiceUnavailable)
+		return
+	}
+	payload, perr := ErrorNodeCommitSigningPayload(commit)
+	if perr != nil {
+		http.Error(w, perr.Error(), http.StatusInternalServerError)
+		return
+	}
+	if verr := rpc.commitVerify(commit.SignerID, payload, commit.Signature); verr != nil {
+		switch {
+		case errors.Is(verr, ErrErrorCommitReplayed):
+			http.Error(w, ErrErrorCommitReplayed.Error(), http.StatusConflict)
+		case errors.Is(verr, ErrErrorCommitReplayCacheFull):
+			http.Error(w, ErrErrorCommitReplayCacheFull.Error(), http.StatusServiceUnavailable)
 		default:
 			http.Error(w, "error commit signature does not verify for signer_id", http.StatusUnauthorized)
-			return
 		}
+		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	if rpc.nrvSystem == nil {
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"status": "created", "error_id": "error_demo_" + commit.ErrorType,
-			"error_root": commit.ErrorRoot, "message": "demo error committed",
-		})
-		return
-	}
 	// The root binds what the reporter submitted; the stored node drops any
 	// resolver attribution, which this public route cannot authorise.
 	errContext, stripped := locator.StripResolverClaims(commit.Context)
@@ -872,14 +876,13 @@ func (rpc *RPCServer) createErrorCommit(w http.ResponseWriter, r *http.Request) 
 			zap.Strings("keys", stripped), zap.String("signer_id", commit.SignerID))
 	}
 	res, err := rpc.nrvSystem.SubmitErrorNode(locator.ErrorSubmission{
-		ErrorType:      commit.ErrorType,
-		Description:    commit.Description,
-		Context:        errContext,
-		Severity:       commit.Severity,
-		Source:         source,
-		Owner:          commit.SignerID,
-		Visibility:     locator.Visibility(commit.Visibility),
-		ContentBinding: contentBinding,
+		ErrorType:   commit.ErrorType,
+		Description: commit.Description,
+		Context:     errContext,
+		Severity:    commit.Severity,
+		Source:      source,
+		Owner:       commit.SignerID,
+		Visibility:  locator.Visibility(commit.Visibility),
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1211,6 +1214,16 @@ func (rpc *RPCServer) healthCheck(w http.ResponseWriter, r *http.Request) {
 		status["services"].(map[string]interface{})["processing"] = "running"
 		status["services"].(map[string]interface{})["embeddings"] = "running"
 		status["services"].(map[string]interface{})["retrieval"] = "running"
+	}
+	// Q461 / DVE spec D6 step 8: without a loaded signer trust store the node
+	// still runs, but error commits are refused, so the verifier is degraded.
+	if rpc.commitVerify == nil {
+		reason := "no error commit signer trust store is configured"
+		if rpc.commitVerifyErr != nil {
+			reason = "signer trust store did not load: " + rpc.commitVerifyErr.Error()
+		}
+		status["services"].(map[string]interface{})["error_commit_verifier"] = map[string]string{"status": "degraded", "reason": reason}
+		status["status"] = "degraded"
 	}
 	code := http.StatusOK
 	if rpc.app != nil {

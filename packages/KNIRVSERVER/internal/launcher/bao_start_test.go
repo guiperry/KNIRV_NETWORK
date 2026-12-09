@@ -18,6 +18,25 @@ type fakeBaoManager struct {
 	stopped bool
 }
 
+func TestDeploymentConfigsEnableOpenBao(t *testing.T) {
+	for _, name := range []string{"development", "testnet", "production"} {
+		t.Run(name, func(t *testing.T) {
+			v := viper.New()
+			v.SetConfigFile(filepath.Join("..", "..", "config", name+".yaml"))
+			if err := v.ReadInConfig(); err != nil {
+				t.Fatal(err)
+			}
+			var cfg Config
+			if err := v.Unmarshal(&cfg); err != nil {
+				t.Fatal(err)
+			}
+			if !cfg.Secrets.OpenBao.Enabled {
+				t.Fatalf("%s configuration leaves OpenBao disabled", name)
+			}
+		})
+	}
+}
+
 func (f *fakeBaoManager) Start(context.Context) error { return nil }
 func (f *fakeBaoManager) Stop(context.Context) error  { f.stopped = true; return nil }
 func (f *fakeBaoManager) Health() knirvbao.Status     { return f.status }

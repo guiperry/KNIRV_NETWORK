@@ -79,16 +79,21 @@ fn wrong_domain_is_rejected() {
     );
 }
 
-// (d) The only reachable window failure: an envelope issued *after* it expires
-// (expires_at < issued_at) fails the window check at its own issued-at time.
-// This is the expressible form of "reject a signature valid only at now", since
-// verify_message_at_issue takes no `now` and parse_message_envelope does not
-// reject an inverted window.
+// (d) An envelope issued *after* it expires (expires_at < issued_at) is refused
+// at signing time: marshal_message_envelope rejects the inverted window before
+// any signature is produced, so no signed inverted envelope exists to verify.
+// The window check that matters here is therefore the sign-side one; this test
+// asserts that rejection. verify_message_at_issue cannot be given a signed
+// inverted envelope through this file's helpers, so no verify-side assertion
+// is made for this case.
 #[test]
 fn inverted_window_is_rejected_at_issue_time() {
     let env = envelope(2_000, 1_000); // issued after it expires
-    let signed = sign_message_envelope(&TEST_KEY, &env).expect("sign");
-    let err = verify_message_at_issue(&signed, DOMAIN, PURPOSE, CHAIN, NONCE).expect_err("reject");
+    let err = sign_message_envelope(&TEST_KEY, &env).expect_err("inverted window must not sign");
+    assert!(
+        err.to_string().contains("validation error"),
+        "expected validation error, got: {err}"
+    );
     assert!(
         err.to_string().contains("window"),
         "expected window error, got: {err}"

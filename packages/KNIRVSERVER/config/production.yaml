@@ -25,6 +25,11 @@ host: "0.0.0.0"
 serve_frontend: true
 log_level: "info"
 
+# Root registry records are signed by the node-local OpenBao signer.
+secrets:
+  openbao:
+    enabled: true
+
 # Local inference is on by default: the model harness (Colibri first; llama.cpp only
 # when a Colibri attempt fails) and the MiniCPM vision server for HEAD. `-no-llama` or
 # `enabled: false` turns all of it off. Model selection is normal operational

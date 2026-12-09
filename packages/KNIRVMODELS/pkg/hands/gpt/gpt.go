@@ -3,6 +3,7 @@ package gpt
 import (
 	"encoding/gob"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"math/rand"
@@ -663,6 +664,21 @@ type TrainConfig struct {
 	// means unlimited. The /models/hands/train route always sets it so a caller
 	// cannot turn an operator endpoint into an unbounded training run.
 	MaxSteps int
+	// SparseEmbedding selects the TG0-G1 training path (embedding gather +
+	// sparse update) instead of the dense one-hot matmul. Default false keeps
+	// the existing training behaviour and the golden-logits fixture unchanged.
+	SparseEmbedding bool
+	// TG0-G2: AdamW hyper-parameters (see NewAdamWFromConfig in rmsadamw.go).
+	// Zero values fall back to Adam defaults, so this does not change the
+	// existing training behaviour or the golden-logits fixture.
+	AdamBeta1 float64
+	AdamBeta2 float64
+	AdamEps   float64
+	// TG0-G4: step-level checkpoint cadence (in batches) and resume path for
+	// TrainModelResumable (see checkpoint.go). Zero/empty values keep the
+	// default epoch-level TrainModel behaviour unchanged.
+	StepCheckpointEvery int
+	ResumeCursor        string
 }
 
 func GetPretrainingConfig() TrainConfig {
@@ -713,7 +729,13 @@ func TrainModel(model *GPT, dataset *Dataset, config TrainConfig) error {
 			if maxSteps > 0 && totalSteps >= maxSteps {
 				break
 			}
-			loss, err := model.TrainStep(dataset.inputs[i], dataset.targets[i], float32(config.LearningRate))
+			var loss float32
+			var err error
+			if config.SparseEmbedding {
+				loss, err = model.TrainStepSparse(dataset.inputs[i], dataset.targets[i], float32(config.LearningRate))
+			} else {
+				loss, err = model.TrainStep(dataset.inputs[i], dataset.targets[i], float32(config.LearningRate))
+			}
 			if err != nil {
 				return fmt.Errorf("train step %d: %w", i, err)
 			}
@@ -762,17 +784,14 @@ func SaveModel(model *GPT, filepath string) error {
 	}
 	defer file.Close()
 
-	names, values := model.namedParams()
-	saved := make([]savedParam, len(names))
-	for i, name := range names {
-		saved[i] = savedParam{
-			Name:  name,
-			Shape: values[i].Shape(),
-			Data:  values[i].Data().([]float32),
-		}
+	enc := gob.NewEncoder(file)
+	if err := enc.Encode(snapshotParams(model)); err != nil {
+		return err
 	}
-
-	return gob.NewEncoder(file).Encode(saved)
+	// TG0-G4: persist trained/progress state as a second, optional gob
+	// value. Old params-only checkpoints (one message) still load: LoadModel
+	// treats a missing state message as "no state to restore".
+	return enc.Encode(captureState(model, nil, nil))
 }
 
 func LoadModel(model *GPT, filepath string) error {
@@ -782,29 +801,26 @@ func LoadModel(model *GPT, filepath string) error {
 	}
 	defer file.Close()
 
+	dec := gob.NewDecoder(file)
 	var saved []savedParam
-	if err := gob.NewDecoder(file).Decode(&saved); err != nil {
+	if err := dec.Decode(&saved); err != nil {
 		return err
 	}
-
-	byName := make(map[string][]float32, len(saved))
-	for _, sp := range saved {
-		byName[sp.Name] = sp.Data
+	if err := restoreParams(model, saved); err != nil {
+		return err
 	}
-
-	names, values := model.namedParams()
-	for i, name := range names {
-		data, ok := byName[name]
-		if !ok {
-			continue
+	// TG0-G4 r2: only a clean end-of-stream (params-only, pre-G4) is
+	// tolerated. A corrupt or truncated optional state message yields a
+	// non-EOF decode error (e.g. io.ErrUnexpectedEOF) and must be returned,
+	// matching LoadCheckpoint's fail-closed behaviour (validator 8.2).
+	var st modelState
+	if err := dec.Decode(&st); err != nil {
+		if err == io.EOF {
+			return nil
 		}
-		dst, ok := values[i].Data().([]float32)
-		if !ok || len(dst) != len(data) {
-			return fmt.Errorf("LoadModel: param %q shape mismatch", name)
-		}
-		copy(dst, data)
+		return fmt.Errorf("LoadModel: decode optional state: %w", err)
 	}
-
+	st.apply(model)
 	return nil
 }
 
@@ -904,7 +920,6 @@ func SampleToken(logits []float32, temperature float32, topK int) int {
 	return len(probs) - 1
 }
 
-
 // (tokenizer types moved to pkg/hands/tokenizer; see pkg/hands/tokenizer)
 
 // RunGorgoniteProtocol builds and runs a quick validation of the Gorgonite graph.
@@ -980,8 +995,6 @@ func RunPretraining(cfg *Config) error {
 	return TrainModel(model, dataset, trainCfg)
 }
 
-
-
 // Config returns the architecture the model was built with.
 func (g *GPT) Config() *Config { return g.config }
 
@@ -990,3 +1003,307 @@ func (g *GPT) VocabSize() int { return g.config.VocabSize }
 
 // NamedParams returns every learnable tensor with a stable name, in a fixed order.
 func (g *GPT) NamedParams() ([]string, []*tensor.Dense) { return g.namedParams() }
+
+// ---- TG0-G1: sparse embedding gather + sparse update, last-position logits ----
+//
+// These paths are opt-in. buildGraph, Forward, TrainStep and crossEntropyLoss
+// are left unchanged, so the fixed-seed golden-logits fixture still describes
+// the default forward pass. TrainModel reaches this path only when the caller
+// sets TrainConfig.SparseEmbedding.
+//
+// The default embedding lookup is one-hot(tokenIDs) [seqLen, VocabSize] x
+// embeddings [VocabSize, EmbedDim] (see buildGraph). That matmul costs
+// O(seqLen*VocabSize*EmbedDim) and produces a dense gradient over every
+// vocabulary row, although only the rows for tokens present can receive a
+// nonzero gradient. G1 replaces it, on the sparse path, with a gather of just
+// those rows plus a scatter that writes the resulting deltas back only to
+// those rows.
+//
+// The last-position path multiplies the hidden state by a [1, seqLen]
+// selection matrix before the output projection, so when only one prediction
+// is needed only one row of logits is materialised instead of
+// [seqLen, VocabSize].
+
+// embeddingRow maps a token ID into [0, VocabSize). It matches the index
+// arithmetic of buildGraph's one-hot matrix exactly (including negatives).
+func (gpt *GPT) embeddingRow(tok int) int {
+	idx := tok % gpt.config.VocabSize
+	if idx < 0 {
+		idx += gpt.config.VocabSize
+	}
+	return idx
+}
+
+// SparseEmbeddingGather returns the [seqLen, EmbedDim] embedding rows for
+// tokenIDs, flattened row-major. This is the gather: only rows for tokens
+// that appear are read, with no [seqLen, VocabSize] one-hot matrix and no
+// dense embedding matmul. Repeated tokens get repeated rows.
+func (gpt *GPT) SparseEmbeddingGather(tokenIDs []int) ([]float32, error) {
+	if len(tokenIDs) == 0 {
+		return nil, fmt.Errorf("SparseEmbeddingGather: empty token sequence")
+	}
+	dim := gpt.config.EmbedDim
+	src, ok := gpt.embeddings.Data().([]float32)
+	if !ok {
+		return nil, fmt.Errorf("SparseEmbeddingGather: unexpected embeddings value type %T", gpt.embeddings.Data())
+	}
+	if len(src) < gpt.config.VocabSize*dim {
+		return nil, fmt.Errorf("SparseEmbeddingGather: embeddings too small (%d) for vocab %d x %d", len(src), gpt.config.VocabSize, dim)
+	}
+	out := make([]float32, len(tokenIDs)*dim)
+	for i, tok := range tokenIDs {
+		row := gpt.embeddingRow(tok)
+		copy(out[i*dim:(i+1)*dim], src[row*dim:(row+1)*dim])
+	}
+	return out, nil
+}
+
+// applySparseEmbeddingUpdate scatters the per-position deltas (after-before)
+// back into gpt.embeddings, and only into rows whose token appears in
+// tokenIDs. Deltas from repeated positions of the same token are summed,
+// which is what the dense one-hot matmul's gradient produces. Rows for tokens
+// that never appear are left byte-identical.
+func (gpt *GPT) applySparseEmbeddingUpdate(tokenIDs []int, before, after []float32) error {
+	dim := gpt.config.EmbedDim
+	if len(before) != len(tokenIDs)*dim || len(after) != len(tokenIDs)*dim {
+		return fmt.Errorf("applySparseEmbeddingUpdate: %d/%d values for %d tokens x %d dims", len(before), len(after), len(tokenIDs), dim)
+	}
+	dst, ok := gpt.embeddings.Data().([]float32)
+	if !ok {
+		return fmt.Errorf("applySparseEmbeddingUpdate: unexpected embeddings value type %T", gpt.embeddings.Data())
+	}
+	if len(dst) < gpt.config.VocabSize*dim {
+		return fmt.Errorf("applySparseEmbeddingUpdate: embeddings too small (%d) for vocab %d x %d", len(dst), gpt.config.VocabSize, dim)
+	}
+	for i, tok := range tokenIDs {
+		row := gpt.embeddingRow(tok)
+		for d := 0; d < dim; d++ {
+			// before[i] is the pre-step embedding row, so adding the delta
+			// reproduces after[i] for a first occurrence and accumulates
+			// correctly for duplicates.
+			dst[row*dim+d] += after[i*dim+d] - before[i*dim+d]
+		}
+	}
+	return nil
+}
+
+// sparseGraph is what buildSparseGraph returns. gathered is the
+// embedding-row node; its gradient is scattered back into gpt.embeddings.
+// otherNodes/otherTensors are the remaining learnable parameters, parallel
+// to each other and in namedParams() order minus the "embeddings" entry.
+// gatheredBefore is a pristine copy of the gathered rows taken before the
+// solver step (the node's own tensor backing is mutated by the solver).
+type sparseGraph struct {
+	graph          *gorgonia.ExprGraph
+	gathered       *gorgonia.Node
+	gatheredBefore []float32
+	otherNodes     []*gorgonia.Node
+	otherTensors   []*tensor.Dense
+	logits         *gorgonia.Node
+	loss           *gorgonia.Node
+}
+
+func (b *sparseGraph) gradNodes() []*gorgonia.Node {
+	nodes := make([]*gorgonia.Node, 0, 1+len(b.otherNodes))
+	nodes = append(nodes, b.gathered)
+	nodes = append(nodes, b.otherNodes...)
+	return nodes
+}
+
+// buildSparseGraph builds the same transformer stack as buildGraph, but its
+// input is a gathered embedding node instead of the one-hot matmul. When
+// lastPositionOnly is set, only the final hidden row is projected to logits.
+// The op sequence after the embedding input is deliberately identical to
+// buildGraph so the sparse and dense paths agree numerically.
+func (gpt *GPT) buildSparseGraph(tokenIDs []int, targetIDs []int, lastPositionOnly bool) (*sparseGraph, error) {
+	if len(tokenIDs) == 0 {
+		return nil, fmt.Errorf("buildSparseGraph: empty token sequence")
+	}
+	cfg := gpt.config
+	seqLen := len(tokenIDs)
+	g := gorgonia.NewGraph()
+
+	names, values := gpt.namedParams()
+	build := &sparseGraph{graph: g}
+	byName := make(map[string]*gorgonia.Node, len(values))
+	for i := 1; i < len(values); i++ {
+		n := gorgonia.NewMatrix(g, tensor.Float32,
+			gorgonia.WithShape(values[i].Shape()...),
+			gorgonia.WithName(names[i]),
+			gorgonia.WithValue(values[i]),
+		)
+		build.otherNodes = append(build.otherNodes, n)
+		build.otherTensors = append(build.otherTensors, values[i])
+		byName[names[i]] = n
+	}
+
+	gathered, err := gpt.SparseEmbeddingGather(tokenIDs)
+	if err != nil {
+		return nil, err
+	}
+	build.gatheredBefore = append([]float32(nil), gathered...)
+	build.gathered = gorgonia.NewMatrix(g, tensor.Float32,
+		gorgonia.WithShape(seqLen, cfg.EmbedDim),
+		gorgonia.WithName("sparse_embedding_gather"),
+		gorgonia.WithValue(tensor.New(tensor.WithBacking(gathered), tensor.WithShape(seqLen, cfg.EmbedDim))),
+	)
+	x := build.gathered
+
+	posEnc := sinusoidalPositionalEncoding(g, seqLen, cfg.EmbedDim)
+	x, err = gorgonia.Add(x, posEnc)
+	if err != nil {
+		return nil, fmt.Errorf("add positional encoding: %w", err)
+	}
+
+	decay := foxDecayMatrix(g, seqLen, cfg.DecayAlpha)
+	headDim := cfg.EmbedDim / cfg.NumHeads
+	for l, lp := range gpt.layers {
+		attnOut, aerr := foxMultiHeadAttention(g, x, decay, lp, l, byName, cfg.NumHeads, headDim)
+		if aerr != nil {
+			return nil, fmt.Errorf("layer %d attention: %w", l, aerr)
+		}
+		x, err = gorgonia.Add(x, attnOut)
+		if err != nil {
+			return nil, fmt.Errorf("layer %d attention residual: %w", l, err)
+		}
+		ffOut, ferr := feedForward(x, byName[fmt.Sprintf("layer%d.w1", l)], byName[fmt.Sprintf("layer%d.w2", l)])
+		if ferr != nil {
+			return nil, fmt.Errorf("layer %d feedforward: %w", l, ferr)
+		}
+		x, err = gorgonia.Add(x, ffOut)
+		if err != nil {
+			return nil, fmt.Errorf("layer %d feedforward residual: %w", l, err)
+		}
+	}
+
+	var logits *gorgonia.Node
+	if lastPositionOnly {
+		// [1, seqLen] selection matrix: only the final hidden row reaches the
+		// output projection, so logits are [1, VocabSize], not [seqLen, VocabSize].
+		sel := make([]float32, seqLen)
+		sel[seqLen-1] = 1
+		selNode := gorgonia.NewConstant(
+			tensor.New(tensor.WithBacking(sel), tensor.WithShape(1, seqLen)),
+			gorgonia.WithName("last_position_select"),
+		)
+		lastHidden, merr := gorgonia.Mul(selNode, x)
+		if merr != nil {
+			return nil, fmt.Errorf("last-position gather: %w", merr)
+		}
+		logits, err = gorgonia.Mul(lastHidden, byName["output_projection"])
+		if err != nil {
+			return nil, fmt.Errorf("last-position output projection: %w", err)
+		}
+	} else {
+		logits, err = gorgonia.Mul(x, byName["output_projection"])
+		if err != nil {
+			return nil, fmt.Errorf("output projection: %w", err)
+		}
+	}
+	build.logits = logits
+
+	if targetIDs != nil {
+		want := seqLen
+		if lastPositionOnly {
+			want = 1
+		}
+		if len(targetIDs) != want {
+			return nil, fmt.Errorf("buildSparseGraph: %d targets for %d positions (want %d)", len(targetIDs), seqLen, want)
+		}
+		loss, cerr := crossEntropyLoss(g, logits, targetIDs, cfg.VocabSize)
+		if cerr != nil {
+			return nil, fmt.Errorf("cross entropy loss: %w", cerr)
+		}
+		build.loss = loss
+	}
+	return build, nil
+}
+
+// runSparseStep runs forward+backward+SGD for a sparse graph, then scatters
+// the gathered embedding deltas and copies the other parameter values back
+// into gpt's persisted tensors, exactly as TrainStep does.
+func (gpt *GPT) runSparseStep(build *sparseGraph, tokenIDs []int, learningRate float32) (float32, error) {
+	if build.loss == nil {
+		return 0, fmt.Errorf("runSparseStep: no target IDs given")
+	}
+	gradNodes := build.gradNodes()
+	if _, err := gorgonia.Grad(build.loss, gradNodes...); err != nil {
+		return 0, fmt.Errorf("gradient computation: %w", err)
+	}
+
+	vm := gorgonia.NewTapeMachine(build.graph, gorgonia.BindDualValues())
+	defer vm.Close()
+	if err := vm.RunAll(); err != nil {
+		return 0, fmt.Errorf("forward+backward VM run: %w", err)
+	}
+	lossVal, ok := build.loss.Value().Data().(float32)
+	if !ok {
+		return 0, fmt.Errorf("unexpected loss value type")
+	}
+	if math.IsNaN(float64(lossVal)) || math.IsInf(float64(lossVal), 0) {
+		return 0, fmt.Errorf("non-finite loss: %v", lossVal)
+	}
+
+	solver := gorgonia.NewVanillaSolver(gorgonia.WithLearnRate(float64(learningRate)), gorgonia.WithClip(1.0))
+	if err := solver.Step(gorgonia.NodesToValueGrads(gradNodes)); err != nil {
+		return 0, fmt.Errorf("solver step: %w", err)
+	}
+
+	updated, ok := build.gathered.Value().Data().([]float32)
+	if !ok {
+		return 0, fmt.Errorf("unexpected gathered value type after step %T", build.gathered.Value().Data())
+	}
+	if err := gpt.applySparseEmbeddingUpdate(tokenIDs, build.gatheredBefore, updated); err != nil {
+		return 0, err
+	}
+	for i, node := range build.otherNodes {
+		data, ok := node.Value().Data().([]float32)
+		if !ok {
+			return 0, fmt.Errorf("param %d: unexpected value type after step", i)
+		}
+		copy(build.otherTensors[i].Data().([]float32), data)
+	}
+	return lossVal, nil
+}
+
+// TrainStepSparse is the G1 training path: same transformer stack and loss as
+// TrainStep, but the embedding lookup is a gather and the embedding update is
+// scattered only to rows for tokens present in tokenIDs. Rows for absent
+// vocabulary entries are never touched.
+func (gpt *GPT) TrainStepSparse(tokenIDs, targetIDs []int, learningRate float32) (float32, error) {
+	build, err := gpt.buildSparseGraph(tokenIDs, targetIDs, false)
+	if err != nil {
+		return 0, err
+	}
+	return gpt.runSparseStep(build, tokenIDs, learningRate)
+}
+
+// TrainStepLastPosition trains a single next-token target with only the last
+// position's logits (G1 "last-position-only logits where only one is needed").
+func (gpt *GPT) TrainStepLastPosition(tokenIDs []int, targetID int, learningRate float32) (float32, error) {
+	build, err := gpt.buildSparseGraph(tokenIDs, []int{targetID}, true)
+	if err != nil {
+		return 0, err
+	}
+	return gpt.runSparseStep(build, tokenIDs, learningRate)
+}
+
+// ForwardLastPosition returns only the last position's [1, VocabSize] logits.
+// It is the inference counterpart of TrainStepLastPosition and never builds
+// the full [seqLen, VocabSize] projection.
+func (gpt *GPT) ForwardLastPosition(tokenIDs []int) ([]float32, error) {
+	build, err := gpt.buildSparseGraph(tokenIDs, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	vm := gorgonia.NewTapeMachine(build.graph)
+	defer vm.Close()
+	if err := vm.RunAll(); err != nil {
+		return nil, fmt.Errorf("forward VM run: %w", err)
+	}
+	data, ok := build.logits.Value().Data().([]float32)
+	if !ok {
+		return nil, fmt.Errorf("unexpected logits value type %T", build.logits.Value().Data())
+	}
+	return data, nil
+}

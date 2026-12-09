@@ -18,7 +18,7 @@ import { EdgeColoring } from './components/EdgeColoring';
 import { FabricAlgorithm } from './components/FabricAlgorithm';
 import { CognitiveShellInterface } from './components/CognitiveShellInterface';
 import { ChatBrainProvider } from './contexts/ChatBrainContext';
-import { CortexBuilder } from './components/CortexBuilder';
+import { ArenaModelBuilder } from './components/ArenaModelBuilder';
 import { SlideDownModal } from './components/SlideDownModal';
 import { ProviderKeysPanel } from './components/ProviderKeysPanel';
 import { ModelStatusPanel } from './components/ModelStatusPanel';
@@ -226,7 +226,7 @@ const MenuItem: React.FC<MenuItemProps> = ({ onClick, children, icon, className 
     const [availableAgents, setAvailableAgents] = useState<Agent[]>([]);
     const [activePanels, setActivePanels] = useState<string[]>([]);
     const [cognitiveMode, setCognitiveMode] = useState(false);
-    const [isCortexBuilderOpen, setIsCortexBuilderOpen] = useState(false);
+    const [isArenaModelBuilderOpen, setIsArenaModelBuilderOpen] = useState(false);
     const [activeModal, setActiveModal] = useState<'skills' | 'udc' | 'wallet' | null>(null);
     const [nodeForm, setNodeForm] = useState<NodeKind | null>(null);
     const [datasetFormOpen, setDatasetFormOpen] = useState(false);
@@ -706,8 +706,8 @@ const MenuItem: React.FC<MenuItemProps> = ({ onClick, children, icon, className 
     setMenuOpen(false);
   };
 
-  const openCortexBuilder = () => {
-    setIsCortexBuilderOpen(true);
+  const openArenaModelBuilder = () => {
+    setIsArenaModelBuilderOpen(true);
   };
 
   const openUSDCPurchase = () => {
@@ -955,7 +955,7 @@ const MenuItem: React.FC<MenuItemProps> = ({ onClick, children, icon, className 
             <div className="space-y-2">
               <button
                 onClick={() => {
-                  openCortexBuilder();
+                  openArenaModelBuilder();
                   closePanel('key-agent-display');
                 }}
                 className="w-full px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg transition-colors"
@@ -1003,7 +1003,7 @@ const MenuItem: React.FC<MenuItemProps> = ({ onClick, children, icon, className 
               onStateChange={handleCognitiveStateChange}
               onSkillInvoked={handleSkillInvoked}
               onAdaptationTriggered={handleAdaptationTriggered}
-              onOpenCortexBuilder={openCortexBuilder}
+              onOpenArenaModelBuilder={openArenaModelBuilder}
             />
           </ChatBrainProvider>
         </SlidingPanel>
@@ -1019,7 +1019,7 @@ const MenuItem: React.FC<MenuItemProps> = ({ onClick, children, icon, className 
         </SlidingPanel>
 
         {/* CORTEX Builder Modal */}
-        <CortexBuilder isOpen={isCortexBuilderOpen} onClose={() => setIsCortexBuilderOpen(false)} />
+        <ArenaModelBuilder isOpen={isArenaModelBuilderOpen} onClose={() => setIsArenaModelBuilderOpen(false)} />
 
         {/* API Key Manager Modal */}
         {/* Auto Demo Status Indicator */}

@@ -1,0 +1,10 @@
+# verify-supervisor-rename.allow: deliberate code uses of "supervisor" the M0r gate accepts.
+# Format (one entry per line, 3 fields separated by '|'):
+#   repo-relative file path (KNIRV_CORP/...) | fixed string that must occur in a code line | expected count
+# - Exact file path only (no globs). The fixed string is matched literally.
+# - Only code lines count (comment-only and string-only hits are reported, not allowed here).
+# - expected count must equal the number of matching code lines in that file, or --enforce fails.
+#
+# EMPTY: the owner's legitimate-use list (the role value "supervisor" in pivot §2, the CLI
+# command name, historical docs) has not been supplied. Until it is, every code hit is
+# unallowlisted and the gate runs report-only. Owner decision: PREP13-02 OD-allow.

@@ -107,22 +107,6 @@ function timeoutSignal(ms) {
 }
 
 export const defaultProbes = {
-  async tcp(ip, port, timeoutMs) {
-    const { connect } = await import("cloudflare:sockets");
-    const started = Date.now();
-    const socket = connect({ hostname: ip, port });
-    try {
-      await Promise.race([
-        socket.opened,
-        new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), timeoutMs)),
-      ]);
-      return { ok: true, ms: Date.now() - started };
-    } catch (err) {
-      return { ok: false, ms: Date.now() - started, error: String(err?.message || err) };
-    } finally {
-      try { await socket.close(); } catch { /* already closed */ }
-    }
-  },
   async https(url, timeoutMs) {
     const started = Date.now();
     try {
@@ -146,11 +130,8 @@ export async function validateNode(target, settings, probes = defaultProbes) {
   const checks = { connectivity: false, health: false, security: false, performance: false };
   const details = {};
 
-  const tcp = await probes.tcp(target.ip, target.port, settings.timeoutMs);
-  checks.connectivity = Boolean(tcp.ok);
-  details.connectivity = tcp.ok ? { latencyMs: tcp.ms } : { error: tcp.error || "connection failed" };
-
   if (!target.fqdn) {
+    details.connectivity = { error: "fqdn is required: connectivity is probed through the gateway" };
     details.health = { error: "fqdn is required for health, security and performance checks" };
     details.security = details.health;
     details.performance = details.health;
@@ -160,6 +141,11 @@ export async function validateNode(target, settings, probes = defaultProbes) {
       samples.push(await probes.https(healthURL(target), settings.timeoutMs));
     }
     const reached = samples.filter((s) => s.reached);
+    // Connectivity is gateway HTTPS reachability: at least one sample answered.
+    checks.connectivity = reached.length > 0;
+    details.connectivity = checks.connectivity
+      ? { latencyMs: median(reached.map((s) => s.ms)) }
+      : { error: samples.find((s) => !s.reached)?.error || "gateway unreachable" };
     // fetch only resolves over HTTPS when the certificate chain and hostname verify.
     checks.security = reached.length === samples.length;
     details.security = checks.security ? { tls: "verified", fqdn: target.fqdn } : { error: samples.find((s) => !s.reached)?.error || "TLS handshake failed" };
@@ -179,7 +165,7 @@ export async function validateNode(target, settings, probes = defaultProbes) {
       ? { status: last.status, ipBound, identityChecked: Boolean(target.chainID) }
       : { error: identityError || (reached.length ? `unexpected response (HTTP ${last.status})` : "health endpoint unreachable") };
 
-    const latency = median([...(tcp.ok ? [tcp.ms] : []), ...reached.map((s) => s.ms)]);
+    const latency = median(reached.map((s) => s.ms));
     checks.performance = checks.connectivity && checks.security && latency <= settings.maxLatencyMs;
     details.performance = { medianLatencyMs: Number.isFinite(latency) ? latency : null, maxLatencyMs: settings.maxLatencyMs };
   }

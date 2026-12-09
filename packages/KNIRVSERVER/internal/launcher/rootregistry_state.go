@@ -270,6 +270,41 @@ func recordRootRegistryDegraded(reason string, attempts int) error {
 	return nil
 }
 
+// clearRootRegistryDegradedState removes a known terminal marker only after
+// re-validating its on-disk contents under the state lock. Callers use this for
+// the narrowly-scoped case where the missing OpenBao manager has been repaired;
+// it never clears another failure class by accident.
+func clearRootRegistryDegradedState(expectedReason string) error {
+	rootRegistryStateMu.Lock()
+	defer rootRegistryStateMu.Unlock()
+	path := rootRegistryStatePathF()
+	if path == "" {
+		return fmt.Errorf("no root registry state path configured")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("stat root registry state: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		return fmt.Errorf("root registry state file is unsafe")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read root registry state: %w", err)
+	}
+	var state rootRegistryRegistrationState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return fmt.Errorf("corrupt root registry state: %w", err)
+	}
+	if state.Version != rootRegistryStateVersion || state.State != rootRegistryStateDegraded || state.Reason != expectedReason {
+		return fmt.Errorf("root registry state changed; refusing to clear it")
+	}
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("remove root registry state: %w", err)
+	}
+	return nil
+}
+
 // removeRootRegistryState removes the terminal state file and reports whether one
 // was removed. Only a regular file is removed: a directory, a symlink or any other
 // non-regular entry at the state path is refused and left in place.
@@ -295,8 +330,9 @@ func removeRootRegistryState(path string) (bool, error) {
 	return true, nil
 }
 
-// resetRootRegistryRegistrationState is the explicit operator maintenance path:
-// nothing in the launcher calls it automatically after a terminal failure.
+// resetRootRegistryRegistrationState is the explicit operator maintenance path
+// for every terminal failure other than the narrowly detected repaired
+// missing-OpenBao-manager marker handled by clearRootRegistryDegradedState.
 func resetRootRegistryRegistrationState() error {
 	path := rootRegistryStatePathF()
 	if path == "" {

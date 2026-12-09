@@ -129,51 +129,6 @@ func (n *NRN) BurnFrom(addr types.Address, amount *big.Int, reason string) error
 	return nil
 }
 
-// BurnForSkillInvocation burns tokens as the cost of canonicalizing or
-// invoking a skill (internal use, no signature required — same custody
-// model as BurnFrom/BurnForFee: the caller, KNIRVORACLE's
-// /oracle/v3/skills/burn route, is itself gated by the internal service
-// auth token, not a per-user signature).
-func (n *NRN) BurnForSkillInvocation(fromAddr types.Address, skillID string, amount *big.Int) (*BurnReceipt, error) {
-	if err := validateAmount(amount); err != nil {
-		return nil, err
-	}
-
-	n.mu.Lock()
-	defer n.mu.Unlock()
-
-	fromBalance := n.balances[fromAddr]
-	if fromBalance == nil {
-		fromBalance = big.NewInt(0)
-	}
-	if fromBalance.Cmp(amount) < 0 {
-		return nil, fmt.Errorf("%w: have %s, need %s",
-			types.ErrInsufficientBalance, fromBalance.String(), amount.String())
-	}
-
-	reason := fmt.Sprintf("skill-invocation:%s", skillID)
-	if err := n.record(ledger.KindTokenBurn, ledger.TokenBurn{
-		From: fromAddr.String(), Amount: dec(amount), Reason: reason,
-	}); err != nil {
-		return nil, fmt.Errorf("record burn: %w", err)
-	}
-	newBalance := new(big.Int).Sub(fromBalance, amount)
-	newTotalSupply := new(big.Int).Sub(n.totalSupply, amount)
-	n.setBalance(fromAddr, newBalance)
-	n.totalSupply = newTotalSupply
-
-	txHashBytes := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%s:%d", fromAddr.String(), amount.String(), reason, time.Now().UnixNano())))
-
-	return &BurnReceipt{
-		From:            fromAddr,
-		Amount:          amount.String(),
-		NewBalance:      newBalance.String(),
-		NewTotalSupply:  newTotalSupply.String(),
-		Reason:          reason,
-		TransactionHash: fmt.Sprintf("%X", txHashBytes),
-	}, nil
-}
-
 // BurnForFee burns tokens as a fee payment
 func (n *NRN) BurnForFee(fromAddr types.Address, amount *big.Int, feeType string) error {
 	reason := fmt.Sprintf("fee:%s", feeType)

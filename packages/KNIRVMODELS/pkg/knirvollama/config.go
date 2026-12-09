@@ -99,7 +99,7 @@ func AppDataDir() string {
 //
 //	KNIRV_OLLAMA_ENABLED=1        install and start Ollama if none is running
 //	KNIRV_OLLAMA_BASE_URL         endpoint (else OLLAMA_HOST, else 127.0.0.1:11434)
-//	KNIRV_OLLAMA_SERVER_URL       pinned release artifact (.tgz/.tar.gz, or a bare binary)
+//	KNIRV_OLLAMA_SERVER_URL       pinned release artifact (.tgz/.tar.gz/.tar.zst, or a bare binary)
 //	KNIRV_OLLAMA_SERVER_SHA256    its sha256
 //	KNIRV_OLLAMA_VERSION          informational
 //	KNIRV_OLLAMA_EMBEDDING_MODEL  default nomic-embed-text

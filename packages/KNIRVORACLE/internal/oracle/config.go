@@ -27,6 +27,8 @@ func isProductionNetworkMode() bool {
 // Falls back to defaults if variables are not set
 func LoadConfigFromEnv() (*OracleConfig, error) {
 	config := DefaultOracleConfig()
+	// Q458 opt b: default 5000000 base units (the fee table scale; unless the env overrides it).
+	config.StarterAllowanceBaseUnits = big.NewInt(5000000)
 	if isProductionNetworkMode() {
 		config.NetworkID = "knirv-mainnet"
 	}
@@ -229,6 +231,13 @@ func LoadConfigFromEnv() (*OracleConfig, error) {
 			return nil, fmt.Errorf("invalid ORACLE_PAYMENT_TOKEN_DECIMALS: %w", err)
 		}
 		config.PaymentTokenDecimals = decimals
+	}
+	if v := os.Getenv("ORACLE_STARTER_ALLOWANCE_BASE_UNITS"); v != "" {
+		amount, ok := new(big.Int).SetString(v, 10)
+		if !ok || amount.Sign() <= 0 {
+			return nil, fmt.Errorf("invalid ORACLE_STARTER_ALLOWANCE_BASE_UNITS: want a positive integer in base units")
+		}
+		config.StarterAllowanceBaseUnits = amount
 	}
 	if v := os.Getenv("ORACLE_PAYMENT_USD_PER_TOKEN"); v != "" {
 		f, err := strconv.ParseFloat(v, 64)

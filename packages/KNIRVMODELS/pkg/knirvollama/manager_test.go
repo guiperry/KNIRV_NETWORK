@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // TestMain doubles as the fake `ollama` program: the installed "binary" is a shell
@@ -93,31 +95,57 @@ type releaseServer struct {
 	body   []byte
 	sha    string
 	hits   *int32
-	asTgz  bool
-	tgzURL string
+	format string
 }
 
-func newRelease(t *testing.T, tgz bool) *releaseServer {
+// writeFakeTar writes the fake installed tree into tw and closes it.
+func writeFakeTar(t *testing.T, tw *tar.Writer, script []byte) {
+	t.Helper()
+	add := func(name string, data []byte, mode int64) {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("bin/ollama", script, 0o755)
+	add("lib/ollama/libfake.so", []byte("x"), 0o644)
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// newRelease serves one of three artifact shapes: "bin" (a bare binary), "tgz"
+// (a gzip tar) or "zst" (a zstd tar, .tar.zst).
+func newRelease(t *testing.T, format string) *releaseServer {
 	t.Helper()
 	script := []byte(fmt.Sprintf("#!/bin/sh\nexec %q \"$@\"\n", os.Args[0]))
 	body := script
-	if tgz {
+	switch format {
+	case "tgz":
 		var buf bytes.Buffer
 		gz := gzip.NewWriter(&buf)
-		tw := tar.NewWriter(gz)
-		add := func(name string, data []byte, mode int64) {
-			tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(data)), Typeflag: tar.TypeReg})
-			tw.Write(data)
+		writeFakeTar(t, tar.NewWriter(gz), script)
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
 		}
-		add("bin/ollama", script, 0o755)
-		add("lib/ollama/libfake.so", []byte("x"), 0o644)
-		tw.Close()
-		gz.Close()
+		body = buf.Bytes()
+	case "zst":
+		var buf bytes.Buffer
+		zw, err := zstd.NewWriter(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFakeTar(t, tar.NewWriter(zw), script)
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
 		body = buf.Bytes()
 	}
 	sum := sha256.Sum256(body)
 	var hits int32
-	rs := &releaseServer{body: body, sha: hex.EncodeToString(sum[:]), hits: &hits, asTgz: tgz}
+	rs := &releaseServer{body: body, sha: hex.EncodeToString(sum[:]), hits: &hits, format: format}
 	rs.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		atomic.AddInt32(&hits, 1)
 		w.Write(body)
@@ -127,10 +155,14 @@ func newRelease(t *testing.T, tgz bool) *releaseServer {
 }
 
 func (r *releaseServer) url() string {
-	if r.asTgz {
+	switch r.format {
+	case "tgz":
 		return r.URL + "/ollama-linux-amd64.tgz"
+	case "zst":
+		return r.URL + "/ollama-linux-amd64.tar.zst"
+	default:
+		return r.URL + "/ollama"
 	}
-	return r.URL + "/ollama"
 }
 
 func testCfg(t *testing.T, port int) (Config, *[]string) {
@@ -161,7 +193,7 @@ func TestAdoptsExistingInstanceUntouched(t *testing.T) {
 	fakeHandlers(mux, &mu, &have, goodDigest, &pulls)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	rel := newRelease(t, false)
+	rel := newRelease(t, "bin")
 
 	cfg, _ := testCfg(t, 0)
 	cfg.BaseURL = srv.URL
@@ -189,11 +221,11 @@ func TestAdoptsExistingInstanceUntouched(t *testing.T) {
 }
 
 func TestFirstStartProvisionsStartsAndPulls(t *testing.T) {
-	for _, tgz := range []bool{false, true} {
-		t.Run(fmt.Sprintf("tgz=%t", tgz), func(t *testing.T) {
+	for _, format := range []string{"bin", "tgz", "zst"} {
+		t.Run(format, func(t *testing.T) {
 			t.Setenv("FAKE_OLLAMA", "1")
 			t.Setenv("FAKE_OLLAMA_DIGEST", goodDigest)
-			rel := newRelease(t, tgz)
+			rel := newRelease(t, format)
 			cfg, lines := testCfg(t, freePort(t))
 			cfg.Enabled = true
 			cfg.ServerURL, cfg.ServerSHA256 = rel.url(), rel.sha
@@ -208,7 +240,7 @@ func TestFirstStartProvisionsStartsAndPulls(t *testing.T) {
 			if !st.Ready || st.Adopted || !st.Pinned || st.Digest != goodDigest || st.Phase != PhaseReady || st.Bind != "127.0.0.1" {
 				t.Fatalf("status %+v", st)
 			}
-			if tgz {
+			if format != "bin" {
 				if _, err := os.Stat(filepath.Join(cfg.binDir(), "lib", "ollama", "libfake.so")); err != nil {
 					t.Fatal("archive libraries were not unpacked beside the binary")
 				}
@@ -229,7 +261,7 @@ func TestFirstStartProvisionsStartsAndPulls(t *testing.T) {
 
 func TestChecksumMismatchInstallsNothing(t *testing.T) {
 	t.Setenv("FAKE_OLLAMA", "1")
-	rel := newRelease(t, false)
+	rel := newRelease(t, "bin")
 	cfg, _ := testCfg(t, freePort(t))
 	cfg.Enabled = true
 	cfg.ServerURL = rel.url()
@@ -262,7 +294,7 @@ func TestUnpinnedInstallIsRefused(t *testing.T) {
 func TestRerunDoesNotDownloadAgain(t *testing.T) {
 	t.Setenv("FAKE_OLLAMA", "1")
 	t.Setenv("FAKE_OLLAMA_DIGEST", goodDigest)
-	rel := newRelease(t, false)
+	rel := newRelease(t, "bin")
 	cfg, _ := testCfg(t, freePort(t))
 	cfg.Enabled = true
 	cfg.ServerURL, cfg.ServerSHA256 = rel.url(), rel.sha
@@ -287,7 +319,7 @@ func TestRerunDoesNotDownloadAgain(t *testing.T) {
 }
 
 func TestWildcardBindIsRefused(t *testing.T) {
-	rel := newRelease(t, false)
+	rel := newRelease(t, "bin")
 	cfg, _ := testCfg(t, 0)
 	cfg.Enabled = true
 	cfg.ServerURL, cfg.ServerSHA256 = rel.url(), rel.sha
@@ -352,7 +384,7 @@ func TestDigestMismatchIsDegradedNotSilent(t *testing.T) {
 func TestStartFailureIsNonFatal(t *testing.T) {
 	t.Setenv("FAKE_OLLAMA", "1")
 	t.Setenv("FAKE_OLLAMA_EXIT", "1")
-	rel := newRelease(t, false)
+	rel := newRelease(t, "bin")
 	cfg, _ := testCfg(t, freePort(t))
 	cfg.Enabled = true
 	cfg.ServerURL, cfg.ServerSHA256 = rel.url(), rel.sha

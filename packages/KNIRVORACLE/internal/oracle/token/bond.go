@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	knirvsigning "github.com/guiperry/knirv-sdk-go/signing"
@@ -18,6 +19,15 @@ import (
 // that the D14 escrow binding must reject: one enrolment hold authorises exactly
 // one authority-chain registration, never two concurrent ones.
 var ErrHoldAlreadyConsumed = errors.New("bond hold already consumed by a different chain")
+
+// rentalHoldPrefix marks a bond hold as a renter's deposit (owner decision Q407).
+// The prefix is carried on the hold id, which is persisted in the durable ledger,
+// so the rental nature survives a replay/hydrate round-trip without a ledger-field
+// change. The root owner cannot Release or ConsumeHold such a hold; ending the
+// rental (EndRental, rental.go) returns the deposit to the renter and closes the
+// rental's spend hold, and an unreturned deposit past its expiry is swept by
+// RefundExpiredHolds (Q408).
+const rentalHoldPrefix = "rental:"
 
 // Bond escrow statuses (mirror ledger.BondStatus*).
 const (
@@ -140,6 +150,21 @@ func (n *NRN) Hold(holdID string, hold knirvsigning.BondHold, signed knirvsignin
 	return nil
 }
 
+// RentalDepositHold creates a bond hold that backs a renter's deposit. It reuses the
+// operator-signed Hold with the same atomicity/idempotence invariants, but requires
+// the rentalHoldPrefix on the hold id, which marks the hold as a rental deposit. The
+// root owner cannot Release or ConsumeHold such a hold (Q407); the deposit goes back
+// to the renter only through EndRental or, when unreturned past expiry, the sweep.
+func (n *NRN) RentalDepositHold(holdID string, hold knirvsigning.BondHold, signed knirvsigning.SignedMessage, now time.Time) error {
+	if !strings.HasPrefix(holdID, rentalHoldPrefix) {
+		return fmt.Errorf("rental deposit hold: hold id %q must carry the %q prefix", holdID, rentalHoldPrefix)
+	}
+	if err := n.Hold(holdID, hold, signed, now); err != nil {
+		return fmt.Errorf("rental deposit hold: %w", err)
+	}
+	return nil
+}
+
 // Release moves a held escrow to the boot node address named in a root-owner
 // signed bond-release. It is idempotent: a replay that names the same boot node
 // address is a no-op; one that names a different address is rejected. Only the
@@ -150,6 +175,11 @@ func (n *NRN) Hold(holdID string, hold knirvsigning.BondHold, signed knirvsignin
 func (n *NRN) Release(holdID string, release knirvsigning.BondRelease, signed knirvsigning.SignedMessage, now time.Time) error {
 	if holdID == "" {
 		return fmt.Errorf("bond release: hold id is required")
+	}
+	// Q407: the root owner cannot release a renter's deposit. It goes back to the
+	// renter only by ending the rental (EndRental).
+	if strings.HasPrefix(holdID, rentalHoldPrefix) {
+		return fmt.Errorf("bond release: hold %q is a rental deposit and cannot be released by the owner; end the rental instead", holdID)
 	}
 	payload, err := json.Marshal(release)
 	if err != nil {
@@ -177,6 +207,9 @@ func (n *NRN) Release(holdID string, release knirvsigning.BondRelease, signed kn
 	hold, ok := n.bondHolds[holdID]
 	if !ok {
 		return fmt.Errorf("bond release: unknown hold %q", holdID)
+	}
+	if n.spendOwnedLocked(holdID) {
+		return fmt.Errorf("bond release: hold %q backs a spend hold; it leaves escrow only through Capture and CloseSpendHold", holdID)
 	}
 	if hold.Status == bondStatusReleased {
 		if hold.BootNodeAddress == bootAddr {
@@ -232,6 +265,9 @@ func (n *NRN) Refund(holdID string, now time.Time) error {
 	if !ok {
 		return fmt.Errorf("bond refund: unknown hold %q", holdID)
 	}
+	if n.spendOwnedLocked(holdID) {
+		return fmt.Errorf("bond refund: hold %q backs a spend hold; close it with CloseSpendHold", holdID)
+	}
 	if hold.Status == bondStatusRefunded {
 		return nil
 	}
@@ -266,6 +302,13 @@ func (n *NRN) Refund(holdID string, now time.Time) error {
 // returns the number of holds refunded. It is used by the Oracle supervisor to
 // sweep abandoned authority enrollments (registration never completed), so the
 // operator's escrow is eventually returned rather than stranded.
+//
+// Rental deposits get an explicit expiry-driven settlement branch (Q408): an
+// unreturned rental deposit whose expiry has passed is swept back to the renter
+// (operator). A rental ended through EndRental is already released and never
+// reaches the branch, and an active rental is not expired, so its deposit is
+// never swept. The sweep does not close the rental's spend hold; a later
+// EndRental for that rental still closes it (see EndRental).
 func (n *NRN) RefundExpiredHolds(now time.Time) (int, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -274,7 +317,33 @@ func (n *NRN) RefundExpiredHolds(now time.Time) (int, error) {
 		if hold.Status != bondStatusPending {
 			continue
 		}
+		// A spend hold's escrow is partly captured and is refunded by
+		// CloseSpendHold, never by this sweep. The whole spend-id namespace is
+		// skipped so one such escrow cannot fail and abort the sweep.
+		if isSpendHoldID(holdID) || n.spendOwnedLocked(holdID) {
+			continue
+		}
 		if hold.ExpiresAtUnix == 0 || uint64(now.Unix()) <= hold.ExpiresAtUnix {
+			continue
+		}
+		// Q408: expiry-driven sweep of an unreturned rental deposit back to the renter.
+		if strings.HasPrefix(holdID, rentalHoldPrefix) {
+			if err := n.checkMoveLocked(hold.EscrowAddr, hold.Operator, hold.Amount); err != nil {
+				return refunded, fmt.Errorf("rental deposit sweep: hold %q: %w", holdID, err)
+			}
+			if err := n.recordBatch([]ledger.BatchEntry{
+				{Kind: ledger.KindTokenTransfer, Payload: ledger.TokenTransfer{
+					From: hold.EscrowAddr.String(), To: hold.Operator.String(), Amount: hold.Amount.String(),
+				}},
+				{Kind: ledger.KindBondRelease, Payload: ledger.BondRelease{
+					HoldID: holdID, Status: bondStatusRefunded,
+				}},
+			}); err != nil {
+				return refunded, fmt.Errorf("rental deposit sweep: hold %q: record batch: %w", holdID, err)
+			}
+			hold.Status = bondStatusRefunded
+			_ = n.moveLocked(hold.EscrowAddr, hold.Operator, hold.Amount)
+			refunded++
 			continue
 		}
 		if err := n.checkMoveLocked(hold.EscrowAddr, hold.Operator, hold.Amount); err != nil {
@@ -324,11 +393,19 @@ func (n *NRN) ConsumeHold(holdID, chainID string, to types.Address) error {
 	if to.IsZero() {
 		return fmt.Errorf("consume hold: destination address is required")
 	}
+	// Q407: a renter's deposit backs a rental, not an authority-chain enrolment,
+	// so it can never be consumed.
+	if strings.HasPrefix(holdID, rentalHoldPrefix) {
+		return fmt.Errorf("consume hold: hold %q is a rental deposit and cannot be consumed", holdID)
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	hold, ok := n.bondHolds[holdID]
 	if !ok {
 		return fmt.Errorf("consume hold: unknown hold %q", holdID)
+	}
+	if n.spendOwnedLocked(holdID) {
+		return fmt.Errorf("consume hold: hold %q backs a spend hold and cannot back a chain registration", holdID)
 	}
 	if hold.Status == bondStatusReleased {
 		// Idempotent retry: same chain AND same destination as the original claim.

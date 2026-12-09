@@ -67,6 +67,12 @@ func (r *OracleRoutes) routeTable() []routeDef {
 		{"/oracle/v3/bond/hold", classMutating, false, r.handleBondHold},
 		{"/oracle/v3/bond/refund", classMutating, false, r.handleBondRefund},
 
+		// Spend-hold endpoints (M4): open, capture and settle a per-Connection hold on
+		// the root. Internal-service-token gated; the operator signs the hold itself.
+		{"/oracle/v3/spend/hold", classMutating, false, r.handleSpendHold},
+		{"/oracle/v3/spend/capture", classMutating, false, r.handleSpendCapture},
+		{"/oracle/v3/spend/close", classMutating, false, r.handleSpendClose},
+
 		// Governance endpoints.
 		{"/oracle/v3/governance/proposals", classRead, false, r.handleProposals},
 		{"/oracle/v3/governance/proposals/", classMutating, false, r.handleProposal},

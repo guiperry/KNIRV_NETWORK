@@ -1,7 +1,9 @@
 package tunnel
 
 import (
+	"crypto/ed25519"
 	"net"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -96,9 +98,93 @@ type ControlMessage struct {
 
 // RelayMessage represents messages for relay setup from an external caller:
 // the first line an external client sends to the public relay port to reach
-// an internal dev by its devId.
+// an internal dev by its devId. The caller must also present a signed,
+// single-use GatewayChallengeTicket (Q382/Q384); the legacy bare-peer-ID
+// fallback has been removed in favour of this fail-closed handshake.
 type RelayMessage struct {
+	TargetPeerID           string                  `json:"targetPeerId"`
+	GatewayChallengeTicket GatewayChallengeTicket `json:"gatewayChallengeTicket"`
+}
+
+// GatewayChallengeTicket is a single-use, signature-checked admission ticket an
+// external client must present on the public relay port (Q382/Q384). The relay
+// accepts a relay request only if the ticket (a) is present, (b) carries a
+// signature that verifies against the root key or a promoted-bootnode key,
+// (c) is unexpired and not from the far future, and (d) has not been seen
+// before (single-use).
+//
+// Signing covers every field except Signature, in a fixed order, so a verifier
+// that only trusts the root/promoted-bootnode public keys cannot be fooled by a
+// client tampering with the nonce, target, or validity window.
+type GatewayChallengeTicket struct {
+	Nonce        string `json:"nonce"`
 	TargetPeerID string `json:"targetPeerId"`
+	Issuer       string `json:"issuer"` // "root" or "bootnode" — informational; signature is the real check
+	IssuedAt     int64  `json:"issuedAt"`
+	ExpiresAt    int64  `json:"expiresAt"`
+	Signature    []byte `json:"signature"`
+}
+
+// signedPayload returns the canonical bytes that must be signed/verified:
+// every field except Signature, in a fixed field order, NUL-separated.
+func (t *GatewayChallengeTicket) signedPayload() []byte {
+	return []byte(t.Nonce + "\x00" +
+		t.TargetPeerID + "\x00" +
+		t.Issuer + "\x00" +
+		strconv.FormatInt(t.IssuedAt, 10) + "\x00" +
+		strconv.FormatInt(t.ExpiresAt, 10))
+}
+
+// Sign produces Signature for this ticket using priv. It leaves Issuer set by
+// the caller (so the ticket records who issued it), and signs the canonical
+// payload of every other field.
+func (t *GatewayChallengeTicket) Sign(priv ed25519.PrivateKey) {
+	t.Signature = ed25519.Sign(priv, t.signedPayload())
+}
+
+// VerifySignature reports whether Signature is valid for any of the given
+// trusted public keys (the root key, or any promoted-bootnode key).
+func (t *GatewayChallengeTicket) VerifySignature(trusted []ed25519.PublicKey) bool {
+	if len(t.Signature) != ed25519.SignatureSize {
+		return false
+	}
+	for _, k := range trusted {
+		if ed25519.Verify(k, t.signedPayload(), t.Signature) {
+			return true
+		}
+	}
+	return false
+}
+
+// TicketVerifier authenticates a gateway challenge ticket's signature and
+// freshness. Single-use replay protection is enforced by TunnelManager, which
+// holds the used-nonce set. The production verifier trusts the root and
+// promoted-bootnode public keys (Q384).
+type TicketVerifier interface {
+	// TrustedKeys returns the public keys against which a ticket signature is
+	// checked (root, and any promoted bootnode keys).
+	TrustedKeys() []ed25519.PublicKey
+	// MaxTicketAge bounds how old a ticket may be and how far in the future its
+	// IssuedAt may be while still accepted.
+	MaxTicketAge() time.Duration
+}
+
+// StaticKeyVerifier is the production TicketVerifier: it trusts a fixed set of
+// public keys (the root key and any promoted-bootnode keys) and accepts tickets
+// up to MaxAge old or in the near future. The owner wires this with the real key
+// material loaded from the gateway's key store (see Q384 / owner notes).
+type StaticKeyVerifier struct {
+	Keys   []ed25519.PublicKey
+	MaxAge time.Duration
+}
+
+func (s StaticKeyVerifier) TrustedKeys() []ed25519.PublicKey { return s.Keys }
+
+func (s StaticKeyVerifier) MaxTicketAge() time.Duration {
+	if s.MaxAge == 0 {
+		return 5 * time.Minute
+	}
+	return s.MaxAge
 }
 
 // RelayBindMessage is the first line a dev's second, dedicated connection to

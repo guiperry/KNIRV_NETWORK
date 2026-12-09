@@ -21,7 +21,9 @@ const (
 func sourceRouter(t *testing.T) (http.Handler, *locator.LocatorSystem) {
 	t.Helper()
 	sys := locator.NewLocatorSystem("test-peer", nil)
+	sys.SetVisibilityVerifier(acceptTestCommitSignature)
 	rpc := &RPCServer{logger: zap.NewNop(), nrvSystem: sys}
+	rpc.SetErrorCommitVerifier(acceptTestCommitSignature)
 	r := mux.NewRouter()
 	handleLocatorRoute(r, zap.NewNop(), "/errors/commit", rpc.createErrorCommit, "POST")
 	handleLocatorRoute(r, zap.NewNop(), "/errors", rpc.getAllErrors, "GET")
@@ -41,7 +43,7 @@ func signedCommit(t *testing.T, source interface{}) map[string]interface{} {
 		"schema_version": ErrorNodeCommitSchema, "error_type": "crash", "description": "segfault",
 		"project_id": "proj-42", "session_id": "sess_7",
 		"context": errCtx, "severity": 1, "error_root": root,
-		"visibility": "public", "signer_id": "cli", "signing_key_id": "cli", "signature": root,
+		"visibility": "public", "signer_id": "cli", "signing_key_id": "cli", "signature": testCommitSignature,
 	}
 	if source != nil {
 		commit["source_ref"] = source

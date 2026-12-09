@@ -53,11 +53,13 @@ type CanonicalSkillMinter interface {
 	MintCanonicalSkill(skillNode *SkillNode) error
 }
 
-// SkillVerifier is KNIRVORACLE's skill-economics surface (verify + burn +
-// ownership + bounty). Implemented by *KNIRVORACLEClient.
+// SkillVerifier is KNIRVORACLE's skill-economics surface (verify + ownership +
+// bounty). Implemented by *KNIRVORACLEClient. The NRN canonicalization burn that
+// used to be part of this surface is retired (owner decision Q380): KNIRVGRAPH
+// holds no payer key, so the Broker is to perform it as a Cortex-signed burn against
+// KNIRVORACLE's /oracle/v3/skills/burn.
 type SkillVerifier interface {
 	VerifySkillNode(skillNode *SkillNode) (bool, error)
-	BurnNRNForSkill(skillNode *SkillNode) error
 	GrantOwnershipRights(rights SkillOwnershipRights) error
 	PayBounty(agentID, skillID string, amount uint64) error
 }

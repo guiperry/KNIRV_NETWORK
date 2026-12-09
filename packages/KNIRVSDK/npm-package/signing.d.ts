@@ -39,12 +39,22 @@ export declare const PURPOSE_CHAIN_CHECKPOINT = "chain-checkpoint";
 export declare const PURPOSE_SERVICE_MESSAGE = "service-message";
 export declare const PURPOSE_BLOCK_PROPOSER = "block-proposer";
 export declare const PURPOSE_CHAIN_REGISTRATION = "chain-registration";
+export declare const PURPOSE_RESOURCE_TICKET = "resource-ticket";
 export declare const ORACLE_DOMAIN = "knirv.oracle";
 export declare const PURPOSE_ORACLE_MINT = "oracle-mint";
 export declare const PURPOSE_ORACLE_TRANSFER = "oracle-transfer";
 export declare const PURPOSE_ORACLE_BURN = "oracle-burn";
 export declare const PURPOSE_WALLET_REGISTRATION = "wallet-registration";
 export declare const PURPOSE_VERIFIER_ATTESTATION = "verifier-attestation";
+export declare const DVE_DOMAIN = "knirv.dve";
+export declare const PURPOSE_DVE_EVIDENCE_BUNDLE = "evidence-bundle";
+export declare const PURPOSE_DVE_VALIDATION_RESULT = "validation-result";
+export declare const PURPOSE_DVE_ERROR_COMMIT = "error-commit";
+export declare const PURPOSE_DVE_CAPSULE = "capsule";
+export declare const PURPOSE_DVE_VISIT_CREDENTIAL = "visit-credential";
+export declare const PURPOSE_DVE_LEASE_EVENT = "lease-event";
+export declare const PURPOSE_DVE_SESSION_PAIR = "session-pair";
+export declare const CORTEX_DOMAIN = "knirv.cortex";
 /**
  * Rejects a 64-byte r||s signature whose s is above n/2 or zero (the high-S twin
  * of a valid signature is a second encoding of the same signature). The core also
@@ -266,6 +276,81 @@ export declare function parseMessageEnvelope(data: Uint8Array): ParsedMessageEnv
 export declare function verifyMessage(signed: SignedMessageEnvelope, expectedDomain: string, expectedPurpose: string, expectedChainId: string, expectedNonce: string, now: Date): Promise<void>;
 export declare function verifyMessageAtIssue(signed: SignedMessageEnvelope, expectedDomain: string, expectedPurpose: string, expectedChainId: string, expectedNonce: string): Promise<void>;
 export declare function verifyMessagePayload(signed: SignedMessageEnvelope, expectedDomain: string, expectedPurpose: string, expectedChainId: string, expectedPayload: Uint8Array, now: Date): Promise<void>;
+export declare const RESOURCE_TICKET_SCHEMA = "knirv.resource_ticket.v1";
+/** Cap on `expires_at - issued_at`, in seconds. */
+export declare const MAX_RESOURCE_TICKET_LIFETIME_SECONDS = 300;
+/** How far ahead of the verifier's clock an issue time may be, in seconds. */
+export declare const RESOURCE_TICKET_CLOCK_SKEW_SECONDS = 30;
+/** Stable refusal codes shared with the Go errors (ErrTicket*) and the Rust
+ * `ResourceTicketFailure`. Wire contract for the shared vectors; do not rename. */
+export type ResourceTicketCode = 'ticket_schema' | 'ticket_unsigned' | 'ticket_wrong_signer' | 'ticket_bad_signature' | 'ticket_no_expiry' | 'ticket_lifetime' | 'ticket_expired' | 'ticket_future' | 'ticket_epoch' | 'ticket_no_trust_root' | 'ticket_id';
+/** A resource ticket was refused; `code` says which check failed. */
+export declare class ResourceTicketError extends Error {
+    readonly code: ResourceTicketCode;
+    constructor(code: ResourceTicketCode, detail?: string);
+}
+/**
+ * The signed payload of a resource ticket, in its transported JSON shape (the field
+ * names are the wire names, so a parsed record can be passed in as it is).
+ *
+ * The integer fields accept a number, a bigint or a decimal string. A number must be
+ * a safe integer: JSON.parse rounds anything above 2^53-1, and a rounded value would
+ * not reproduce the signed bytes, so such a ticket is rejected as malformed. A caller
+ * that expects larger values must parse them as bigint or string.
+ */
+export interface ResourceTicket {
+    schema: string;
+    ticket_id: string;
+    resource: string;
+    action: string;
+    cortex_id?: string;
+    grant_id?: string;
+    connection_id?: string;
+    holder_pubkey: string;
+    audience: string;
+    max_spend_nrn: Uint64;
+    max_uses: Uint64;
+    root_epoch: Uint64;
+    issued_at: Uint64;
+    expires_at: Uint64;
+}
+/** The transported form: the ticket and the root's signed envelope. */
+export interface ResourceTicketRecord {
+    ticket: ResourceTicket;
+    signed: SignedMessageEnvelope;
+}
+/** The bytes the root signs for `ticket`: Go's json.Marshal of its ResourceTicket
+ * struct (fixed field order; cortex_id, grant_id and connection_id left out when
+ * empty; Go string escaping). Throws a plain Error when a field is malformed. */
+export declare function canonicalResourceTicket(ticket: ResourceTicket): Uint8Array;
+/** The time check: refuses a ticket that is expired at `now` (the expiry second
+ * itself is expired) or that claims an issue time more than `skewSeconds` ahead. */
+export declare function checkResourceTicketWindow(ticket: ResourceTicket, now: Date, skewSeconds?: number): void;
+/**
+ * Checks a record against the trusted root keys (compressed secp256k1 public keys
+ * from trusted configuration) and throws a ResourceTicketError naming the failed
+ * check. Fail closed, in this order: non-empty trust set, schema, ticket id,
+ * signature present, signer in the trust set, expiry present, lifetime cap, root
+ * epoch at or above `minEpoch`, not expired, not issued in the future, and the
+ * envelope signature over exactly the canonical bytes of this ticket.
+ *
+ * Like the Go verifier it does not check single use, the requested resource, action
+ * or audience, or the connection binding: those fields are signed here and compared
+ * with the live request by the caller.
+ *
+ * A ticket whose fields have the wrong JSON type or an inexact integer throws a
+ * plain Error (Go fails to decode such a record before any ticket check runs).
+ */
+export declare function verifyResourceTicket(record: ResourceTicketRecord, trustedRoots: Uint8Array[], chainId: string, minEpoch: Uint64, now: Date): Promise<void>;
+/** verifyResourceTicket as a verdict: a refusal is returned with its stable code
+ * instead of thrown. Malformed input and an uninitialised core still throw. */
+export declare function verifyResourceTicketDetail(record: ResourceTicketRecord, trustedRoots: Uint8Array[], chainId: string, minEpoch: Uint64, now: Date): Promise<{
+    valid: true;
+} | {
+    valid: false;
+    code: ResourceTicketCode;
+    message: string;
+}>;
 /** Signs a root-tx-chain registry record (secp256k1 via the Rust core). */
 export declare function signRegistryRecord(privateKey: Uint8Array, chainId: string, record: RegistryRecord, issuedAtUnix: number): Promise<SignedMessageEnvelope>;
 /**

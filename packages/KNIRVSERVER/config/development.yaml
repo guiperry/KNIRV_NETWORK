@@ -14,6 +14,11 @@ backend_port: 8082
 serve_frontend: true
 log_level: "debug"
 
+# Root registry records are signed by the node-local OpenBao signer.
+secrets:
+  openbao:
+    enabled: true
+
 # Service Configuration (wrapper frontend)
 service:
   host: "0.0.0.0"

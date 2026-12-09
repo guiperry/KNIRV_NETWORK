@@ -8,6 +8,11 @@ jest.mock('../KNIRVSERVERClient', () => ({
   getKNIRVSERVERClient: () => ({ getErrorNodeTests: jest.fn().mockResolvedValue(null) }),
 }));
 
+jest.mock('../testlabLink', () => ({
+  ...jest.requireActual('../testlabLink'),
+  openInTestlab: jest.fn(),
+}));
+
 const nrv = (overrides: Record<string, unknown>) => ({
   id: 'nrv-1',
   problemDescription: 'User-submitted error for SkillNode training',
@@ -27,7 +32,7 @@ const renderModal = (nrvs: unknown[]) =>
 
 describe('ErrorNodeModal → Testlab', () => {
   it('opens a network error node in Testlab', async () => {
-    const open = jest.spyOn(engineLink, 'openInTestlab').mockResolvedValue(true);
+    const open = jest.mocked(engineLink.openInTestlab).mockResolvedValue(true);
     renderModal([nrv({ networkErrorNodeId: 'graph-err-7' })]);
     fireEvent.click(screen.getByText(/Error 1:/));
     fireEvent.click(await screen.findByRole('button', { name: /open in testlab/i }));
@@ -36,7 +41,7 @@ describe('ErrorNodeModal → Testlab', () => {
   });
 
   it('offers the browser engine when the desktop app does not answer', async () => {
-    jest.spyOn(engineLink, 'openInTestlab').mockResolvedValue(false);
+    jest.mocked(engineLink.openInTestlab).mockResolvedValue(false);
     renderModal([nrv({ networkErrorNodeId: 'graph-err-7' })]);
     fireEvent.click(screen.getByText(/Error 1:/));
     fireEvent.click(await screen.findByRole('button', { name: /open in testlab/i }));

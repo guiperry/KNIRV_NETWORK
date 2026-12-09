@@ -31,7 +31,7 @@ interface CortexModel {
   lastActivity?: string;
 }
 
-export default function CortexModels() {
+export default function ArenaModels() {
   const navigate = useNavigate();
   const [models, setModels] = useState<CortexModel[]>([]);
   const [isLoading, setIsLoading] = useState(true);

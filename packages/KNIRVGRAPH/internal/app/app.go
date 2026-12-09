@@ -192,6 +192,10 @@ type NetworkConfig struct {
 	RPCPort    int    `json:"rpc_port"`
 	APIPort    int    `json:"api_port"`
 	SocketPath string `json:"socket_path"`
+
+	// ErrorCommitSignersPath is the signer trust-store file that verifies error
+	// commits (see network.ErrorCommitSignersSchema). Empty means no commit is accepted.
+	ErrorCommitSignersPath string `json:"error_commit_signers_path"`
 }
 
 // StorageConfig holds storage-specific configuration
@@ -400,6 +404,10 @@ func NewApp(homeDir string, rpcPort int, enableAutoRelay bool) (*App, error) {
 	// error, sealed at locator.ErrorTestSuiteSize and shared by swarm-solution
 	// grading and KNIRVSERVER's badge-credential benchmark.
 	rpc.SetErrorTestSuiteStore(locator.NewErrorTestSuiteStore(storageInstance))
+	// Fail closed (Q461): error commits are stored only when the signer trust
+	// store is configured and loads. A missing or bad file never stops the node:
+	// every error commit is refused and health reports the verifier degraded.
+	rpc.LoadErrorCommitTrustStoreOrDegrade(config.Network.ErrorCommitSignersPath, logger)
 	// Error nodes persist in the same store as their test suites, so neither
 	// outlives the other across a restart.
 	if err := nrvSystem.SetErrorNodeStore(storageInstance); err != nil {
@@ -655,6 +663,10 @@ func NewAppWithConfig(homeDir string, rpcPort int, appConfig *Config, enableAuto
 	// error, sealed at locator.ErrorTestSuiteSize and shared by swarm-solution
 	// grading and KNIRVSERVER's badge-credential benchmark.
 	rpc.SetErrorTestSuiteStore(locator.NewErrorTestSuiteStore(storageInstance))
+	// Fail closed (Q461): error commits are stored only when the signer trust
+	// store is configured and loads. A missing or bad file never stops the node:
+	// every error commit is refused and health reports the verifier degraded.
+	rpc.LoadErrorCommitTrustStoreOrDegrade(config.Network.ErrorCommitSignersPath, logger)
 	// Error nodes persist in the same store as their test suites, so neither
 	// outlives the other across a restart.
 	if err := nrvSystem.SetErrorNodeStore(storageInstance); err != nil {

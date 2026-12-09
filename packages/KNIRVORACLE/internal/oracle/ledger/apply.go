@@ -192,7 +192,7 @@ func Apply(s *State, r Record) error {
 			HoldID: h.HoldID, ConnectionID: h.ConnectionID, Operator: h.Operator,
 			Cap: h.Cap, Spent: "0", RootRegistryID: h.RootRegistryID,
 			ExpiresAtUnix: h.ExpiresAtUnix, EscrowAddr: h.EscrowAddr, Status: h.Status,
-			Captures: map[string]string{},
+			Captures: map[string]string{}, RefundAddr: h.RefundAddr,
 		}
 
 	case KindSpendCapture:
@@ -261,6 +261,33 @@ func Apply(s *State, r Record) error {
 		}
 		sh.Status = st.Status
 		s.SpendHolds[st.HoldID] = sh
+
+	case KindStarterAllowance:
+		var a StarterAllowance
+		if err := json.Unmarshal(r.Payload, &a); err != nil {
+			return fmt.Errorf("starter_allowance: %w", err)
+		}
+		if a.Developer == "" || a.AllowanceAddr == "" || a.Funder == "" {
+			return fmt.Errorf("starter_allowance: developer, funder and allowance address are required")
+		}
+		// A developer is seeded once. The live path refuses a second grant before
+		// it writes, so a second record means the log was not written by it.
+		if _, seeded := s.Starters[a.Developer]; seeded {
+			return fmt.Errorf("starter_allowance: %q is already seeded", a.Developer)
+		}
+		// The debit is checked first, so a short funder changes nothing.
+		if err := subFromBalance(s, a.Funder, a.Amount); err != nil {
+			return fmt.Errorf("starter_allowance: %w", err)
+		}
+		if err := addToBalance(s, a.AllowanceAddr, a.Amount); err != nil {
+			return fmt.Errorf("starter_allowance: %w", err)
+		}
+		if s.Starters == nil {
+			s.Starters = map[string]StarterState{}
+		}
+		s.Starters[a.Developer] = StarterState{
+			AllowanceAddr: a.AllowanceAddr, Funder: a.Funder, Amount: a.Amount,
+		}
 
 	default:
 		return fmt.Errorf("ledger: unknown record kind %q (refusing to guess)", r.Kind)

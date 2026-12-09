@@ -69,3 +69,38 @@ func TestRefusalCountBothLoopsMixedCandidates(t *testing.T) {
 		t.Fatalf("total refusal count = %d, want 3", got)
 	}
 }
+
+// Gap 3 (STORY4A3_GAP3, A1): the public-node early return in semanticMatchLocked
+// (idea_semantic.go:55-57) must report zero refusals even when a same-owner and a cross-owner
+// candidate are both present. Creation never reaches the early return: createIdeaNodeWithID calls
+// semanticMatchLocked only for private nodes (nrv_system.go:400). This test therefore calls
+// semanticMatchLocked directly with a public node. If the early return is removed or moved below
+// the loops, the cross-owner private idea is counted in loop 1 and this test fails.
+func TestSemanticMatchPublicEarlyReturnCountsNoRefusals(t *testing.T) {
+	n := newIdeaSystem(t)
+	mustIdeaVis(t, n, "cortex-a", "/work/app", "shared parser module", IdeaVisibilityPrivate)
+	mustIdeaVis(t, n, "c", "/work/app", "shared parser module own", IdeaVisibilityPrivate)
+
+	node := &IdeaNode{OwnerCortexID: "c", RepoPath: "/work/app/sub", Visibility: IdeaVisibilityPublic}
+	descVec, err := n.embedIdeaText("shared parser module public")
+	if err != nil {
+		t.Fatalf("embed description: %v", err)
+	}
+	pathVec, err := n.embedIdeaText(node.RepoPath)
+	if err != nil {
+		t.Fatalf("embed path: %v", err)
+	}
+
+	n.ideaMutex.Lock()
+	links, projects, refused, err := n.semanticMatchLocked(node, descVec, pathVec)
+	n.ideaMutex.Unlock()
+	if err != nil {
+		t.Fatalf("semanticMatchLocked: %v", err)
+	}
+	if links != nil || projects != nil {
+		t.Fatalf("public node matched: links=%v projects=%+v", links, projects)
+	}
+	if refused != 0 {
+		t.Fatalf("public node refusal count = %d, want 0", refused)
+	}
+}

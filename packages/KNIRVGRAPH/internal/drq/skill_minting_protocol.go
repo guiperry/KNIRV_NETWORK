@@ -259,18 +259,17 @@ func (smp *SkillMintingProtocol) MintSkillFromCluster(ctx context.Context, clust
 		return nil, fmt.Errorf("%w (rollback: %v)", err, smp.knirvgraph.RevertSkillMinting(skillNode.ID))
 	}
 
-	// 7. Burn NRN on KNIRVORACLE. Steps 7-9 run after the KNIRVCHAIN mint, so a
-	// failure goes through failAfterChainMint (see its doc comment).
-	if err := smp.knirvOracle.BurnNRNForSkill(skillNode); err != nil {
-		return nil, smp.failAfterChainMint("burn NRN", skillNode, err)
-	}
-
-	// 8. Distribute rewards: ownership grant, then contributor bounties.
+	// 7. Distribute rewards: ownership grant, then contributor bounties.
+	// Steps 7-8 run after the KNIRVCHAIN mint, so a failure goes through
+	// failAfterChainMint (see its doc comment). The NRN canonicalization burn
+	// that previously ran here is retired (owner decision Q380): KNIRVGRAPH holds
+	// no payer key, so the Broker is to perform it as a Cortex-signed burn against
+	// KNIRVORACLE's /oracle/v3/skills/burn.
 	if err := smp.distributeSkillRewards(cluster, skillNode); err != nil {
 		return nil, smp.failAfterChainMint("reward/ownership/bounty distribution", skillNode, err)
 	}
 
-	// 9. Announce to the network.
+	// 8. Announce to the network.
 	if err := smp.broadcastSkillConsensus(skillNode); err != nil {
 		return nil, smp.failAfterChainMint("announce skill", skillNode, err)
 	}
@@ -278,13 +277,13 @@ func (smp *SkillMintingProtocol) MintSkillFromCluster(ctx context.Context, clust
 	return skillNode, nil
 }
 
-// failAfterChainMint turns a failure at a post-chain step (burn, reward and
-// bounty distribution, DHT announce) into the returned error.
+// failAfterChainMint turns a failure at a post-chain step (reward/ownership/bounty
+// distribution, DHT announce) into the returned error.
 //
 // The KNIRVCHAIN EventBundle cannot be reverted, so the only rollback is the
 // KNIRVGRAPH tower record, which the pre-chain steps roll back the same way.
 // Reversible post-chain steps are undone in reverse order where an undo
-// exists. None does today: KNIRVORACLE exposes no revoke route for the burn,
+// exists. None does today: KNIRVORACLE exposes no revoke route for the
 // ownership grant or bounty payments, and KNIRVGATEWAY's DHT client has no
 // unannounce. Those effects are therefore left as they are and reported for
 // reconciliation.

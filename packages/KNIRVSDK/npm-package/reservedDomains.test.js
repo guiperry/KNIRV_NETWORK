@@ -21,6 +21,14 @@ const expected = {
     PURPOSE_ORACLE_BURN: 'oracle-burn',
     PURPOSE_WALLET_REGISTRATION: 'wallet-registration',
     PURPOSE_VERIFIER_ATTESTATION: 'verifier-attestation',
+    DVE_DOMAIN: 'knirv.dve',
+    PURPOSE_DVE_EVIDENCE_BUNDLE: 'evidence-bundle',
+    PURPOSE_DVE_VALIDATION_RESULT: 'validation-result',
+    PURPOSE_DVE_ERROR_COMMIT: 'error-commit',
+    PURPOSE_DVE_CAPSULE: 'capsule',
+    PURPOSE_DVE_VISIT_CREDENTIAL: 'visit-credential',
+    PURPOSE_DVE_LEASE_EVENT: 'lease-event',
+    PURPOSE_DVE_SESSION_PAIR: 'session-pair',
 };
 const exported = signing;
 for (const [name, value] of Object.entries(expected)) {

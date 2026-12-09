@@ -285,3 +285,70 @@ func TestGateDrainsInFlightThenBlocksNewRequests(t *testing.T) {
 		t.Fatal("a waiting request was not admitted after resume")
 	}
 }
+
+// cortexLoRA writes a LoRA bound to baseSHA; cortex is written as knirv.cortex_id
+// only when non-empty (ULoRA does not write it yet, so both shapes are real).
+func cortexLoRA(t *testing.T, dir, name, cortex string) string {
+	t.Helper()
+	kv := map[string]any{"general.type": "adapter", "adapter.type": "lora", "general.architecture": "llama",
+		"adapter.lora.alpha": float32(16), "knirv.skill_name": name, "knirv.base_sha256": baseSHA}
+	if cortex != "" {
+		kv["knirv.cortex_id"] = cortex
+	}
+	return writeGGUF(t, dir, name+".gguf", kv)
+}
+
+func TestCortexBinding(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("ReadInfo reads knirv.cortex_id", func(t *testing.T) {
+		info, err := ReadInfo(cortexLoRA(t, t.TempDir(), "x", "cortex-a"))
+		if err != nil || info.CortexID != "cortex-a" {
+			t.Fatalf("CortexID=%q err=%v", info.CortexID, err)
+		}
+	})
+
+	t.Run("expected Cortex admits a matching adapter and records the owner", func(t *testing.T) {
+		fl := &fakeLlama{}
+		m, dir := newMgr(t, fl)
+		m.ExpectedCortexID = "cortex-a"
+		e, err := m.Register(ctx, "good", cortexLoRA(t, dir, "good", "cortex-a"))
+		if err != nil || e.CortexID != "cortex-a" {
+			t.Fatalf("Register: %+v %v", e, err)
+		}
+		if len(m.Registered()) != 1 {
+			t.Fatalf("registered %d, want 1", len(m.Registered()))
+		}
+	})
+
+	t.Run("expected Cortex refuses a different owner without registering it", func(t *testing.T) {
+		fl := &fakeLlama{}
+		m, dir := newMgr(t, fl)
+		m.ExpectedCortexID = "cortex-a"
+		_, err := m.Register(ctx, "foreign", cortexLoRA(t, dir, "foreign", "cortex-b"))
+		if !errors.Is(err, ErrCortexMismatch) {
+			t.Fatalf("err=%v, want ErrCortexMismatch", err)
+		}
+		if len(m.Registered()) != 0 || fl.calls != 0 {
+			t.Fatalf("refused adapter was registered or loaded: registered=%d restarts=%d", len(m.Registered()), fl.calls)
+		}
+	})
+
+	t.Run("expected Cortex refuses an adapter with no owner recorded", func(t *testing.T) {
+		fl := &fakeLlama{}
+		m, dir := newMgr(t, fl)
+		m.ExpectedCortexID = "cortex-a"
+		_, err := m.Register(ctx, "legacy", cortexLoRA(t, dir, "legacy", ""))
+		if !errors.Is(err, ErrCortexMismatch) {
+			t.Fatalf("err=%v, want ErrCortexMismatch", err)
+		}
+	})
+
+	t.Run("no expected Cortex admits an adapter with no owner (legacy)", func(t *testing.T) {
+		fl := &fakeLlama{}
+		m, dir := newMgr(t, fl)
+		if _, err := m.Register(ctx, "legacy", cortexLoRA(t, dir, "legacy", "")); err != nil {
+			t.Fatalf("Register: %v", err)
+		}
+	})
+}

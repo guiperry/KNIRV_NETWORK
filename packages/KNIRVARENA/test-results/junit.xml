@@ -1,15 +1,53 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuites name="jest tests" tests="5" failures="0" errors="0" time="63.003">
-  <testsuite name="DVE-U25 fix2: App promote path" errors="0" failures="0" skipped="0" timestamp="2026-11-18T20:22:09" time="55.904" tests="5">
-    <testcase classname="DVE-U25 fix2: App promote path originator outcome: DVE session calls the DVE-scoped route and stores role and id" name="DVE-U25 fix2: App promote path originator outcome: DVE session calls the DVE-scoped route and stores role and id" time="1.284">
+<testsuites name="jest tests" tests="24" failures="0" errors="0" time="24.657">
+  <testsuite name="arenaStore: personal graphs" errors="0" failures="0" skipped="0" timestamp="2026-12-08T13:21:56" time="10.442" tests="24">
+    <testcase classname="arenaStore: personal graphs saves a graph under its userId and reads it back" name="arenaStore: personal graphs saves a graph under its userId and reads it back" time="0.019">
     </testcase>
-    <testcase classname="DVE-U25 fix2: App promote path witness outcome: DVE session stores witness role and the originator DVE" name="DVE-U25 fix2: App promote path witness outcome: DVE session stores witness role and the originator DVE" time="0.377">
+    <testcase classname="arenaStore: personal graphs keeps graphs for different users separate" name="arenaStore: personal graphs keeps graphs for different users separate" time="0.014">
     </testcase>
-    <testcase classname="DVE-U25 fix2: App promote path rejected ?dve= shows the banner and stays on the legacy route with no dve value" name="DVE-U25 fix2: App promote path rejected ?dve= shows the banner and stays on the legacy route with no dve value" time="0.723">
+    <testcase classname="arenaStore: personal graphs files a graph without a userId under current_user" name="arenaStore: personal graphs files a graph without a userId under current_user" time="0.007">
     </testcase>
-    <testcase classname="DVE-U25 fix2: App promote path absent ?dve= stays on the legacy route with no banner" name="DVE-U25 fix2: App promote path absent ?dve= stays on the legacy route with no banner" time="0.211">
+    <testcase classname="arenaStore: personal graphs overwrites the graph for the same userId" name="arenaStore: personal graphs overwrites the graph for the same userId" time="0.007">
     </testcase>
-    <testcase classname="DVE-U25 fix2: App promote path DVE promote failure: rethrows, no node-id fallback to the legacy route, no error NRV stored" name="DVE-U25 fix2: App promote path DVE promote failure: rethrows, no node-id fallback to the legacy route, no error NRV stored" time="0.363">
+    <testcase classname="arenaStore: cortex models returns an empty list when nothing is stored" name="arenaStore: cortex models returns an empty list when nothing is stored" time="0.006">
+    </testcase>
+    <testcase classname="arenaStore: cortex models stores models and returns them all" name="arenaStore: cortex models stores models and returns them all" time="0.006">
+    </testcase>
+    <testcase classname="arenaStore: cortex models replaces a model that has the same id, keeping one record" name="arenaStore: cortex models replaces a model that has the same id, keeping one record" time="0.01">
+    </testcase>
+    <testcase classname="arenaStore: cortex models dedups by modelId when a model has no id" name="arenaStore: cortex models dedups by modelId when a model has no id" time="0.016">
+    </testcase>
+    <testcase classname="arenaStore: cortex models treats an id and a modelId with the same value as one model" name="arenaStore: cortex models treats an id and a modelId with the same value as one model" time="0.007">
+    </testcase>
+    <testcase classname="arenaStore: cortex models appends models that carry neither id nor modelId (no dedup key)" name="arenaStore: cortex models appends models that carry neither id nor modelId (no dedup key)" time="0.006">
+    </testcase>
+    <testcase classname="arenaStore: agents createAgent assigns an agentId when none is given and stores the agent" name="arenaStore: agents createAgent assigns an agentId when none is given and stores the agent" time="0.007">
+    </testcase>
+    <testcase classname="arenaStore: agents createAgent keeps a caller-supplied agentId" name="arenaStore: agents createAgent keeps a caller-supplied agentId" time="0.005">
+    </testcase>
+    <testcase classname="arenaStore: agents getAgent returns null for an unknown id" name="arenaStore: agents getAgent returns null for an unknown id" time="0.006">
+    </testcase>
+    <testcase classname="arenaStore: agents updateAgent merges the update and keeps the agentId" name="arenaStore: agents updateAgent merges the update and keeps the agentId" time="0.014">
+    </testcase>
+    <testcase classname="arenaStore: agents updateAgent returns null for an unknown id and stores nothing" name="arenaStore: agents updateAgent returns null for an unknown id and stores nothing" time="0.006">
+    </testcase>
+    <testcase classname="arenaStore: agents listAgents and getAllAgents return the same agents" name="arenaStore: agents listAgents and getAllAgents return the same agents" time="0.006">
+    </testcase>
+    <testcase classname="arenaStore: agents deleteAgent removes the agent and reports whether it existed" name="arenaStore: agents deleteAgent removes the agent and reports whether it existed" time="0.007">
+    </testcase>
+    <testcase classname="arenaStore: preferences getPref returns the fallback when no value is stored" name="arenaStore: preferences getPref returns the fallback when no value is stored" time="0.004">
+    </testcase>
+    <testcase classname="arenaStore: preferences setPref then getPref round-trips a JSON value" name="arenaStore: preferences setPref then getPref round-trips a JSON value" time="0.004">
+    </testcase>
+    <testcase classname="arenaStore: preferences removePref makes getPref fall back again" name="arenaStore: preferences removePref makes getPref fall back again" time="0.011">
+    </testcase>
+    <testcase classname="arenaStore: storage contract writes every value under the knirv.arena. prefix" name="arenaStore: storage contract writes every value under the knirv.arena. prefix" time="0.005">
+    </testcase>
+    <testcase classname="arenaStore: storage contract reads a value that another module instance wrote (persists across loads)" name="arenaStore: storage contract reads a value that another module instance wrote (persists across loads)" time="0.005">
+    </testcase>
+    <testcase classname="arenaStore: storage contract treats a corrupt stored value as empty instead of throwing" name="arenaStore: storage contract treats a corrupt stored value as empty instead of throwing" time="0.004">
+    </testcase>
+    <testcase classname="arenaStore: storage contract initialize resolves and marks the store initialized" name="arenaStore: storage contract initialize resolves and marks the store initialized" time="0.005">
     </testcase>
   </testsuite>
 </testsuites>

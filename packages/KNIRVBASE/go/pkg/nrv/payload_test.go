@@ -227,3 +227,10 @@ func TestSharedConformanceFixture(t *testing.T) {
 
 func nan() float64 { z := 0.0; return z / z }
 func inf() float64 { z := 0.0; return 1 / z }
+
+func TestSupervisionTrustFieldsKeepEpisode(t *testing.T) {
+	p := FramePayload{SupervisionEpisode: &SupervisionEpisodePayload{Verified: true}}
+	if n := p.Normalized(); n.SupervisionEpisode == nil || !n.SupervisionEpisode.Verified {
+		t.Fatalf("a verified-only supervision episode was dropped by Normalized")
+	}
+}

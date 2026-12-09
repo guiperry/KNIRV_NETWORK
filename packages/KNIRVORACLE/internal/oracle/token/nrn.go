@@ -38,6 +38,14 @@ type NRN struct {
 	// the in-memory read model reconstructed from the ledger on replay.
 	spendHolds map[string]*spendHold
 
+	// starterAmount is the developer starter allowance (P-14) in base units. It
+	// comes from configuration (SetStarterAllowance); while it is nil no grant is
+	// made. starterGrants marks each developer already seeded and the amount it
+	// was seeded with; like spendHolds it is rebuilt from the ledger on replay
+	// (HydrateStarterAllowances). See allowance.go.
+	starterAmount *big.Int
+	starterGrants map[types.Address]*big.Int
+
 	// recorder, when set, is called with one semantic event per mutation
 	// before the in-memory state changes. The Oracle wires it to the durable
 	// ledger; a token used without a ledger (tests, tools) leaves it nil.

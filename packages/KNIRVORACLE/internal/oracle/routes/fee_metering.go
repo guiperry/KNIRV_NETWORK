@@ -85,7 +85,7 @@ func (r *OracleRoutes) handleInternalFeeCollect(w http.ResponseWriter, req *http
 		return
 	}
 
-	receipt, err := engine.GetFeeCollector().CollectFee(fromAddr, feeType, amount)
+	receipt, err := engine.GetFeeCollector().CollectFeeWithReference(fromAddr, feeType, amount, collectReq.Reason)
 	if err != nil {
 		// Insufficient balance is a client-side problem (402), anything else is
 		// a genuine server fault. Both are surfaced rather than swallowed.

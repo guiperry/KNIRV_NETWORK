@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
+	knirvoracle "github.com/KNIRV/KNIRV_NETWORK/KNIRVORACLE"
 	"github.com/gin-gonic/gin"
 	"github.com/guiperry/knirv-sdk-go/secrets"
-	knirvoracle "github.com/KNIRV/KNIRV_NETWORK/KNIRVORACLE"
 	"go.uber.org/zap"
 	"knirv-server/internal/knirvbao"
 )
@@ -150,7 +150,22 @@ func (app *ServerApp) startOpenBao(ctx context.Context) error {
 		EnvOverrides: oracleEnvOverrides(app.internalAuthToken),
 	}, zap.L(), OraclePromoter{})
 
-	return app.bao.Start(ctx)
+	if err := app.bao.Start(ctx); err != nil {
+		return err
+	}
+	// On first OpenBao boot the manager writes its recovery/admin token to the
+	// root-owned 0600 openbao.env file. Reuse that already-verified local token
+	// when an operator did not supply KNIRV_BAO_TOKEN, keeping it only in this
+	// process's captured-memory slot. Without this, a healthy vault cannot mint
+	// AppRole credentials or sign the root registry record after a fresh install.
+	if strings.TrimSpace(baoAdminToken()) == "" {
+		token, err := knirvbao.LoadRecoveryToken(configDir)
+		if err != nil {
+			return fmt.Errorf("load OpenBao launcher token: %w", err)
+		}
+		launcherBaoAdminToken = token
+	}
+	return nil
 }
 
 func (app *ServerApp) stopOpenBao() error {

@@ -1,0 +1,833 @@
+{
+  "schema_version": "knirv.testvector.resource_ticket.v1",
+  "description": "Resource ticket (M3) parity vectors. Go (go-package/signing/ticket.go), Rust (core/src/signing.rs) and TypeScript (npm-package/src/signing.ts) each verify every case and must report the same result code. 'record' is the transported JSON form (ResourceTicketRecord). 'canonical_base64', where present, is the exact byte string the root signs for that ticket.",
+  "generated_by": "ori_knirv/scratch/scratch_M3_sdk_parity/gen_vectors.py (independent Python reference; RFC 6979 + low-S, self-checked against RAW_SIGN_KAT and testvectors/signing/low_s_v1.json). go-package/signing TestResourceTicketVectorIsWhatGoSigns checks that Go's SignResourceTicket reproduces the 'valid' and 'valid_escaping_and_omitempty' records byte for byte.",
+  "domain": "knirv.chain",
+  "purpose": "resource-ticket",
+  "ticket_schema": "knirv.resource_ticket.v1",
+  "max_lifetime_seconds": 300,
+  "clock_skew_seconds": 30,
+  "root_private_key_hex": "1111111111111111111111111111111111111111111111111111111111111111",
+  "root_private_key_note": "TEST KEY ONLY (go-package/signing/ticket_test.go rtKey(0x11)). Never a live key.",
+  "root_public_key_base64": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+  "other_public_key_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+  "codes": [
+    "ok",
+    "ticket_schema",
+    "ticket_unsigned",
+    "ticket_wrong_signer",
+    "ticket_bad_signature",
+    "ticket_no_expiry",
+    "ticket_lifetime",
+    "ticket_expired",
+    "ticket_future",
+    "ticket_epoch",
+    "ticket_no_trust_root",
+    "ticket_id"
+  ],
+  "cases": [
+    {
+      "name": "valid",
+      "note": "Signed by the root key; every optional field set.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ok",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      },
+      "canonical_base64": "eyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0="
+    },
+    {
+      "name": "valid_escaping_and_omitempty",
+      "note": "Optional ids omitted; strings need Go's JSON escaping; integers at 2^53-1 and 2^32-1; 5-minute lifetime.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ok",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-esc-0002",
+          "resource": "knirv://cortex/c2/stem?a=1&b=<2>\u2028\u2029",
+          "action": "say \"hi\"\\\t\u0001\u007f",
+          "holder_pubkey": "02bb",
+          "audience": "passerelle-\u00e9-\ud83d\udd11",
+          "max_spend_nrn": 9007199254740991,
+          "max_uses": 4294967295,
+          "root_epoch": 9007199254740991,
+          "issued_at": 1800000000,
+          "expires_at": 1800000300
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqDHRrdC1lc2MtMDAwMjCApKfaBjispqfaBkLlAnsic2NoZW1hIjoia25pcnYucmVzb3VyY2VfdGlja2V0LnYxIiwidGlja2V0X2lkIjoidGt0LWVzYy0wMDAyIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMi9zdGVtP2E9MVx1MDAyNmI9XHUwMDNjMlx1MDAzZVx1MjAyOFx1MjAyOSIsImFjdGlvbiI6InNheSBcImhpXCJcXFx0XHUwMDAxfyIsImhvbGRlcl9wdWJrZXkiOiIwMmJiIiwiYXVkaWVuY2UiOiJwYXNzZXJlbGxlLcOpLfCflJEiLCJtYXhfc3BlbmRfbnJuIjo5MDA3MTk5MjU0NzQwOTkxLCJtYXhfdXNlcyI6NDI5NDk2NzI5NSwicm9vdF9lcG9jaCI6OTAwNzE5OTI1NDc0MDk5MSwiaXNzdWVkX2F0IjoxODAwMDAwMDAwLCJleHBpcmVzX2F0IjoxODAwMDAwMzAwfQ==",
+          "signature": "eiDXPNathXQhWmRwLcVfkH97gUVEKAo2ADT0rg6KVNg+wZWnd+IKgrNP5VvNeI4UR4XVWUrapsBaZkqkB+aEvg==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      },
+      "canonical_base64": "eyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtZXNjLTAwMDIiLCJyZXNvdXJjZSI6ImtuaXJ2Oi8vY29ydGV4L2MyL3N0ZW0/YT0xXHUwMDI2Yj1cdTAwM2MyXHUwMDNlXHUyMDI4XHUyMDI5IiwiYWN0aW9uIjoic2F5IFwiaGlcIlxcXHRcdTAwMDF/IiwiaG9sZGVyX3B1YmtleSI6IjAyYmIiLCJhdWRpZW5jZSI6InBhc3NlcmVsbGUtw6kt8J+UkSIsIm1heF9zcGVuZF9ucm4iOjkwMDcxOTkyNTQ3NDA5OTEsIm1heF91c2VzIjo0Mjk0OTY3Mjk1LCJyb290X2Vwb2NoIjo5MDA3MTk5MjU0NzQwOTkxLCJpc3N1ZWRfYXQiOjE4MDAwMDAwMDAsImV4cGlyZXNfYXQiOjE4MDAwMDAzMDB9"
+    },
+    {
+      "name": "valid_second_trusted_root",
+      "note": "The signer is the second of two trusted roots.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ok",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "valid_at_epoch_floor",
+      "note": "root_epoch equals the accepted floor.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 7,
+      "now_unix": 1800000010,
+      "expect": "ok",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "valid_last_second",
+      "note": "One second before expiry.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000059,
+      "expect": "ok",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "expired",
+      "note": "now equals expires_at: the ticket is expired at its expiry second.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000060,
+      "expect": "ticket_expired",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "expired_long_ago",
+      "note": "Two minutes after issue.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000120,
+      "expect": "ticket_expired",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "wrong_audience",
+      "note": "The audience was edited after signing (a ticket for 'gateway' presented as one for 'other-gateway'). The audience is signed, so the recomputed canonical bytes no longer match the envelope payload.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ticket_bad_signature",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "other-gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "untrusted_root",
+      "note": "The signer's key is not in the trusted set.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ticket_wrong_signer",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "old_epoch",
+      "note": "root_epoch 7 is below the accepted floor 8.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 8,
+      "now_unix": 1800000010,
+      "expect": "ticket_epoch",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "no_trust_root",
+      "note": "No trusted root keys: fail closed.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ticket_no_trust_root",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "future_issue",
+      "note": "Issued an hour ahead of the verifier's clock.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000000,
+      "expect": "ticket_future",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-future-0003",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800003600,
+          "expires_at": 1800003660
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqD3RrdC1mdXR1cmUtMDAwMzCQwKfaBjjMwKfaBkLBAnsic2NoZW1hIjoia25pcnYucmVzb3VyY2VfdGlja2V0LnYxIiwidGlja2V0X2lkIjoidGt0LWZ1dHVyZS0wMDAzIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY29ydGV4X2lkIjoiYzEiLCJncmFudF9pZCI6ImcxIiwiY29ubmVjdGlvbl9pZCI6ImNvbm4tMSIsImhvbGRlcl9wdWJrZXkiOiIwMmFhIiwiYXVkaWVuY2UiOiJnYXRld2F5IiwibWF4X3NwZW5kX25ybiI6MTAwLCJtYXhfdXNlcyI6Mywicm9vdF9lcG9jaCI6NywiaXNzdWVkX2F0IjoxODAwMDAzNjAwLCJleHBpcmVzX2F0IjoxODAwMDAzNjYwfQ==",
+          "signature": "1mwXTO54+9PpwLHIPboVxy+0j0jl6gfSGhoYOLUCPI5jZFj+KoDk7e8P+P9Mq89VmPEbtEexbxgdzU1ESdggPA==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "issue_within_skew",
+      "note": "Issued 30 seconds ahead: inside the allowed clock skew.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000000,
+      "expect": "ok",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-skew-0005",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000030,
+          "expires_at": 1800000090
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqDXRrdC1za2V3LTAwMDUwnqSn2gY42qSn2gZCvwJ7InNjaGVtYSI6ImtuaXJ2LnJlc291cmNlX3RpY2tldC52MSIsInRpY2tldF9pZCI6InRrdC1za2V3LTAwMDUiLCJyZXNvdXJjZSI6ImtuaXJ2Oi8vY29ydGV4L2MxL3N0ZW0vczEiLCJhY3Rpb24iOiJpbnZva2UiLCJjb3J0ZXhfaWQiOiJjMSIsImdyYW50X2lkIjoiZzEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwiaG9sZGVyX3B1YmtleSI6IjAyYWEiLCJhdWRpZW5jZSI6ImdhdGV3YXkiLCJtYXhfc3BlbmRfbnJuIjoxMDAsIm1heF91c2VzIjozLCJyb290X2Vwb2NoIjo3LCJpc3N1ZWRfYXQiOjE4MDAwMDAwMzAsImV4cGlyZXNfYXQiOjE4MDAwMDAwOTB9",
+          "signature": "D+5p7tBusuCG5ech4G88u3hCgbsHoSPVTD5SxyGwHp9/xx05c2FKmi/OSKKZ38Rk074YkYlDMGcBMlf5F1tPwA==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "tampered_max_spend",
+      "note": "max_spend_nrn raised after signing.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ticket_bad_signature",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 1000000,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "rebound_connection",
+      "note": "connection_id changed after signing.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ticket_bad_signature",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-2",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "wrong_chain",
+      "note": "Verified under another chain id.",
+      "chain_id": "knirv-other-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ticket_bad_signature",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "high_s_signature",
+      "note": "The n-s twin of the valid signature.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ticket_bad_signature",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW6cHEgBo/j/UTEcacANSihNxCe+v1T2s5zhoGqh/dICGA==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "lifetime_exceeded",
+      "note": "A correctly signed 10-minute ticket: over the 5-minute cap.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ticket_lifetime",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-long-0004",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000600
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqDXRrdC1sb25nLTAwMDQwgKSn2gY42Kin2gZCvwJ7InNjaGVtYSI6ImtuaXJ2LnJlc291cmNlX3RpY2tldC52MSIsInRpY2tldF9pZCI6InRrdC1sb25nLTAwMDQiLCJyZXNvdXJjZSI6ImtuaXJ2Oi8vY29ydGV4L2MxL3N0ZW0vczEiLCJhY3Rpb24iOiJpbnZva2UiLCJjb3J0ZXhfaWQiOiJjMSIsImdyYW50X2lkIjoiZzEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwiaG9sZGVyX3B1YmtleSI6IjAyYWEiLCJhdWRpZW5jZSI6ImdhdGV3YXkiLCJtYXhfc3BlbmRfbnJuIjoxMDAsIm1heF91c2VzIjozLCJyb290X2Vwb2NoIjo3LCJpc3N1ZWRfYXQiOjE4MDAwMDAwMDAsImV4cGlyZXNfYXQiOjE4MDAwMDA2MDB9",
+          "signature": "5IgF+l6s/FNj5b2rQ8mMFHtVH7/bZU0gRvDhOuG9nVcyT78YC8xgBmB11uTiof0aqAYnT0wW/7d3mWfiwK//XQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "no_expiry",
+      "note": "expires_at is zero: fail closed before the signature is looked at.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ticket_no_expiry",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 0
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "expiry_not_after_issue",
+      "note": "expires_at equals issued_at.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ticket_expired",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000000
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "unsigned",
+      "note": "Empty signature.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ticket_unsigned",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "unknown_schema",
+      "note": "Schema tag is not knirv.resource_ticket.v1.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ticket_schema",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v2",
+          "ticket_id": "tkt-0001",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    },
+    {
+      "name": "no_ticket_id",
+      "note": "Empty ticket_id.",
+      "chain_id": "knirv-test-1",
+      "trusted_roots_base64": [
+        "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq"
+      ],
+      "min_epoch": 0,
+      "now_unix": 1800000010,
+      "expect": "ticket_id",
+      "record": {
+        "ticket": {
+          "schema": "knirv.resource_ticket.v1",
+          "ticket_id": "",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "cortex_id": "c1",
+          "grant_id": "g1",
+          "connection_id": "conn-1",
+          "holder_pubkey": "02aa",
+          "audience": "gateway",
+          "max_spend_nrn": 100,
+          "max_uses": 3,
+          "root_epoch": 7,
+          "issued_at": 1800000000,
+          "expires_at": 1800000060
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoPcmVzb3VyY2UtdGlja2V0Igxrbmlydi10ZXN0LTEqCHRrdC0wMDAxMICkp9oGOLykp9oGQroCeyJzY2hlbWEiOiJrbmlydi5yZXNvdXJjZV90aWNrZXQudjEiLCJ0aWNrZXRfaWQiOiJ0a3QtMDAwMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNvcnRleF9pZCI6ImMxIiwiZ3JhbnRfaWQiOiJnMSIsImNvbm5lY3Rpb25faWQiOiJjb25uLTEiLCJob2xkZXJfcHVia2V5IjoiMDJhYSIsImF1ZGllbmNlIjoiZ2F0ZXdheSIsIm1heF9zcGVuZF9ucm4iOjEwMCwibWF4X3VzZXMiOjMsInJvb3RfZXBvY2giOjcsImlzc3VlZF9hdCI6MTgwMDAwMDAwMCwiZXhwaXJlc19hdCI6MTgwMDAwMDA2MH0=",
+          "signature": "eVVoGSIQ4rojtS5fF9zTHQIuIbxMi7FHuHRc6LuCeW5j47f+XAcArs7jlj/ytdew9oceJ1pR7J7eMfPq0mQ/KQ==",
+          "public_key": "A081W9y3zAr3KO88zrlhXZBoS7Wyyl+FmrDwtwQHWHGq",
+          "address": "knirv1l3e9pgs3mmwuwrh95fecme0s0qtn2880whrsuc"
+        }
+      }
+    }
+  ]
+}

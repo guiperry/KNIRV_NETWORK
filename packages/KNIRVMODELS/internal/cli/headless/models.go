@@ -237,8 +237,13 @@ func applyHeartHandsShare(cfg *transformer.HEARTConfig, shared *handsShared) err
 //
 //	KNIRV_HEART_EXTERNAL_GENERATOR_URL  bootstrap: an external LLM writes WASM until the internal model is trained
 //	KNIRV_HEART_CHECKPOINT              opt in to the legacy Gorgonite GPT checkpoint
+//
+// heartBaseConfig is the HEART config heartConfigFromEnv starts from. The production
+// default embeds gpt.DefaultConfig (GPT-2 scale); tests replace it with a tiny one.
+var heartBaseConfig = transformer.DefaultHEARTConfig
+
 func heartConfigFromEnv() *transformer.HEARTConfig {
-	cfg := transformer.DefaultHEARTConfig(false, false)
+	cfg := heartBaseConfig(false, false)
 	if u := strings.TrimSpace(os.Getenv("KNIRV_HEART_EXTERNAL_GENERATOR_URL")); u != "" {
 		cfg.ExternalGeneratorURL = u
 		log.Printf("HEART: external generator %s (bootstrap mode)", u)

@@ -113,6 +113,48 @@ func TestPublishRootRegistryRecordFailsClosedWithoutBao(t *testing.T) {
 	}
 }
 
+func TestPublishRootRegistryRetriesOnlyRepairedMissingBaoState(t *testing.T) {
+	setRootRegistryStatePathForTest(t)
+	setRootRegistryNonceForTest(t)
+	_, privHex := newTestRootSigner(t)
+	if err := recordRootRegistryDegraded("registration failed: signer unavailable: OpenBao manager not configured", 1); err != nil {
+		t.Fatal(err)
+	}
+
+	// The remote signer must represent the same root identity as root.key.
+	owner, err := knirvsigning.NewLocalSigner(mustDecodeRootPrivateKey(t, privHex))
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := &fakeRootSigner{name: "bao", pub: owner.PublicKey()}
+	app := newBaoBackedAppForTest(t, remote)
+
+	var hits int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer ts.Close()
+	t.Setenv("KNIRV_REGISTRY_URL", ts.URL)
+	setRootRegistryValidationKeyForTest(t, privHex)
+	app.publishRootRegistryWithRetry(context.Background(), privHex)
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Fatalf("registry requests = %d, want 1 after repaired OpenBao state", got)
+	}
+	if st, err := rootRegistryRegistrationStatus(); err != nil || st != nil {
+		t.Fatalf("repaired state was not cleared: state=%+v err=%v", st, err)
+	}
+}
+
+func mustDecodeRootPrivateKey(t *testing.T, privHex string) []byte {
+	t.Helper()
+	priv, err := decodeRootPrivateKey(privHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return priv
+}
+
 func TestPublishRootRegistryWithRetryStopsPermanentRejectionAndSurvivesRestart(t *testing.T) {
 	path := setRootRegistryStatePathForTest(t)
 	setRootRegistryNonceForTest(t)

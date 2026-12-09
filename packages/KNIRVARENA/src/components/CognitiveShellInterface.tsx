@@ -26,7 +26,7 @@ interface CognitiveShellInterfaceProps {
   onSkillInvoked?: (skillId: string, result: unknown) => void;
   onAdaptationTriggered?: (adaptation: unknown) => void;
   onConversationUpdate?: (messages: ConversationMessage[]) => void;
-  onOpenCortexBuilder?: () => void;
+  onOpenArenaModelBuilder?: () => void;
   preloadedPrompt?: string;
 }
 
@@ -34,7 +34,7 @@ export const CognitiveShellInterface: React.FC<CognitiveShellInterfaceProps> = (
   onStateChange,
   onSkillInvoked,
   onAdaptationTriggered,
-  onOpenCortexBuilder,
+  onOpenArenaModelBuilder,
   preloadedPrompt,
 }) => {
   const [cognitiveEngine, setCognitiveEngine] = useState<CognitiveEngine | null>(null);
@@ -444,7 +444,7 @@ export const CognitiveShellInterface: React.FC<CognitiveShellInterfaceProps> = (
               
               <div className="flex items-center space-x-2">
                 <button
-                  onClick={onOpenCortexBuilder}
+                  onClick={onOpenArenaModelBuilder}
                   className="px-3 py-1 rounded-lg text-xs font-medium transition-colors flex items-center space-x-1 bg-gray-700 hover:bg-gray-600 text-gray-300"
                 >
                   <Activity size={14} />

@@ -136,11 +136,23 @@ func TestValidationContractFixtureSHA256(t *testing.T) {
 	}
 }
 
-// buildBackendValidationServer compiles the REAL backend validation route server
-// (backend_server/cmd/validation_contract_server) from its KNIRV_CORP module and
-// returns the binary path. It fails the test if the backend module is absent.
+// backendValidationServerBinEnv names a prebuilt validation_contract_server binary.
+// When it is set, the tests use that binary and do not compile the backend; when it
+// is unset they build the binary themselves. The tests always run either way.
+const backendValidationServerBinEnv = "KNIRV_BACKEND_BIN"
+
+// buildBackendValidationServer returns the REAL backend validation route server
+// (backend_server/cmd/validation_contract_server). It uses the binary named by
+// KNIRV_BACKEND_BIN when that is set, and otherwise compiles it from the KNIRV_CORP
+// backend_server module. It fails the test if the binary or the module is absent.
 func buildBackendValidationServer(t *testing.T) string {
 	t.Helper()
+	if bin := os.Getenv(backendValidationServerBinEnv); bin != "" {
+		if _, err := os.Stat(bin); err != nil {
+			t.Fatalf("%s=%s is not usable: %v", backendValidationServerBinEnv, bin, err)
+		}
+		return bin
+	}
 	dir := backendServerDir(t)
 	out := filepath.Join(t.TempDir(), "validation_contract_server")
 	cmd := exec.Command("go", "build", "-o", out, "./cmd/validation_contract_server")

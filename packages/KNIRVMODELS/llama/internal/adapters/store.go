@@ -17,6 +17,7 @@ type Entry struct {
 	BundleHash string  `json:"bundle_hash,omitempty"`
 	Skill      string  `json:"skill,omitempty"`
 	Alpha      float64 `json:"alpha,omitempty"`
+	CortexID   string  `json:"cortex_id,omitempty"`
 }
 
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)

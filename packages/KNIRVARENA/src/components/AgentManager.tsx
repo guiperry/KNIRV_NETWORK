@@ -26,7 +26,7 @@ export const AgentManager: React.FC<AgentManagerProps> = ({
   cognitiveEngine: _cognitiveEngine
 }) => {
   const navigate = useNavigate();
-  const [cortexModels, setCortexModels] = useState<Agent[]>([]);
+  const [cortexModels, setArenaModels] = useState<Agent[]>([]);
   const [keyAgent, setKeyAgent] = useState<Agent | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [uploadingModel, setUploadingModel] = useState(false);
@@ -41,7 +41,7 @@ export const AgentManager: React.FC<AgentManagerProps> = ({
         // Load available cortex.wasm models
         const availableModels = await agentManagementService.getAgents();
         const cortexModelsOnly = availableModels.filter(agent => agent.type === 'wasm');
-        setCortexModels(cortexModelsOnly);
+        setArenaModels(cortexModelsOnly);
 
         // Load key agent (first available agent or create default)
         const allAgents = await agentManagementService.getAgents();
@@ -89,7 +89,7 @@ export const AgentManager: React.FC<AgentManagerProps> = ({
       // Refresh cortex models list
       const updatedModels = await agentManagementService.getAgents();
       const cortexModelsOnly = updatedModels.filter(agent => agent.type === 'wasm');
-      setCortexModels(cortexModelsOnly);
+      setArenaModels(cortexModelsOnly);
 
       console.log('Cortex model uploaded successfully:', newModel);
     } catch (error) {

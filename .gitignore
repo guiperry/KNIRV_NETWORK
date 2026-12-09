@@ -139,6 +139,7 @@ packages/KNIRVSERVER/pkg/knirvshell/bin/knirvshell
 packages/KNIRVSERVER/pkg/knirvoracle/bin/knirvoracle
 packages/KNIRVSERVER/pkg/knirvmodels/bin/knirvmodels
 packages/KNIRVSERVER/pkg/knirvgraph/bin/knirvgraph
+packages/KNIRVGRAPH/bin/knirvgraph
 packages/KNIRVSERVER/pkg/knirvchain/bin/knirvchain
 packages/KNIRVSERVER/pkg/knirvagent/bin/knirvagent
 packages/KNIRVSERVER/pkg/knirvulora/bin/ulorad

@@ -1,0 +1,67 @@
+name: proto drift check
+
+# Drift check for the committed graph.pb.go of KNIRVGRAPH and KNIRVCHAIN (DVE-D3-2).
+# Each job runs `make proto-check` in its package: the pinned generator
+# (scripts/proto-gen.sh) regenerates graph.pb.go from shared-proto into a temp dir,
+# and scripts/proto-check.sh diffs it against the committed file. It never writes into
+# the tree.
+#
+# EXPECTED: this check shows DRIFT until the owner's regeneration commit lands
+# (Q474, closed by Ori). A DRIFT failure before that commit is the correct result,
+# not a broken workflow.
+#
+# Pins (the versions that produced the committed graph.pb.go, see scripts/proto-gen.sh):
+#   protoc         25.7       (libprotoc 25.7; header protoc v4.25.7)
+#   protoc-gen-go  v1.28.1
+# Go is needed only to build protoc-gen-go. 1.24.11 satisfies both package go lines
+# (KNIRVGRAPH go 1.24.6, KNIRVCHAIN toolchain go1.24.11).
+
+on:
+  pull_request:
+    paths:
+      - 'packages/KNIRVGRAPH/**'
+      - 'packages/KNIRVCHAIN/**'
+      - 'shared-proto/**'
+      - 'scripts/proto-gen.sh'
+      - 'scripts/proto-check.sh'
+      - '.github/workflows/proto-drift.yml'
+  push:
+    paths:
+      - 'packages/KNIRVGRAPH/**'
+      - 'packages/KNIRVCHAIN/**'
+      - 'shared-proto/**'
+      - 'scripts/proto-gen.sh'
+      - 'scripts/proto-check.sh'
+      - '.github/workflows/proto-drift.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  proto-drift:
+    name: proto drift (${{ matrix.pkg }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg: [KNIRVGRAPH, KNIRVCHAIN]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.24.11'
+      - name: Install pinned protoc 25.7 (WKT include under /usr/local/include)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o protoc.zip \
+            https://github.com/protocolbuffers/protobuf/releases/download/v25.7/protoc-25.7-linux-x86_64.zip
+          sudo unzip -o protoc.zip -d /usr/local
+          protoc --version
+      - name: Install pinned protoc-gen-go v1.28.1
+        run: |
+          set -euo pipefail
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.28.1
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: make proto-check (${{ matrix.pkg }})
+        run: make -C "packages/${{ matrix.pkg }}" proto-check

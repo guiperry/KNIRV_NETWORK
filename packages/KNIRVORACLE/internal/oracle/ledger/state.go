@@ -46,6 +46,16 @@ type State struct {
 	Governance    json.RawMessage                       `json:"governance,omitempty"`
 	Bonds         map[string]BondState                  `json:"bonds,omitempty"`
 	SpendHolds    map[string]SpendState                 `json:"spend_holds,omitempty"`
+	Starters      map[string]StarterState               `json:"starter_allowances,omitempty"`
+}
+
+// StarterState is the durable mark that a developer was seeded with a starter
+// allowance (P-14). The map key is the developer's address. The spendable amount
+// is not stored here: it is the balance of AllowanceAddr.
+type StarterState struct {
+	AllowanceAddr string `json:"allowance_addr"`
+	Funder        string `json:"funder"`
+	Amount        string `json:"amount"`
 }
 
 // SpendState is the durable part of a per-Connection spend hold.
@@ -60,6 +70,7 @@ type SpendState struct {
 	EscrowAddr     string            `json:"escrow_addr"`
 	Status         string            `json:"status"`
 	Captures       map[string]string `json:"captures,omitempty"`
+	RefundAddr     string            `json:"refund_addr,omitempty"`
 }
 
 // NewState returns an empty state with every map allocated.
@@ -73,6 +84,7 @@ func NewState() *State {
 		Votes:      map[string]map[string]json.RawMessage{},
 		Bonds:      map[string]BondState{},
 		SpendHolds: map[string]SpendState{},
+		Starters:   map[string]StarterState{},
 	}
 }
 
@@ -121,6 +133,10 @@ func (s *State) Clone() *State {
 		vv := v
 		vv.Captures = cs
 		out.SpendHolds[k] = vv
+	}
+	out.Starters = make(map[string]StarterState, len(s.Starters))
+	for k, v := range s.Starters {
+		out.Starters[k] = v
 	}
 	return out
 }

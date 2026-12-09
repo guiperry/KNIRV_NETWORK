@@ -391,13 +391,9 @@ type ServerApp struct {
 const ipfsSwarmAddressesJSON = `["/ip4/127.0.0.1/tcp/4101","/ip4/127.0.0.1/udp/4101/quic-v1"]`
 
 func (app *ServerApp) startIPFS(ctx context.Context) error {
-	binary := strings.TrimSpace(os.Getenv("IPFS_BINARY_PATH"))
-	if binary == "" {
-		var err error
-		binary, err = exec.LookPath("ipfs")
-		if err != nil {
-			return fmt.Errorf("IPFS binary not found (set IPFS_BINARY_PATH): %w", err)
-		}
+	binary, err := resolveOfficialBinary(ctx, "IPFS_BINARY_PATH", "ipfs", "ipfs/kubo")
+	if err != nil {
+		return fmt.Errorf("resolve IPFS binary: %w", err)
 	}
 	appDataDir, err := getAppDataDir()
 	if err != nil {
@@ -498,13 +494,9 @@ func ipfsRepoLockHeld(ipfsPath string) (bool, error) {
 }
 
 func (app *ServerApp) startXion(ctx context.Context) error {
-	binary := strings.TrimSpace(os.Getenv("XION_BINARY_PATH"))
-	if binary == "" {
-		var err error
-		binary, err = exec.LookPath("xiond")
-		if err != nil {
-			return fmt.Errorf("xiond binary not found (set XION_BINARY_PATH or install github.com/burnt-labs/xion): %w", err)
-		}
+	binary, err := resolveOfficialBinary(ctx, "XION_BINARY_PATH", "xiond", "burnt-labs/xion")
+	if err != nil {
+		return fmt.Errorf("resolve Xion binary: %w", err)
 	}
 	home := strings.TrimSpace(os.Getenv("XION_HOME"))
 	if home == "" {
@@ -4778,6 +4770,10 @@ func loadConfig() (*Config, error) {
 	viper.SetDefault("gateway_port", 8080)
 	viper.SetDefault("log_level", "info")
 	viper.SetDefault("domain", defaultPublicDomain)
+	// A root node always needs the node-local signer for its registry record.
+	// Keep OpenBao on for configurations that predate the secrets section; an
+	// explicit KNIRV_SECRETS_BACKEND=file remains the operator opt-out.
+	viper.SetDefault("secrets.openbao.enabled", true)
 	viper.SetDefault("llama.enabled", true)
 	viper.SetDefault("llama.parallel", 1)
 	viper.SetDefault("testnet", networkMode == "testnet")

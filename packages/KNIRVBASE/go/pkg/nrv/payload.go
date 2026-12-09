@@ -73,6 +73,19 @@ type SupervisionEpisodePayload struct {
 	Decision  string            `json:"decision,omitempty"`
 	ToolTrace []ToolCallPayload `json:"tool_trace,omitempty"`
 	Outcome   string            `json:"outcome,omitempty"`
+
+	// v1 trust and provenance fields (Q471 opt A). Zero values are omitted, so
+	// existing payloads encode as before.
+	EpisodeID         string `json:"episode_id,omitempty"`
+	Agent             string `json:"agent,omitempty"`
+	RepoFamily        string `json:"repo_family,omitempty"`
+	CreatedAt         string `json:"created_at,omitempty"`
+	RecommendedAction string `json:"recommended_action,omitempty"`
+	NextPhase         string `json:"next_phase,omitempty"`
+	OverrideAction    string `json:"override_action,omitempty"`
+	Verified          bool   `json:"verified,omitempty"`
+	HumanOverride     bool   `json:"human_override,omitempty"`
+	Abstain           bool   `json:"abstain,omitempty"`
 }
 
 // BoxPayload is a bounding box in normalised frame coordinates: each of X, Y, W,
@@ -119,7 +132,10 @@ func (t TRLSamplePayload) empty() bool {
 }
 
 func (s SupervisionEpisodePayload) empty() bool {
-	return s.State == "" && len(s.Choices) == 0 && s.Decision == "" && len(s.ToolTrace) == 0 && s.Outcome == ""
+	return s.State == "" && len(s.Choices) == 0 && s.Decision == "" && len(s.ToolTrace) == 0 && s.Outcome == "" &&
+		s.EpisodeID == "" && s.Agent == "" && s.RepoFamily == "" && s.CreatedAt == "" &&
+		s.RecommendedAction == "" && s.NextPhase == "" && s.OverrideAction == "" &&
+		!s.Verified && !s.HumanOverride && !s.Abstain
 }
 
 func (p PerceptualPayload) empty() bool {

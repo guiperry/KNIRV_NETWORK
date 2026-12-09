@@ -6,7 +6,7 @@
  * cryptographic is implemented in TypeScript. See `./local.ts` for the
  * one-time initialisation contract (`initLocal`), which differs by platform.
  */
-import { big, byteArray, callLocal, fromBase64, toBase64 } from './local.js';
+import { big, byteArray, callLocal, fromBase64, LocalCoreNotInitializedError, toBase64 } from './local.js';
 export { initLocal, LocalCoreNotInitializedError } from './local.js';
 export const KNIRV_HD_PATH = "m/44'/118'/0'/0/i";
 export const ACTION_SCHEMA_VERSION = 'knirv.action.v1';
@@ -42,12 +42,28 @@ export const PURPOSE_CHAIN_CHECKPOINT = 'chain-checkpoint';
 export const PURPOSE_SERVICE_MESSAGE = 'service-message';
 export const PURPOSE_BLOCK_PROPOSER = 'block-proposer';
 export const PURPOSE_CHAIN_REGISTRATION = 'chain-registration';
+// Resource ticket purpose under CHAIN_DOMAIN (M3). Same spelling as the Go and Rust
+// constants. Not in the reserved-purpose table: the label still needs owner confirmation.
+export const PURPOSE_RESOURCE_TICKET = 'resource-ticket';
 export const ORACLE_DOMAIN = 'knirv.oracle';
 export const PURPOSE_ORACLE_MINT = 'oracle-mint';
 export const PURPOSE_ORACLE_TRANSFER = 'oracle-transfer';
 export const PURPOSE_ORACLE_BURN = 'oracle-burn';
 export const PURPOSE_WALLET_REGISTRATION = 'wallet-registration';
 export const PURPOSE_VERIFIER_ATTESTATION = 'verifier-attestation';
+// DVE signing domain and purposes (D6A-1; DVE_Connection.md D6a step 1). Mirrors
+// go-package/signing/domains.go and core/src/signing.rs.
+export const DVE_DOMAIN = 'knirv.dve';
+export const PURPOSE_DVE_EVIDENCE_BUNDLE = 'evidence-bundle';
+export const PURPOSE_DVE_VALIDATION_RESULT = 'validation-result';
+export const PURPOSE_DVE_ERROR_COMMIT = 'error-commit';
+export const PURPOSE_DVE_CAPSULE = 'capsule';
+export const PURPOSE_DVE_VISIT_CREDENTIAL = 'visit-credential';
+export const PURPOSE_DVE_LEASE_EVENT = 'lease-event';
+// Session pairing request from a scanning device (D6A-1b, Q462).
+export const PURPOSE_DVE_SESSION_PAIR = 'session-pair';
+// Cortex command-center signing domain (constants-only reservation; purposes gated separately).
+export const CORTEX_DOMAIN = 'knirv.cortex';
 // secp256k1 group order n and n/2 for the low-S rule.
 const SECP256K1_N = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141');
 const SECP256K1_HALF_N = SECP256K1_N >> 1n;
@@ -130,6 +146,229 @@ export async function verifyMessageAtIssue(signed, expectedDomain, expectedPurpo
 export async function verifyMessagePayload(signed, expectedDomain, expectedPurpose, expectedChainId, expectedPayload, now) {
     assertLowS(fromBase64(signed.signature));
     callLocal('signing.verify_message_payload', { signed, domain: expectedDomain, purpose: expectedPurpose, chain_id: expectedChainId, payload_base64: toBase64(expectedPayload), now_unix: unixSeconds(now) });
+}
+// ---- Resource tickets (M3) ----
+//
+// Mirrors go-package/signing/ticket.go and core/src/signing.rs: the same canonical
+// payload bytes, the same checks in the same order, the same code for each refusal.
+// testvectors/signing/resource_ticket_v1.json is verified by all three.
+export const RESOURCE_TICKET_SCHEMA = 'knirv.resource_ticket.v1';
+/** Cap on `expires_at - issued_at`, in seconds. */
+export const MAX_RESOURCE_TICKET_LIFETIME_SECONDS = 300;
+/** How far ahead of the verifier's clock an issue time may be, in seconds. */
+export const RESOURCE_TICKET_CLOCK_SKEW_SECONDS = 30;
+const RESOURCE_TICKET_MESSAGES = {
+    ticket_schema: 'signing: unknown resource ticket schema',
+    ticket_unsigned: 'signing: resource ticket has no signature',
+    ticket_wrong_signer: 'signing: resource ticket signer is not a trusted root key',
+    ticket_bad_signature: 'signing: resource ticket signature does not verify over this ticket',
+    ticket_no_expiry: 'signing: resource ticket has no expiry (fail closed)',
+    ticket_lifetime: 'signing: resource ticket lifetime exceeds the maximum',
+    ticket_expired: 'signing: resource ticket expired',
+    ticket_future: 'signing: resource ticket issued in the future',
+    ticket_epoch: 'signing: resource ticket root epoch is older than the accepted floor',
+    ticket_no_trust_root: 'signing: no trusted root keys configured (fail closed)',
+    ticket_id: 'signing: resource ticket has no unique ticket id',
+};
+/** A resource ticket was refused; `code` says which check failed. */
+export class ResourceTicketError extends Error {
+    code;
+    constructor(code, detail) {
+        super(detail ? `${RESOURCE_TICKET_MESSAGES[code]}: ${detail}` : RESOURCE_TICKET_MESSAGES[code]);
+        this.code = code;
+        this.name = 'ResourceTicketError';
+    }
+}
+const U32_MAX = (1n << 32n) - 1n;
+const U64_MAX = (1n << 64n) - 1n;
+const I64_MIN = -(1n << 63n);
+const I64_MAX = (1n << 63n) - 1n;
+function ticketInteger(value, field, min, max) {
+    let out;
+    if (value === undefined || value === null)
+        out = 0n; // Go leaves a missing field at zero
+    else if (typeof value === 'bigint')
+        out = value;
+    else if (typeof value === 'number') {
+        if (!Number.isSafeInteger(value))
+            throw new Error(`signing: resource ticket ${field} is not an exact integer`);
+        out = BigInt(value);
+    }
+    else if (typeof value === 'string' && /^-?(0|[1-9][0-9]*)$/.test(value))
+        out = BigInt(value);
+    else
+        throw new Error(`signing: resource ticket ${field} is not an integer`);
+    if (out < min || out > max)
+        throw new Error(`signing: resource ticket ${field} is out of range`);
+    return out;
+}
+function ticketText(value, field) {
+    if (value === undefined || value === null)
+        return ''; // Go leaves a missing field empty
+    if (typeof value !== 'string')
+        throw new Error(`signing: resource ticket ${field} is not a string`);
+    return value;
+}
+/** `value` as a JSON string exactly as Go's encoding/json writes it: `"` and `\`
+ * escaped, `\b \f \n \r \t` short forms, other control characters as `\u00xx`, and
+ * `<`, `>`, `&`, U+2028, U+2029 as `\uXXXX` (lower-case hex). JSON.stringify leaves
+ * that last set unescaped, so it cannot be used for bytes a Go signer produced. A
+ * lone surrogate becomes U+FFFD, as it does when Go decodes it. */
+function goJsonString(value) {
+    let out = '"';
+    for (let i = 0; i < value.length; i++) {
+        const c = value.charCodeAt(i);
+        if (c === 0x22)
+            out += '\\"';
+        else if (c === 0x5c)
+            out += '\\\\';
+        else if (c === 0x08)
+            out += '\\b';
+        else if (c === 0x0c)
+            out += '\\f';
+        else if (c === 0x0a)
+            out += '\\n';
+        else if (c === 0x0d)
+            out += '\\r';
+        else if (c === 0x09)
+            out += '\\t';
+        else if (c < 0x20 || c === 0x3c || c === 0x3e || c === 0x26 || c === 0x2028 || c === 0x2029) {
+            out += '\\u' + c.toString(16).padStart(4, '0');
+        }
+        else if (c >= 0xd800 && c <= 0xdfff) {
+            const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+            if (c <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+                out += value[i] + value[i + 1];
+                i++;
+            }
+            else {
+                out += '�';
+            }
+        }
+        else {
+            out += value[i];
+        }
+    }
+    return out + '"';
+}
+function ticketFields(t) {
+    if (t === null || typeof t !== 'object')
+        throw new Error('signing: resource ticket is not an object');
+    return {
+        schema: ticketText(t.schema, 'schema'), ticketId: ticketText(t.ticket_id, 'ticket_id'),
+        resource: ticketText(t.resource, 'resource'), action: ticketText(t.action, 'action'),
+        cortexId: ticketText(t.cortex_id, 'cortex_id'), grantId: ticketText(t.grant_id, 'grant_id'),
+        connectionId: ticketText(t.connection_id, 'connection_id'),
+        holderPubkey: ticketText(t.holder_pubkey, 'holder_pubkey'), audience: ticketText(t.audience, 'audience'),
+        maxSpendNrn: ticketInteger(t.max_spend_nrn, 'max_spend_nrn', 0n, U64_MAX),
+        maxUses: ticketInteger(t.max_uses, 'max_uses', 0n, U32_MAX),
+        rootEpoch: ticketInteger(t.root_epoch, 'root_epoch', 0n, U64_MAX),
+        issuedAt: ticketInteger(t.issued_at, 'issued_at', I64_MIN, I64_MAX),
+        expiresAt: ticketInteger(t.expires_at, 'expires_at', I64_MIN, I64_MAX),
+    };
+}
+function canonicalTicketFields(f) {
+    const members = [
+        `"schema":${goJsonString(f.schema)}`, `"ticket_id":${goJsonString(f.ticketId)}`,
+        `"resource":${goJsonString(f.resource)}`, `"action":${goJsonString(f.action)}`,
+    ];
+    if (f.cortexId !== '')
+        members.push(`"cortex_id":${goJsonString(f.cortexId)}`);
+    if (f.grantId !== '')
+        members.push(`"grant_id":${goJsonString(f.grantId)}`);
+    if (f.connectionId !== '')
+        members.push(`"connection_id":${goJsonString(f.connectionId)}`);
+    members.push(`"holder_pubkey":${goJsonString(f.holderPubkey)}`, `"audience":${goJsonString(f.audience)}`, `"max_spend_nrn":${f.maxSpendNrn}`, `"max_uses":${f.maxUses}`, `"root_epoch":${f.rootEpoch}`, `"issued_at":${f.issuedAt}`, `"expires_at":${f.expiresAt}`);
+    return new TextEncoder().encode(`{${members.join(',')}}`);
+}
+/** The bytes the root signs for `ticket`: Go's json.Marshal of its ResourceTicket
+ * struct (fixed field order; cortex_id, grant_id and connection_id left out when
+ * empty; Go string escaping). Throws a plain Error when a field is malformed. */
+export function canonicalResourceTicket(ticket) {
+    return canonicalTicketFields(ticketFields(ticket));
+}
+function checkTicketWindow(f, nowUnix, skewSeconds) {
+    if (nowUnix >= f.expiresAt)
+        throw new ResourceTicketError('ticket_expired');
+    if (f.issuedAt > nowUnix + skewSeconds)
+        throw new ResourceTicketError('ticket_future');
+}
+/** The time check: refuses a ticket that is expired at `now` (the expiry second
+ * itself is expired) or that claims an issue time more than `skewSeconds` ahead. */
+export function checkResourceTicketWindow(ticket, now, skewSeconds = RESOURCE_TICKET_CLOCK_SKEW_SECONDS) {
+    checkTicketWindow(ticketFields(ticket), BigInt(unixSeconds(now)), BigInt(skewSeconds));
+}
+const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
+/**
+ * Checks a record against the trusted root keys (compressed secp256k1 public keys
+ * from trusted configuration) and throws a ResourceTicketError naming the failed
+ * check. Fail closed, in this order: non-empty trust set, schema, ticket id,
+ * signature present, signer in the trust set, expiry present, lifetime cap, root
+ * epoch at or above `minEpoch`, not expired, not issued in the future, and the
+ * envelope signature over exactly the canonical bytes of this ticket.
+ *
+ * Like the Go verifier it does not check single use, the requested resource, action
+ * or audience, or the connection binding: those fields are signed here and compared
+ * with the live request by the caller.
+ *
+ * A ticket whose fields have the wrong JSON type or an inexact integer throws a
+ * plain Error (Go fails to decode such a record before any ticket check runs).
+ */
+export async function verifyResourceTicket(record, trustedRoots, chainId, minEpoch, now) {
+    if (!trustedRoots || trustedRoots.length === 0)
+        throw new ResourceTicketError('ticket_no_trust_root');
+    if (record === null || typeof record !== 'object')
+        throw new Error('signing: resource ticket record is not an object');
+    const f = ticketFields(record.ticket);
+    if (f.schema !== RESOURCE_TICKET_SCHEMA)
+        throw new ResourceTicketError('ticket_schema');
+    if (f.ticketId === '')
+        throw new ResourceTicketError('ticket_id');
+    const signed = record.signed;
+    if (!signed || !signed.signature || !signed.envelope)
+        throw new ResourceTicketError('ticket_unsigned');
+    let publicKey;
+    try {
+        publicKey = fromBase64(String(signed.public_key ?? ''));
+    }
+    catch {
+        publicKey = undefined;
+    }
+    const signer = publicKey;
+    if (!signer || !trustedRoots.some((root) => root.length > 0 && sameBytes(root, signer))) {
+        throw new ResourceTicketError('ticket_wrong_signer');
+    }
+    if (f.expiresAt === 0n)
+        throw new ResourceTicketError('ticket_no_expiry');
+    if (f.expiresAt <= f.issuedAt)
+        throw new ResourceTicketError('ticket_expired');
+    if (f.expiresAt - f.issuedAt > BigInt(MAX_RESOURCE_TICKET_LIFETIME_SECONDS))
+        throw new ResourceTicketError('ticket_lifetime');
+    if (f.rootEpoch < big(minEpoch))
+        throw new ResourceTicketError('ticket_epoch');
+    checkTicketWindow(f, BigInt(unixSeconds(now)), BigInt(RESOURCE_TICKET_CLOCK_SKEW_SECONDS));
+    try {
+        await verifyMessagePayload(signed, CHAIN_DOMAIN, PURPOSE_RESOURCE_TICKET, chainId, canonicalTicketFields(f), now);
+    }
+    catch (error) {
+        // An uninitialised core is a host set-up fault, not a verdict on the ticket.
+        if (error instanceof LocalCoreNotInitializedError)
+            throw error;
+        throw new ResourceTicketError('ticket_bad_signature', error instanceof Error ? error.message : String(error));
+    }
+}
+/** verifyResourceTicket as a verdict: a refusal is returned with its stable code
+ * instead of thrown. Malformed input and an uninitialised core still throw. */
+export async function verifyResourceTicketDetail(record, trustedRoots, chainId, minEpoch, now) {
+    try {
+        await verifyResourceTicket(record, trustedRoots, chainId, minEpoch, now);
+        return { valid: true };
+    }
+    catch (error) {
+        if (error instanceof ResourceTicketError)
+            return { valid: false, code: error.code, message: error.message };
+        throw error;
+    }
 }
 // ---- Root tx-chain registry record signing (CRITICAL: unauthenticated POST /register) ----
 const wireRegistryRecord = (r) => ({

@@ -24,9 +24,26 @@ pub const DECISION: &str = "decision";
 pub const ERROR: &str = "error";
 pub const VALIDATION_RESULT: &str = "validation_result";
 pub const ERROR_STAGED: &str = "error_staged";
+pub const REPRODUCER_TRACE: &str = "reproducer_trace";
+pub const FAILING_TEST_DELTA: &str = "failing_test_delta";
+pub const LEASE_ISSUED: &str = "lease_issued";
+pub const LEASE_EXTENDED: &str = "lease_extended";
+pub const LEASE_EXPIRED: &str = "lease_expired";
+pub const LEASE_RELEASED: &str = "lease_released";
 
 /// Every event kind the evidence bundle names.
-pub const KINDS: [&str; 4] = [DECISION, ERROR, VALIDATION_RESULT, ERROR_STAGED];
+pub const KINDS: [&str; 10] = [
+    DECISION,
+    ERROR,
+    VALIDATION_RESULT,
+    ERROR_STAGED,
+    REPRODUCER_TRACE,
+    FAILING_TEST_DELTA,
+    LEASE_ISSUED,
+    LEASE_EXTENDED,
+    LEASE_EXPIRED,
+    LEASE_RELEASED,
+];
 
 /// A sealed ErrorTestSuite holds exactly this many brackets (plan D5).
 pub const SUITE_SIZE: usize = 8;
@@ -96,6 +113,47 @@ pub struct ValidationResult {
     pub verdict: Verdict,
 }
 
+/// A sandbox replay captured by the Proctor's `run_reproducer` action (DVE_Connection.md §4, B3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReproducerTrace {
+    pub error_node_id: String,
+    pub run_id: String,
+    pub agent_id: String,
+    pub sandbox: Sandbox,
+    pub replay_steps: Vec<ReplayStep>,
+    pub captured_at: String,
+}
+
+/// One recorded step of a reproducer replay.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplayStep {
+    pub index: u32,
+    pub action: String,
+    pub input_hash: String,
+    pub output_hash: String,
+}
+
+/// The bracket/regression delta attached on failure feedback (DVE_Connection.md D6 step 5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FailingTestDelta {
+    pub error_node_id: String,
+    pub nrv_id: String,
+    pub before: Bracket,
+    pub after: Bracket,
+}
+
+/// One bracket's before/after outcome in a `failing_test_delta`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bracket {
+    pub bracket_id: String,
+    pub passed: bool,
+    pub exec_hash: String,
+}
+
 /// Whether `kind` is one of the evidence bundle's named kinds.
 pub fn is_known(kind: &str) -> bool {
     KINDS.contains(&kind)
@@ -103,7 +161,7 @@ pub fn is_known(kind: &str) -> bool {
 
 /// Whether `kind` has a typed payload (and so a canonical form).
 pub fn is_typed(kind: &str) -> bool {
-    matches!(kind, VALIDATION_RESULT | ERROR_STAGED)
+    matches!(kind, VALIDATION_RESULT | ERROR_STAGED | REPRODUCER_TRACE | FAILING_TEST_DELTA)
 }
 
 /// Checks a payload of `kind`, in any key order. Untyped kinds pass. A kind the
@@ -132,6 +190,16 @@ pub fn canonical_payload(kind: &str, payload: &Value) -> Result<Option<Value>, S
             let staged: ErrorStaged = typed(payload)?;
             check_error_staged(&staged)?;
             to_value(&staged)?
+        }
+        REPRODUCER_TRACE => {
+            let trace: ReproducerTrace = typed(payload)?;
+            check_reproducer_trace(&trace)?;
+            to_value(&trace)?
+        }
+        FAILING_TEST_DELTA => {
+            let delta: FailingTestDelta = typed(payload)?;
+            check_failing_test_delta(&delta)?;
+            to_value(&delta)?
         }
         _ => return Ok(None),
     };
@@ -260,6 +328,34 @@ fn check_error_staged(staged: &ErrorStaged) -> Result<(), String> {
         (None, Stage::Promoted) => return Err("a promoted stage requires error_node_id".to_owned()),
         (None, _) => {}
     }
+    Ok(())
+}
+
+fn check_reproducer_trace(trace: &ReproducerTrace) -> Result<(), String> {
+    non_empty("error_node_id", &trace.error_node_id)?;
+    non_empty("run_id", &trace.run_id)?;
+    non_empty("agent_id", &trace.agent_id)?;
+    if trace.replay_steps.is_empty() {
+        return Err("replay_steps must hold at least one step".to_owned());
+    }
+    non_empty("sandbox runtime", &trace.sandbox.runtime)?;
+    non_empty("sandbox security_level", &trace.sandbox.security_level)?;
+    for step in &trace.replay_steps {
+        non_empty("replay_steps action", &step.action)?;
+        non_empty("replay_steps input_hash", &step.input_hash)?;
+        non_empty("replay_steps output_hash", &step.output_hash)?;
+    }
+    non_empty("captured_at", &trace.captured_at)?;
+    Ok(())
+}
+
+fn check_failing_test_delta(delta: &FailingTestDelta) -> Result<(), String> {
+    non_empty("error_node_id", &delta.error_node_id)?;
+    non_empty("nrv_id", &delta.nrv_id)?;
+    non_empty("before bracket_id", &delta.before.bracket_id)?;
+    non_empty("before exec_hash", &delta.before.exec_hash)?;
+    non_empty("after bracket_id", &delta.after.bracket_id)?;
+    non_empty("after exec_hash", &delta.after.exec_hash)?;
     Ok(())
 }
 
@@ -407,9 +503,103 @@ mod tests {
     }
 
     #[test]
-    fn is_known_names_exactly_the_four_kinds() {
+    fn is_known_names_exactly_the_ten_kinds() {
+        assert_eq!(KINDS.len(), 10);
         for kind in KINDS {
             assert!(is_known(kind));
         }
+    }
+
+    fn valid_reproducer_trace() -> Value {
+        json!({
+            "error_node_id": "en-1",
+            "run_id": "run-1",
+            "agent_id": "agent-1",
+            "sandbox": {"runtime": "docker", "security_level": "standard", "attested": false},
+            "replay_steps": [
+                {"index": 0, "action": "read_artifact", "input_hash": "sha256:in0", "output_hash": "sha256:out0"},
+                {"index": 1, "action": "run_reproducer", "input_hash": "sha256:in1", "output_hash": "sha256:out1"}
+            ],
+            "captured_at": "2026-11-17T10:00:00Z"
+        })
+    }
+
+    fn valid_failing_test_delta() -> Value {
+        json!({
+            "error_node_id": "en-1",
+            "nrv_id": "nrv-0",
+            "before": {"bracket_id": "br-0", "passed": true, "exec_hash": "sha256:bb"},
+            "after": {"bracket_id": "br-0", "passed": false, "exec_hash": "sha256:aa"}
+        })
+    }
+
+    #[test]
+    fn reproducer_trace_round_trips_canonical_form() {
+        let canonical = canonical_payload(REPRODUCER_TRACE, &valid_reproducer_trace()).unwrap().unwrap();
+        let permuted = json!({
+            "captured_at": "2026-11-17T10:00:00Z",
+            "run_id": "run-1",
+            "agent_id": "agent-1",
+            "sandbox": {"security_level": "standard", "runtime": "docker", "attested": false},
+            "error_node_id": "en-1",
+            "replay_steps": [
+                {"index": 0, "action": "read_artifact", "output_hash": "sha256:out0", "input_hash": "sha256:in0"},
+                {"index": 1, "action": "run_reproducer", "output_hash": "sha256:out1", "input_hash": "sha256:in1"}
+            ]
+        });
+        let permuted_canonical = canonical_payload(REPRODUCER_TRACE, &permuted).unwrap().unwrap();
+        assert_eq!(to_text(&canonical), to_text(&permuted_canonical));
+    }
+
+    #[test]
+    fn failing_test_delta_round_trips_canonical_form() {
+        let canonical = canonical_payload(FAILING_TEST_DELTA, &valid_failing_test_delta()).unwrap().unwrap();
+        let permuted = json!({
+            "nrv_id": "nrv-0",
+            "error_node_id": "en-1",
+            "after": {"exec_hash": "sha256:aa", "bracket_id": "br-0", "passed": false},
+            "before": {"exec_hash": "sha256:bb", "bracket_id": "br-0", "passed": true}
+        });
+        let permuted_canonical = canonical_payload(FAILING_TEST_DELTA, &permuted).unwrap().unwrap();
+        assert_eq!(to_text(&canonical), to_text(&permuted_canonical));
+    }
+
+    #[test]
+    fn reproducer_trace_refuses_unknown_fields() {
+        let mut payload = valid_reproducer_trace();
+        payload["extra"] = json!(1);
+        assert!(check_event(REPRODUCER_TRACE, Some(&payload)).is_err());
+    }
+
+    #[test]
+    fn failing_test_delta_refuses_unknown_fields() {
+        let mut payload = valid_failing_test_delta();
+        payload["extra"] = json!(1);
+        assert!(check_event(FAILING_TEST_DELTA, Some(&payload)).is_err());
+    }
+
+    #[test]
+    fn reproducer_trace_requires_non_empty_steps() {
+        let mut payload = valid_reproducer_trace();
+        payload["replay_steps"] = json!([]);
+        assert!(check_event(REPRODUCER_TRACE, Some(&payload)).unwrap_err().contains("replay_steps"));
+    }
+
+    #[test]
+    fn failing_test_delta_requires_before_and_after() {
+        let mut missing_after = valid_failing_test_delta();
+        missing_after.as_object_mut().unwrap().remove("after");
+        assert!(check_event(FAILING_TEST_DELTA, Some(&missing_after)).is_err());
+        let mut missing_before = valid_failing_test_delta();
+        missing_before.as_object_mut().unwrap().remove("before");
+        assert!(check_event(FAILING_TEST_DELTA, Some(&missing_before)).is_err());
+    }
+
+    #[test]
+    fn new_kinds_are_typed() {
+        assert!(is_typed(REPRODUCER_TRACE));
+        assert!(is_typed(FAILING_TEST_DELTA));
+        assert!(check_event(REPRODUCER_TRACE, Some(&valid_reproducer_trace())).is_ok());
+        assert!(check_event(FAILING_TEST_DELTA, Some(&valid_failing_test_delta())).is_ok());
     }
 }

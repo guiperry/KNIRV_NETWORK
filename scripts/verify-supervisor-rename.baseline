@@ -1,0 +1,3 @@
+# verify-supervisor-rename.baseline: code-hit count per file (path<TAB>count).
+# Not generated yet. Written by: verify-supervisor-rename.sh --write-baseline (apply/gate step,
+# after the owner allow-list). Until then the gate runs report-only and cannot enforce.

@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -131,44 +130,17 @@ func (koc *KNIRVORACLEClient) VerifySkillNode(skillNode *SkillNode) (bool, error
 	return true, nil
 }
 
-// skillCanonicalizationBurnCostNRN returns the flat NRN cost burned to
-// canonicalize a skill on KNIRVORACLE, mirroring KNIRVCHAIN's
-// eventBundleMintCostNRN() pattern (env override + fixed default) — there
-// is no existing per-skill pricing model to inherit from otherwise.
-func skillCanonicalizationBurnCostNRN() uint64 {
-	if raw := strings.TrimSpace(os.Getenv("KNIRV_SKILL_BURN_COST_NRN")); raw != "" {
-		if cost, err := strconv.ParseUint(raw, 10, 64); err == nil {
-			return cost
-		}
-	}
-	return 50
-}
-
-// BurnNRNForSkill burns skillCanonicalizationBurnCostNRN() NRN from
-// skillNode.Creator as the cost of canonicalizing the skill.
-func (koc *KNIRVORACLEClient) BurnNRNForSkill(skillNode *SkillNode) error {
-	if skillNode == nil {
-		return errors.New("skill node is required")
-	}
-	creator := strings.TrimSpace(skillNode.Creator)
-	if creator == "" {
-		return errors.New("skill node creator is required to burn NRN for it")
-	}
-	request := struct {
-		From    string `json:"from"`
-		SkillID string `json:"skill_id"`
-		Amount  string `json:"amount"`
-	}{
-		From:    creator,
-		SkillID: skillNode.ID,
-		Amount:  fmt.Sprintf("%d", skillCanonicalizationBurnCostNRN()),
-	}
-	if err := callOracleSkillEndpoint("/oracle/v3/skills/burn", request, nil); err != nil {
-		return fmt.Errorf("burn NRN for skill on KNIRVORACLE: %w", err)
-	}
-	return nil
-}
-
+// BurnNRNForSkill (and its cost helper skillCanonicalizationBurnCostNRN) used to
+// POST an UNSIGNED burn to KNIRVORACLE's /oracle/v3/skills/burn as part of
+// SkillMintingProtocol.MintSkillFromCluster. That path is retired (owner decision
+// Q380): KNIRVORACLE now requires the burn to carry a payer-signed SignedMessage
+// (canonical KNIRV signing, domain "knirv.oracle" / purpose "oracle-burn", reason
+// "skill-invocation:<skill_id>"), and KNIRVGRAPH's DRQ pipeline is an unattended
+// background process that holds only the shared KNIRV_INTERNAL_AUTH_TOKEN service
+// key — never the payer's (creator's) signing key — so it cannot sign. The signed
+// burn is to be performed by the Broker instead. See reports for the owner decisions
+// the Broker must make (payer key source, bound chainID, nonce sourcing).
+//
 // GrantOwnershipRights registers rights as a durable record on KNIRVORACLE.
 func (koc *KNIRVORACLEClient) GrantOwnershipRights(rights SkillOwnershipRights) error {
 	if strings.TrimSpace(rights.SkillID) == "" || strings.TrimSpace(rights.AgentID) == "" {

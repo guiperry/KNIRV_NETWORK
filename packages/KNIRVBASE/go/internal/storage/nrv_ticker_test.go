@@ -41,7 +41,7 @@ func TestFrameTicker_AppendAndFlush(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	time.Sleep(100 * time.Millisecond)
+	require.NoError(t, ticker.Flush())
 
 	if len(writer.registry.Frames) == 0 {
 		t.Error("expected at least one frame after ticker flush")
@@ -77,7 +77,7 @@ func TestFrameTicker_IBracketFrequency(t *testing.T) {
 		_ = ticker.AppendBracket(context.Background(), b, thermo)
 	}
 
-	time.Sleep(150 * time.Millisecond)
+	require.NoError(t, ticker.Flush())
 
 	if len(writer.registry.Frames) == 0 {
 		t.Fatal("expected at least one frame")
@@ -122,7 +122,7 @@ func TestFrameTicker_DriftSpike(t *testing.T) {
 	}
 	_ = ticker.AppendBracket(context.Background(), b1, nrv.ThermoAtmosphere{AvgTempC: 70, PeakVoltV: 1.2, ClockMHz: 500})
 
-	time.Sleep(150 * time.Millisecond)
+	require.NoError(t, ticker.Flush())
 
 	proj2 := [32]byte{}
 	for i := 0; i < 8; i++ {
@@ -139,7 +139,7 @@ func TestFrameTicker_DriftSpike(t *testing.T) {
 	}
 	_ = ticker.AppendBracket(context.Background(), b2, nrv.ThermoAtmosphere{AvgTempC: 75, PeakVoltV: 1.3, ClockMHz: 550})
 
-	time.Sleep(150 * time.Millisecond)
+	require.NoError(t, ticker.Flush())
 
 	require.Greater(t, euclideanDrift(proj2, proj1), driftThreshold)
 
@@ -173,7 +173,7 @@ func TestFrameTicker_SetLinguistic(t *testing.T) {
 	}
 	_ = ticker.AppendBracket(context.Background(), b, nrv.ThermoAtmosphere{AvgTempC: 70, PeakVoltV: 1.2, ClockMHz: 500})
 
-	time.Sleep(150 * time.Millisecond)
+	require.NoError(t, ticker.Flush())
 
 	if len(writer.registry.Frames) == 0 {
 		t.Fatal("expected at least one frame")
@@ -197,7 +197,7 @@ func TestFrameTicker_EmptyFlush(t *testing.T) {
 	ticker := NewFrameTicker(writer, 50*time.Millisecond)
 	defer ticker.Stop()
 
-	time.Sleep(100 * time.Millisecond)
+	require.NoError(t, ticker.Flush())
 
 	assert.Equal(t, initialCount, writer.registry.FrameCount)
 }
@@ -258,10 +258,7 @@ func TestFrameTicker_MemoryZone(t *testing.T) {
 		require.NoError(t, ticker.AppendBracket(context.Background(), b, nrv.ThermoAtmosphere{AvgTempC: 70, PeakVoltV: 1.2, ClockMHz: 500}))
 	}
 
-	time.Sleep(120 * time.Millisecond)
-	if err := ticker.LastFlushError(); err != nil {
-		t.Fatalf("flush: %v", err)
-	}
+	require.NoError(t, ticker.Flush())
 
 	frame := writer.registry.Frames[0]
 	off := frame.Brackets.Offset

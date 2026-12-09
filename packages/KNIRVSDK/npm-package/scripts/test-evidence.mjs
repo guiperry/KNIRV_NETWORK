@@ -31,3 +31,35 @@ for (const c of fixture.public_key) {
   checked++;
 }
 console.log(`evidence ed25519 vectors: ${checked} cases`);
+
+// Q443 (t21): evidence-kind set parity across languages. The Rust core owns the
+// kind set (O-DVE-15); this asserts the shared vector's vocabulary stays in parity
+// with kinds.rs so the three languages agree on the evidence event kinds.
+{
+  const CANONICAL_EVENT_KINDS = [
+    "decision",
+    "error",
+    "validation_result",
+    "error_staged",
+    "reproducer_trace",
+    "failing_test_delta",
+    "lease_issued",
+    "lease_extended",
+    "lease_expired",
+    "lease_released",
+  ];
+  const want = new Set(CANONICAL_EVENT_KINDS);
+  const vector = JSON.parse(
+    await readFile(new URL("../../testvectors/evidence/event_kinds_v1.json", import.meta.url), "utf8"),
+  );
+  const seen = new Set();
+  for (const e of vector.events) {
+    if (!want.has(e.type)) throw new Error(`shared vector references unknown event kind ${e.type}`);
+    seen.add(e.type);
+  }
+  for (const k of ["reproducer_trace", "failing_test_delta"]) {
+    if (!seen.has(k)) throw new Error(`shared vector does not exercise new kind ${k}`);
+  }
+  console.log(`evidence kinds parity: ${seen.size} kinds exercised, set size ${CANONICAL_EVENT_KINDS.length}`);
+}
+

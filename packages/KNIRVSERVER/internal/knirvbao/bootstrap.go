@@ -162,6 +162,14 @@ func loadRecoveryToken(configDir, root string) (string, error) {
 	return "", errors.New("recovery env has no root token")
 }
 
+// LoadRecoveryToken returns the locally persisted OpenBao recovery/admin token
+// after applying the same ownership and mode checks used for bootstrap recovery.
+// It is for the launcher only; callers must keep the value in memory and never
+// pass it to child processes.
+func LoadRecoveryToken(configDir string) (string, error) {
+	return loadRecoveryToken(configDir, "")
+}
+
 func pollChild(ctx context.Context, c *child, probe func() bool) error {
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()

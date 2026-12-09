@@ -196,6 +196,10 @@ type OracleConfig struct {
 	PaymentUSDPerToken      float64 `json:"payment_usd_per_token"`
 	PaymentETHPerToken      float64 `json:"payment_eth_per_token"`
 
+	// StarterAllowanceBaseUnits is the developer starter allowance (P-14) in base
+	// units. Nil means not configured: GrantStarterAllowance then fails closed.
+	StarterAllowanceBaseUnits *big.Int `json:"starter_allowance_base_units,omitempty"`
+
 	// Subscription-plan checkout (KNIRV.COM Pro plan). See payment.Config for
 	// how these are used — this is a distinct flow from the fiat->NRN
 	// disbursement fields above.
@@ -1152,6 +1156,17 @@ func (o *Oracle) GetPaymentProcessor() *payment.Processor {
 // head commits to.
 func (o *Oracle) StateRoot() string { return o.stateRoot }
 
+// RootSigner returns the root-owner signing handle the host supplied (the
+// replication signer). It is read-only and active mode only: it returns nil on
+// a standby node (fail closed), when no replication source exists, or on a nil
+// Oracle. It exposes no key material and does not change any Oracle state.
+func (o *Oracle) RootSigner() knirvsigning.RemoteSigner {
+	if o == nil || o.Mode() != ModeActive || o.replication == nil {
+		return nil
+	}
+	return o.replication.signer
+}
+
 // Mode is the activation mode this Oracle is running in. Empty configuration
 // means active, which is the historical behaviour.
 func (o *Oracle) Mode() string {
@@ -1267,6 +1282,16 @@ func (o *Oracle) hydrateLedgerState(state *ledger.State) error {
 		balances[address] = amount
 	}
 	if err := o.nrnToken.Hydrate(state.ChainID, state.Owner, total, balances, state.Nonces, state.Registered, state.Bonds); err != nil {
+		return err
+	}
+	// Hydrate resets the spend holds; restore them so a restarted Oracle can still
+	// capture against and close them (EndRental closes a rental's spend hold).
+	if err := o.nrnToken.HydrateSpendHolds(state.SpendHolds); err != nil {
+		return err
+	}
+	// Restore which developers already hold a starter allowance (P-14), so a
+	// restarted or promoted Oracle never seeds the same developer twice.
+	if err := o.nrnToken.HydrateStarterAllowances(state.Starters); err != nil {
 		return err
 	}
 	return o.governanceSystem.Hydrate(state.Governance)
@@ -1479,6 +1504,11 @@ func initializeNRNToken(config *OracleConfig, logger *zap.Logger) (*token.NRN, e
 	}
 	if err := nrnToken.SetChainID(config.ChainID); err != nil {
 		return nil, err
+	}
+	if config.StarterAllowanceBaseUnits != nil {
+		if err := nrnToken.SetStarterAllowance(config.StarterAllowanceBaseUnits); err != nil {
+			return nil, err
+		}
 	}
 	// Initialize the trusted root tx-chain registry id from the owner's public key
 	// before the token serves requests. This is an immutable genesis constant

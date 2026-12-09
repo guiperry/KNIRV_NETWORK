@@ -68,7 +68,7 @@ export const arenaStore = {
   },
 
   // Trained cortex models.
-  getAllCortexModels(): Promise<Record<string, unknown>[]> {
+  getAllArenaModels(): Promise<Record<string, unknown>[]> {
     return Promise.resolve(listCollection<Record<string, unknown>>('cortexModels'));
   },
 

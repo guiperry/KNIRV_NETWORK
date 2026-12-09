@@ -18,11 +18,17 @@ import (
 type ResolvedInput struct {
 	Path    string
 	BatchID string
+	// Deduped reports that the batch manifest declares this artifact is already
+	// sequence-level de-duplicated (TG0-G3). Downstream phases (e.g. the G4
+	// cursor) can read it; loading still applies DedupSequences, which is
+	// idempotent, so a de-duplicated artifact dedups to itself.
+	Deduped bool
 }
 
 // ResolveFramesInput resolves an encoder batch manifest and verifies the JSON
 // artifact before it is consumed. It never follows manifest paths outside the
-// frames/batches directory.
+// frames/batches directory. The resolved artifact is the input to sequence-level
+// de-duplication (TG0-G3, see dedup.go).
 func ResolveFramesInput(path string) (ResolvedInput, error) {
 	manifestPath := path
 	if filepath.Base(path) == "training_frames.json" {
@@ -39,10 +45,11 @@ func ResolveFramesInput(path string) (ResolvedInput, error) {
 		return ResolvedInput{}, fmt.Errorf("read batch manifest: %w", err)
 	}
 	var manifest struct {
-		Version   int               `json:"version"`
-		BatchID   string            `json:"batch_id"`
-		Artifacts map[string]string `json:"artifacts"`
-		SHA256    map[string]string `json:"sha256"`
+		Version       int               `json:"version"`
+		BatchID       string            `json:"batch_id"`
+		Artifacts     map[string]string `json:"artifacts"`
+		SHA256        map[string]string `json:"sha256"`
+		SequenceDedup bool              `json:"sequence_dedup"`
 	}
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		return ResolvedInput{}, fmt.Errorf("decode batch manifest: %w", err)
@@ -62,7 +69,14 @@ func ResolveFramesInput(path string) (ResolvedInput, error) {
 			return ResolvedInput{}, fmt.Errorf("batch artifact hash mismatch for %s", artifact)
 		}
 	}
-	return ResolvedInput{Path: artifact, BatchID: manifest.BatchID}, nil
+	return ResolvedInput{Path: artifact, BatchID: manifest.BatchID, Deduped: manifest.SequenceDedup}, nil
+}
+
+// LoadSequences returns the sequence-level de-duplicated view of this resolved
+// frames artifact (TG0-G3). Prefix frames sharing a (source_file, chunk_id) key
+// are rebuilt into one whole sequence that is trained once. See dedup.go.
+func (r ResolvedInput) LoadSequences() ([]Sequence, DedupStats, error) {
+	return loadDedupedAt(r.Path)
 }
 
 // StreamStats reports frame counts observed while streaming a JSON array.

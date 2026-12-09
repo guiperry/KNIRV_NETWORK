@@ -26,6 +26,17 @@ type TunnelManager struct {
 	pendingRelaysMu sync.Mutex
 	pendingRelays   map[string]chan net.Conn
 
+	// ticketVerifier authenticates the single-use gateway challenge tickets
+	// external clients must present on the public relay port (Q382/Q384). It is
+	// nil until SetTicketVerifier is called; a nil verifier makes the relay
+	// fail closed (no unauthenticated relay is admitted).
+	ticketVerifier TicketVerifier
+
+	// usedTickets records the nonces of consumed gateway challenge tickets so
+	// each ticket is accepted exactly once (single-use). Guarded by usedTicketsMu.
+	usedTicketsMu sync.Mutex
+	usedTickets   map[string]time.Time
+
 	mu     sync.RWMutex
 	logger *zap.Logger
 }
@@ -35,8 +46,64 @@ func NewTunnelManager(logger *zap.Logger) *TunnelManager {
 	return &TunnelManager{
 		activeControlSockets: make(map[string]net.Conn),
 		pendingRelays:        make(map[string]chan net.Conn),
+		usedTickets:          make(map[string]time.Time),
 		logger:               logger,
 	}
+}
+
+// SetTicketVerifier installs the verifier used to authenticate gateway
+// challenge tickets presented by external relay clients. Passing nil (the
+// default) makes handleConnection fail closed — see relay.go and Q382/Q384.
+func (tm *TunnelManager) SetTicketVerifier(v TicketVerifier) {
+	tm.mu.Lock()
+	tm.ticketVerifier = v
+	tm.mu.Unlock()
+}
+
+// getTicketVerifier returns the installed ticket verifier (may be nil).
+func (tm *TunnelManager) getTicketVerifier() TicketVerifier {
+	tm.mu.RLock()
+	defer tm.mu.RUnlock()
+	return tm.ticketVerifier
+}
+
+// VerifyAndConsumeTicket checks a gateway challenge ticket: that it carries a
+// signature valid against a trusted root/promoted-bootnode key, that it is
+// unexpired and not issued from the far future, and that its nonce has not been
+// used before. On success the nonce is recorded so the ticket cannot be replayed
+// (single-use). The ticket's TargetPeerID is intentionally not bound to the
+// relay's target here — replay protection, not target pinning, is the goal.
+func (tm *TunnelManager) VerifyAndConsumeTicket(t *GatewayChallengeTicket) error {
+	if t == nil {
+		return fmt.Errorf("nil ticket")
+	}
+	v := tm.getTicketVerifier()
+	if v == nil {
+		return fmt.Errorf("no ticket verifier configured")
+	}
+	now := time.Now()
+	if t.Nonce == "" {
+		return fmt.Errorf("ticket missing nonce")
+	}
+	if t.ExpiresAt < now.Unix() {
+		return fmt.Errorf("ticket expired")
+	}
+	if t.IssuedAt > now.Add(v.MaxTicketAge()).Unix() {
+		return fmt.Errorf("ticket issued too far in the future")
+	}
+	if t.IssuedAt < now.Add(-v.MaxTicketAge()).Unix() {
+		return fmt.Errorf("ticket too old")
+	}
+	if !t.VerifySignature(v.TrustedKeys()) {
+		return fmt.Errorf("ticket signature invalid")
+	}
+	tm.usedTicketsMu.Lock()
+	defer tm.usedTicketsMu.Unlock()
+	if _, seen := tm.usedTickets[t.Nonce]; seen {
+		return fmt.Errorf("ticket reused")
+	}
+	tm.usedTickets[t.Nonce] = now
+	return nil
 }
 
 // AddControlSocket adds a control socket for a dev ID

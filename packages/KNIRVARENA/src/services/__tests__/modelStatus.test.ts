@@ -33,7 +33,8 @@ describe('model status (SDK module, run in the Rust core)', () => {
     it('sends the bearer token and the limit', async () => {
       const fetchMock = jest.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve(cases.ready_all.status) });
       const s = await fetchModelStatus('tok', 4, fetchMock as unknown as typeof fetch);
-      expect(s.daemon).toHaveLength(3);
+      expect(s.daemon).toHaveLength(4);
+      expect(s.daemon.map(m => m.name).sort()).toEqual(['hands', 'hasher', 'head', 'heart']);
       expect(fetchMock).toHaveBeenCalledWith('https://srv.test/api/models/status?limit=4', { headers: { Authorization: 'Bearer tok' } });
     });
 

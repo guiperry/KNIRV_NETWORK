@@ -147,3 +147,15 @@ proto:
 .PHONY: proto-check
 proto-check:
 	../../scripts/proto-check.sh "$(CURDIR)" KNIRVGRAPH/internal/protocol/proto
+
+# Embedded binary for //go:embed bin/knirvgraph (embedded.go). Mirrors the KNIRVSERVER
+# graph-build step (packages/KNIRVSERVER/Makefile:543-551): go build, then gzip in place.
+# embedded.go decompresses this file, so it must be gzip. Run BEFORE go build/vet/test.
+EMBED_BIN := bin/knirvgraph
+.PHONY: embed-build
+embed-build:
+	@mkdir -p bin
+	@rm -f $(EMBED_BIN)
+	go build -ldflags "-s -w" -o $(EMBED_BIN) ./cmd/node
+	@rm -f $(EMBED_BIN).tmp
+	gzip -cf $(EMBED_BIN) > $(EMBED_BIN).tmp && mv $(EMBED_BIN).tmp $(EMBED_BIN)

@@ -15,7 +15,7 @@ jest.mock('../../../src/storage/arenaStore', () => ({
     initialize: jest.fn(),
     getPersonalGraph: jest.fn(),
     savePersonalGraph: jest.fn(),
-    getAllCortexModels: jest.fn(),
+    getAllArenaModels: jest.fn(),
     saveCortexModel: jest.fn(),
     listAgents: jest.fn(),
     getAgent: jest.fn(),

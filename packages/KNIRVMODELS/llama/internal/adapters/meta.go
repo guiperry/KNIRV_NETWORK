@@ -25,6 +25,7 @@ type Info struct {
 	BaseSHA256   string // knirv.base_sha256 (written by ULoRA)
 	BundleHash   string // knirv.bundle_content_hash
 	Skill        string // knirv.skill_name
+	CortexID     string // knirv.cortex_id (optional; the Cortex that owns the adapter)
 }
 
 // ReadInfo reads GGUF metadata only (no tensors). It is deliberately small and
@@ -71,6 +72,7 @@ func ReadInfo(path string) (Info, error) {
 	info := Info{
 		Type: s("general.type"), AdapterType: s("adapter.type"), Architecture: s("general.architecture"),
 		BaseSHA256: s("knirv.base_sha256"), BundleHash: s("knirv.bundle_content_hash"), Skill: s("knirv.skill_name"),
+		CortexID: s("knirv.cortex_id"),
 	}
 	switch a := kv["adapter.lora.alpha"].(type) {
 	case float32:

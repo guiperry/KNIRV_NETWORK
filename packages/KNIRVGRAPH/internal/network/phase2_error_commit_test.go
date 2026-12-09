@@ -23,9 +23,8 @@ func postCommit(t *testing.T, h http.Handler, commit map[string]interface{}) *ht
 // With a verifier installed, a commit naming a signer it cannot sign for is
 // refused, and a correctly signed commit is accepted.
 func TestPhase2M3CommitSignatureVerifiedWhenVerifierInstalled(t *testing.T) {
-	h, sys := visRouter(t)
 	var signed []byte
-	sys.SetVisibilityVerifier(func(signer string, payload []byte, sig string) error {
+	h, sys := visRouterWith(t, func(signer string, payload []byte, sig string) error {
 		signed = append([]byte(nil), payload...)
 		if signer == "cortex-a" && sig == "sig-by-cortex-a" {
 			return nil
@@ -50,8 +49,10 @@ func TestPhase2M3CommitSignatureVerifiedWhenVerifierInstalled(t *testing.T) {
 	}
 }
 
-// Without a verifier, a squatter who pre-creates the owner's node with other
-// content does not capture the owner's later commit.
+// A squatter who presents a commit the verifier cannot check is refused with 401
+// and creates nothing, so the owner's later signed commit is the only node. The
+// old premise (unsigned commits are accepted when no verifier is set) is removed
+// with the fallback (owner decision Q6).
 func TestPhase2M3CommitSquatDoesNotPoisonOwner(t *testing.T) {
 	h, sys := visRouter(t)
 	squat := visCommit(t, "shared failure", "")
@@ -59,14 +60,14 @@ func TestPhase2M3CommitSquatDoesNotPoisonOwner(t *testing.T) {
 	claim := errorNodeCommitClaim{ErrorType: "crash", Description: "shared failure", Context: squat["context"].(map[string]interface{}), Severity: 1}
 	root, _ := errorNodeCommitRoot(claim)
 	squat["error_root"] = root
-	if rec := postCommit(t, h, squat); rec.Code != http.StatusOK {
-		t.Fatalf("squat commit: %d %s", rec.Code, rec.Body.String())
+	squat["signature"] = "squatter-unverifiable"
+	if rec := postCommit(t, h, squat); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("squat commit: %d %s, want 401", rec.Code, rec.Body.String())
 	}
 	if rec := postCommit(t, h, visCommit(t, "shared failure", "")); rec.Code != http.StatusOK {
 		t.Fatalf("owner commit: %d %s", rec.Code, rec.Body.String())
 	}
-	nodes := sys.GetAllErrorNodes()
-	if len(nodes) != 2 {
-		t.Fatalf("nodes = %d, want 2 (owner's commit must not dedup into the squatter's node)", len(nodes))
+	if n := len(sys.GetAllErrorNodes()); n != 1 {
+		t.Fatalf("nodes = %d, want 1 (the refused squat must create nothing)", n)
 	}
 }

@@ -69,7 +69,8 @@ that KNIRVBASE gap is closed (see the F report owner question).
 
 ## Build target
 
-There is no `make build-hands-trainer` target yet: `KNIRVMODELS/Makefile` is protected
-while the owner's uncommitted model changes are in flight. Build with
-`go build ./cmd/hands-trainer` from this directory, or wire it into
-`build-pipeline-all` once the Makefile is free.
+`make build-hands-trainer` (`packages/KNIRVMODELS/Makefile:386-391`) builds
+`pipeline/6_HANDS_TRAINER/bin/hands-trainer`. It is deliberately not part of
+`build-pipeline-all`, and it does not write to the embed dir. `bin/` is ignored by
+`packages/KNIRVMODELS/.gitignore:48`. Manual equivalent: `go build ./cmd/hands-trainer`
+from this directory.

@@ -17,6 +17,11 @@ host: "0.0.0.0"
 serve_frontend: true
 log_level: "info"
 
+# Root registry records are signed by the node-local OpenBao signer.
+secrets:
+  openbao:
+    enabled: true
+
 # Embedded local cognitive-inference model. This is ordinary deployment
 # configuration (not root.key data). Local inference is on by default: Colibri is
 # tried first and llama.cpp serves only if a Colibri attempt fails (`enabled: false`

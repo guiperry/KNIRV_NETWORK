@@ -34,6 +34,10 @@ const (
 	KindSpendHold    = "spend_hold"
 	KindSpendCapture = "spend_capture"
 	KindSpendSettle  = "spend_settle"
+
+	// KindStarterAllowance seeds a developer's one-time starter allowance (pivot
+	// §7, P-14). One record moves the amount and marks the developer as seeded.
+	KindStarterAllowance = "starter_allowance"
 )
 
 // Genesis is written once, when the log is empty.
@@ -182,6 +186,10 @@ type SpendHold struct {
 	ExpiresAtUnix  uint64 `json:"expires_at_unix"`
 	EscrowAddr     string `json:"escrow_addr"`
 	Status         string `json:"status"`
+	// RefundAddr is where the uncaptured remainder goes when the hold closes. It
+	// is empty for an operator-funded hold (the remainder goes to Operator) and
+	// names the starter-allowance account for a hold funded from one (P-14).
+	RefundAddr string `json:"refund_addr,omitempty"`
 }
 
 // SpendCapture records a partial capture of `Cost` from a spend hold after a
@@ -210,4 +218,16 @@ type SpendSettle struct {
 	Spent     string `json:"spent"`
 	Remainder string `json:"remainder"`
 	Status    string `json:"status"`
+}
+
+// StarterAllowance seeds a developer's starter allowance (pivot §7, P-14): Amount
+// moves from Funder to AllowanceAddr, an account derived from the developer's
+// address that no key controls, and Developer is marked as seeded. It is one
+// record so a crash cannot move the funds without the mark, or mark without the
+// funds. A developer is seeded at most once.
+type StarterAllowance struct {
+	Developer     string `json:"developer"`
+	Funder        string `json:"funder"`
+	AllowanceAddr string `json:"allowance_addr"`
+	Amount        string `json:"amount"`
 }

@@ -126,6 +126,10 @@ pub struct ToolCallPayload {
     pub outcome: String,
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SupervisionEpisodePayload {
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -138,6 +142,28 @@ pub struct SupervisionEpisodePayload {
     pub tool_trace: Vec<ToolCallPayload>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub outcome: String,
+    // v1 trust and provenance fields (Q471 opt A). Empty and false values are
+    // skipped, so existing payloads encode as before.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub episode_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repo_family: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub recommended_action: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub next_phase: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub override_action: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub verified: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub human_override: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub abstain: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -191,6 +217,16 @@ impl SupervisionEpisodePayload {
             && self.decision.is_empty()
             && self.tool_trace.is_empty()
             && self.outcome.is_empty()
+            && self.episode_id.is_empty()
+            && self.agent.is_empty()
+            && self.repo_family.is_empty()
+            && self.created_at.is_empty()
+            && self.recommended_action.is_empty()
+            && self.next_phase.is_empty()
+            && self.override_action.is_empty()
+            && !self.verified
+            && !self.human_override
+            && !self.abstain
     }
 }
 
@@ -337,6 +373,7 @@ mod tests {
                 decision: "no-op".into(),
                 tool_trace: vec![ToolCallPayload { tool: "manifest.get".into(), tier: 0, outcome: "execute".into() }],
                 outcome: "ok".into(),
+                ..Default::default()
             }),
             perceptual: Some(PerceptualPayload {
                 image_hashes: vec!["ab".into()],
@@ -546,5 +583,22 @@ mod tests {
                 other => panic!("{name}: unknown expect {other}"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod trust_field_tests {
+    use super::*;
+
+    #[test]
+    fn verified_only_supervision_episode_is_kept() {
+        let p = FramePayload {
+            supervision_episode: Some(SupervisionEpisodePayload {
+                verified: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(p.normalized().supervision_episode.is_some());
     }
 }
