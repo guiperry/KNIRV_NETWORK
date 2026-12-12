@@ -1,0 +1,75 @@
+{
+  "cli_version": "0.5.5",
+  "checkpoint_id": "e2e0f1f52abe",
+  "session_id": "ses_da6d9e753ffepeaLBmBDHIWkKm",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-12T05:58:31.748617474Z",
+  "branch": "main",
+  "checkpoints_count": 2,
+  "files_touched": [
+    ".ua/config.json"
+  ],
+  "agent": "OpenCode",
+  "model": "hy4",
+  "turn_id": "8d524d493ff6",
+  "token_usage": {
+    "input_tokens": 305645,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 6203200,
+    "output_tokens": 19380,
+    "api_call_count": 59
+  },
+  "session_metrics": {
+    "turn_count": 2
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-12T05:58:31.599620067Z",
+    "agent_lines": 0,
+    "agent_removed": 0,
+    "human_added": 557051,
+    "human_modified": 0,
+    "human_removed": 0,
+    "total_committed": 557051,
+    "total_lines_changed": 559014,
+    "agent_percentage": 0,
+    "metric_version": 2
+  },
+  "prompt_attributions": [
+    {
+      "checkpoint_number": 1,
+      "user_lines_added": 162,
+      "user_lines_removed": 0,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".claude/settings.local.json": 96,
+        ".ua/config.json": 3,
+        "packages/KNIRVARENA/.claude/settings.local.json": 16,
+        "packages/KNIRVCHAIN/.claude/settings.local.json": 15,
+        "packages/KNIRVGATEWAY/.claude/settings.local.json": 23,
+        "packages/KNIRVGRAPH/.claude/settings.local.json": 9
+      }
+    },
+    {
+      "checkpoint_number": 2,
+      "user_lines_added": 0,
+      "user_lines_removed": 0,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0
+    },
+    {
+      "checkpoint_number": 3,
+      "user_lines_added": 159,
+      "user_lines_removed": 0,
+      "agent_lines_added": 3,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".claude/settings.local.json": 96,
+        "packages/KNIRVARENA/.claude/settings.local.json": 16,
+        "packages/KNIRVCHAIN/.claude/settings.local.json": 15,
+        "packages/KNIRVGATEWAY/.claude/settings.local.json": 23,
+        "packages/KNIRVGRAPH/.claude/settings.local.json": 9
+      }
+    }
+  ]
+}
