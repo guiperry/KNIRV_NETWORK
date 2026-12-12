@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"knirvmodels/pkg/hashing/schema"
+	"knirvmodels/pkg/hashing/supervision/admission"
 	"knirvmodels/pkg/hashing/supervision/pipeline"
 )
 
@@ -55,6 +55,10 @@ type Config struct {
 	MinGap      time.Duration // minimum time between cycles (default 6h)
 	Force       bool          // ignore MinNew/MinGap
 
+	// Sink receives newly admitted gold records through the outbox (G2). Nil:
+	// records stay pending in feed_outbox.jsonl until a sink is configured.
+	Sink AdmissionSink
+
 	Log func(format string, args ...any)
 }
 
@@ -69,6 +73,9 @@ type State struct {
 	Preset   string    `json:"preset,omitempty"`
 	Metrics  string    `json:"metrics,omitempty"` // path to the trainer's metrics.json
 	Output   string    `json:"output_tail,omitempty"`
+
+	Published    int    `json:"published,omitempty"`     // outbox records the sink accepted this cycle
+	PublishError string `json:"publish_error,omitempty"` // first sink/outbox error; retried next cycle
 }
 
 func (c *Config) defaults() {
@@ -138,8 +145,16 @@ func Run(ctx context.Context, cfg Config) (State, error) {
 
 	gold := filepath.Join(cfg.WorkDir, "gold.jsonl")
 	n, err := materialize(cfg.BronzeDir, gold)
+	// Publish what the ledger admitted (this cycle or earlier). A sink failure does
+	// not fail the cycle: the records stay pending and are retried next cycle.
+	if sent, perr := deliverOutbox(ctx, cfg.WorkDir, cfg.Sink); perr != nil {
+		st.Published, st.PublishError = sent, perr.Error()
+		cfg.Log("[head] feed: %d published, then: %v", sent, perr)
+	} else {
+		st.Published = sent
+	}
 	if err != nil {
-		if errors.Is(err, errNoBronze) || errors.Is(err, errNoVerified) {
+		if errors.Is(err, errNoBronze) || errors.Is(err, errNoVerified) || errors.Is(err, errAllWithdrawn) {
 			st.Episodes = 0
 			return finish(Skipped, err.Error(), nil)
 		}
@@ -219,46 +234,11 @@ var errNoBronze = errors.New("no Bronze events yet")
 // errNoVerified means Bronze exists but no event carries a verified outcome yet.
 var errNoVerified = errors.New("no verified outcomes yet")
 
-// admissible is the M6 verified-outcome gate: only an outcome that was verified,
-// passed its tests, or was confirmed by a human may enter gold.
-func admissible(o schema.OutcomeLabel) bool {
-	return o.Verified || o.TestsPassed || o.HumanOverride
-}
+// errAllWithdrawn means every admitted episode has a withdrawal tombstone.
+var errAllWithdrawn = errors.New("every admitted outcome is withdrawn")
 
-// admissionRecord is one line of gold_admissions.jsonl: an episode admitted to
-// gold, with the outcome flags that admitted it. The file is append-only.
-type admissionRecord struct {
-	EpisodeID     string    `json:"episode_id"`
-	Source        string    `json:"source"`
-	Verified      bool      `json:"verified"`
-	TestsPassed   bool      `json:"tests_passed"`
-	HumanOverride bool      `json:"human_override"`
-	Gate          string    `json:"gate"`
-	AdmittedAt    time.Time `json:"admitted_at"`
-}
-
-const admissionGate = "verified-outcome-v1"
-
-func recordAdmissions(path string, eps []schema.SupervisionEpisode) error {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	enc := json.NewEncoder(f)
-	now := time.Now().UTC()
-	for _, ep := range eps {
-		rec := admissionRecord{
-			EpisodeID: ep.EpisodeID, Source: ep.Provenance.Source,
-			Verified: ep.Outcome.Verified, TestsPassed: ep.Outcome.TestsPassed,
-			HumanOverride: ep.Outcome.HumanOverride, Gate: admissionGate, AdmittedAt: now,
-		}
-		if err := enc.Encode(rec); err != nil {
-			return err
-		}
-	}
-	return f.Sync()
-}
+// admissionGate names the rule that admitted each episode (admission.Gate).
+const admissionGate = admission.Gate
 
 // materialize normalises every Bronze file under dir and writes Gold episodes.
 // It returns the episode count.
@@ -292,11 +272,11 @@ func materialize(dir, goldPath string) (int, error) {
 	if len(clean) == 0 {
 		return 0, errNoBronze
 	}
-	// M6 gate: only verified outcomes are admitted to gold. Unverified events stay
-	// in Bronze and are never materialized.
+	// M6 gate: only outcomes the admission rule accepts reach gold (verified, tests
+	// passed, no human override). The rest stay in Bronze and are never materialized.
 	admitted := make([]pipeline.SilverEvent, 0, len(clean))
 	for _, ev := range clean {
-		if admissible(ev.Outcome) {
+		if admission.Admissible(ev.Outcome) {
 			admitted = append(admitted, ev)
 		}
 	}
@@ -308,12 +288,21 @@ func materialize(dir, goldPath string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	// G2: a withdrawn episode (tombstone, by id or content) leaves gold from the
+	// next cycle on. The ledger itself is never rewritten.
+	workDir := filepath.Dir(goldPath)
+	if eps, err = withoutWithdrawn(workDir, eps); err != nil {
+		return 0, err
+	}
+	if len(eps) == 0 {
+		return 0, errAllWithdrawn
+	}
 	if err := pipeline.WriteJSONL(goldPath, eps); err != nil {
 		return 0, err
 	}
-	// Record each admission next to gold so every gold episode is traceable to the
-	// outcome flags that admitted it.
-	if err := recordAdmissions(filepath.Join(filepath.Dir(goldPath), "gold_admissions.jsonl"), eps); err != nil {
+	// Record each admission in the ledger (once per episode) and queue it in the
+	// feed outbox, so every gold episode is traceable to the flags that admitted it.
+	if err := recordAdmissions(filepath.Join(workDir, LedgerFile), eps); err != nil {
 		return 0, fmt.Errorf("record admissions: %w", err)
 	}
 	return len(eps), nil

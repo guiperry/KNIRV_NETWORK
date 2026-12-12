@@ -218,6 +218,14 @@ message ErrorNode {
   // Where this node was first observed. Optional; absent on older rows and on
   // nodes created without a CLI-reported source. See SourceRef.
   SourceRef source = 27;
+
+  // The skill that fixed the error. resolved_by (10) stays the resolving
+  // agent/model; this is a SEPARATE field, never a reuse of resolved_by. It is an
+  // opaque skill reference (the skill's id), empty until the node is resolved by a
+  // skill. A witness DVE is told this value when the node is Resolved or Validated
+  // (DVE duplicate protocol, rule 4). Added after 27: older rows and older readers
+  // simply have no value (proto3 unknown/absent field).
+  string resolved_by_skill = 28;
 }
 
 // ContextNode is a node attached to an ErrorNode carrying one piece of the

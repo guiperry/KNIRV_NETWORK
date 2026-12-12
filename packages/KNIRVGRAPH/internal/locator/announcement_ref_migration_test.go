@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
 
 	"google.golang.org/protobuf/encoding/protojson"
 )

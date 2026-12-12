@@ -1,13 +1,13 @@
 package network
 
 import (
-	"KNIRVGRAPH/internal/drq"
-	"KNIRVGRAPH/internal/indexing"
-	"KNIRVGRAPH/internal/locator"
-	"KNIRVGRAPH/internal/query"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/drq"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/indexing"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/query"
 	"net/http"
 	"testing"
 

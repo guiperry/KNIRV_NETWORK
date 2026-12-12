@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
 )
 
 var errLookupBoom = errors.New("skill registry unavailable")

@@ -9,7 +9,7 @@ import (
 	"math/big"
 	"time"
 
-	"KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
 )
 
 // ProofOfSolution implements the Proof-of-Solution consensus mechanism for KNIRVGRAPH

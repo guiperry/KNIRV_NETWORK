@@ -1,8 +1,8 @@
 package main
 
 import (
-	"KNIRVGRAPH/internal/locator"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
 	"log"
 	"time"
 )

@@ -37,8 +37,8 @@ func TestBootstrapUsesNarrowRoles(t *testing.T) {
 	if err := api.bootstrap(context.Background(), "test-bootstrap-token", nil); err != nil {
 		t.Fatal(err)
 	}
-	// 3 mounts (GET+POST each) + 6 policies (PUT) + 6 roles (POST) = 18 requests.
-	if len(paths) != 18 || !strings.HasSuffix(paths[len(paths)-1], "/auth/approle/role/oracle-active") {
+	// 3 mounts (GET+POST each) + 7 policies (PUT) + 7 roles (POST) = 20 requests.
+	if len(paths) != 20 || !strings.HasSuffix(paths[len(paths)-1], "/auth/approle/role/oracle-active") {
 		t.Fatalf("unexpected bootstrap request count or final operation: %d %s", len(paths), paths[len(paths)-1])
 	}
 	// OB-R7: the persisted admin token is intentionally NOT revoked here; a later
@@ -259,5 +259,86 @@ func TestAppRoleNegativeActive(t *testing.T) {
 	// Active must still only read validator settings, never write them.
 	if hasCap(caps, `knirv-kv/data/node/validator`, "write") || hasCap(caps, `knirv-kv/data/node/validator`, "update") {
 		t.Fatal("oracle-active must NOT write node/validator")
+	}
+}
+
+// vaultACL is a throwaway in-memory stand-in for the vault's ACL check: it parses a
+// bootstrap policy and answers whether a (path, capability) pair is allowed. Unlisted
+// paths are denied (default deny), as in the real vault. No vault process is started.
+type vaultACL map[string][]string
+
+func (a vaultACL) allows(path, capability string) bool {
+	for _, c := range a[path] {
+		if c == capability {
+			return true
+		}
+	}
+	return false
+}
+
+// TestDVEEvidencePolicyIsSignOnly covers D6a step 3: the dve-evidence role may use the
+// message-signing endpoint of the dve-evidence key and nothing else.
+func TestDVEEvidencePolicyIsSignOnly(t *testing.T) {
+	acl := vaultACL(roleCapabilities(t, RoleDVEEvidence))
+	if len(acl) != 1 {
+		t.Fatalf("dve-evidence must grant exactly one path, got %v", acl)
+	}
+	if !acl.allows("knirv/sign/message/dve-evidence", "update") {
+		t.Fatal("dve-evidence must sign messages with the dve-evidence key")
+	}
+	for _, denied := range []struct{ path, cap string }{
+		{"knirv/sign/direct/dve-evidence", "update"}, // transaction signing stays denied
+		{"knirv/sign/raw/dve-evidence", "update"},
+		{"knirv/keys/dve-evidence", "read"}, // no key metadata read
+		{"knirv/keys/dve-evidence", "list"},
+		{"knirv/keys/dve-evidence", "update"},
+		{"knirv/sign/message/dve-evidence", "read"}, // sign endpoint is update-only
+		{"knirv/sign/message/dve-evidence", "delete"},
+		{"knirv/sign/message/root-owner", "update"}, // no other key
+		{"knirv/sign/message/failover-identity", "update"},
+		{"knirv/sign/message/checkpoint-signer", "update"},
+		{"knirv-kv/data/node/payments", "read"}, // no secret material
+		{"knirv-kv/data/node/auth", "read"},
+	} {
+		if acl.allows(denied.path, denied.cap) {
+			t.Fatalf("dve-evidence must not allow %s on %s", denied.cap, denied.path)
+		}
+	}
+	policy := ""
+	for _, p := range bootstrapPolicies {
+		if p.Name == RoleDVEEvidence {
+			policy = p.Policy
+		}
+	}
+	for _, bad := range []string{"sudo", "delete", "list", "create", "*", "+", "direct", "raw"} {
+		if strings.Contains(policy, bad) {
+			t.Fatalf("dve-evidence policy must not contain %q", bad)
+		}
+	}
+}
+
+// TestBackendGrantsDVEEvidenceSignAndPublicRead covers D6a step 3: the backend AppRole
+// gains sign on dve-evidence (update) and the public key read, and no direct or raw
+// grant on that key; no other role besides dve-evidence can sign with it.
+func TestBackendGrantsDVEEvidenceSignAndPublicRead(t *testing.T) {
+	acl := vaultACL(roleCapabilities(t, RoleBackend))
+	if !acl.allows("knirv/sign/message/dve-evidence", "update") || !acl.allows("knirv/keys/dve-evidence", "read") {
+		t.Fatal("backend must sign dve-evidence messages and read its public key")
+	}
+	for _, p := range []string{"knirv/sign/direct/dve-evidence", "knirv/sign/raw/dve-evidence"} {
+		if acl.allows(p, "update") {
+			t.Fatalf("backend must not grant %s", p)
+		}
+	}
+	if acl.allows("knirv/keys/dve-evidence", "update") {
+		t.Fatal("backend must only read the dve-evidence key metadata")
+	}
+	for _, p := range bootstrapPolicies {
+		if p.Name == RoleBackend || p.Name == RoleDVEEvidence {
+			continue
+		}
+		if strings.Contains(p.Policy, "dve-evidence") {
+			t.Fatalf("role %q must not reference dve-evidence", p.Name)
+		}
 	}
 }

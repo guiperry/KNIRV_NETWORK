@@ -19,7 +19,7 @@ const (
 	// The server carries this asset so startup never depends on the SDK release being
 	// published before the server distribution is available.
 	SDKCoreVersion = "0.2.2"
-	SDKCoreDigest  = "5bef6e2381f59b527c75771df76c6de2f3dfd21e3d7fbe78acf58458da4c6a7f"
+	SDKCoreDigest  = "593cbc8484cf0e610532caea5eefe40ed06001bfa4bdd74dd240e74377eb779f"
 )
 
 //go:embed assets/knirv_core.wasm

@@ -14,7 +14,7 @@ func bronze(t *testing.T, dir string, n int) {
 	t.Helper()
 	var b strings.Builder
 	for i := 0; i < n; i++ {
-		fmt.Fprintf(&b, `{"event_id":"e%d","session_id":"s%d","instance_id":"i","sequence":1,"event_kind":"gate","source_scope":"cli","tenant_scope":"local","workspace":{"fingerprint":"f%d"},"task":{"request":"review change %d","intent":"review","risk":"low"},"state_before":{"phase":"develop","budget":{}},"policy_bundle_hash":"p","trace":{"agent":"a","proposal":"ok"},"decision":{"recommended_action":"request_review","next_phase":"develop_review"},"outcome":{"verified":true},"license":"operator-generated","collected_at":"2026-01-01T00:00:00Z"}`+"\n", i, i, i, i)
+		fmt.Fprintf(&b, `{"event_id":"e%d","session_id":"s%d","instance_id":"i","sequence":1,"event_kind":"gate","source_scope":"cli","tenant_scope":"local","workspace":{"fingerprint":"f%d"},"task":{"request":"review change %d","intent":"review","risk":"low"},"state_before":{"phase":"develop","budget":{}},"policy_bundle_hash":"p","trace":{"agent":"a","proposal":"ok"},"decision":{"recommended_action":"request_review","next_phase":"develop_review"},"outcome":{"verified":true,"tests_passed":true},"license":"operator-generated","collected_at":"2026-01-01T00:00:00Z"}`+"\n", i, i, i, i)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "2026-01-01.jsonl"), []byte(b.String()), 0o640); err != nil {
 		t.Fatal(err)

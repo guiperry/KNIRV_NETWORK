@@ -1,14 +1,14 @@
 package indexing
 
 import (
-	"KNIRVGRAPH/internal/embeddings"
-	"KNIRVGRAPH/internal/processing"
-	"KNIRVGRAPH/internal/retrieval"
-	"KNIRVGRAPH/internal/storage"
-	"KNIRVGRAPH/internal/types"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/embeddings"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/processing"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/retrieval"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"sort"
 	"sync"
 	"time"

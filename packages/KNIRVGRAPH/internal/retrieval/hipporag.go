@@ -1,8 +1,8 @@
 package retrieval
 
 import (
-	"KNIRVGRAPH/internal/types"
 	"context"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 )
 
 type HippoRAGRetriever struct {

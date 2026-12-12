@@ -1,10 +1,10 @@
 package drq
 
 import (
-	"KNIRVGRAPH/internal/dht"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/dht"
 	"log"
 	"sync"
 	"time"

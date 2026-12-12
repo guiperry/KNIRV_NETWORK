@@ -14,7 +14,7 @@ type ResourceEntry struct {
 	Type         string    `json:"type"`
 	Multiaddress string    `json:"multiaddress,omitempty"`
 	Timestamp    time.Time `json:"timestamp"`
-	Source       string    `json:"source"` // "knirvgraph" or "knirvchain"
+	Source       string    `json:"source"`               // "knirvgraph" or "knirvchain"
 	ExpiresAt    time.Time `json:"expires_at,omitempty"` // zero value means no expiration
 }
 

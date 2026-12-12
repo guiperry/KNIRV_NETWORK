@@ -200,6 +200,24 @@ type OracleConfig struct {
 	// units. Nil means not configured: GrantStarterAllowance then fails closed.
 	StarterAllowanceBaseUnits *big.Int `json:"starter_allowance_base_units,omitempty"`
 
+	// MinStakeNRN is the minimum NEW stake in whole NRN (Q506 F2); the base-unit
+	// minimum is MinStakeNRN x 10^Decimals(). DefaultOracleConfig sets
+	// economics.DefaultMinStakeNRN (1000); zero here (a config built by hand) keeps
+	// that built-in default. Existing stakes are never affected.
+	MinStakeNRN uint64 `json:"min_stake_nrn,omitempty"`
+
+	// MinValidatorStakeNRN is the minimum VALIDATOR stake in whole NRN (Q506
+	// follow-up): MinValidatorStakeNRN x 10^Decimals() base units, via math/big.
+	// DefaultOracleConfig sets governance.DefaultMinValidatorStakeNRN (1000); zero
+	// (a hand-built config) keeps that default. Existing validators are untouched.
+	MinValidatorStakeNRN uint64 `json:"min_validator_stake_nrn,omitempty"`
+
+	// ProposalDepositNRN is the minimum governance proposal deposit in whole NRN
+	// (Q506 diff 2): ProposalDepositNRN x 10^Decimals() base units, via math/big.
+	// DefaultOracleConfig sets governance.DefaultProposalDepositNRN (100); zero (a
+	// hand-built config) keeps that default. Existing proposals are untouched.
+	ProposalDepositNRN uint64 `json:"proposal_deposit_nrn,omitempty"`
+
 	// Subscription-plan checkout (KNIRV.COM Pro plan). See payment.Config for
 	// how these are used — this is a distinct flow from the fiat->NRN
 	// disbursement fields above.
@@ -230,10 +248,20 @@ type OracleConfig struct {
 	ChainVerifyURL string `json:"chain_verify_url,omitempty"`
 }
 
+// Default token supply, in WHOLE NRN. The old literals "1000000000" and
+// "10000000000" were base units read at 6 decimals (1000 and 10000 NRN); the token
+// has 18 decimals, so they are now written as whole NRN and converted with
+// nrnBaseUnits (big.Int, scaled by the token's decimals). Q506 S1. The
+// ORACLE_INITIAL_SUPPLY / ORACLE_MAX_SUPPLY env overrides (raw base units) still win.
+const (
+	defaultInitialSupplyWholeNRN = 1000
+	defaultMaxSupplyWholeNRN     = 10000
+)
+
 // DefaultOracleConfig returns default configuration
 func DefaultOracleConfig() *OracleConfig {
-	initialSupply, _ := new(big.Int).SetString("1000000000", 10)
-	maxSupply, _ := new(big.Int).SetString("10000000000", 10)
+	initialSupply := nrnBaseUnits(defaultInitialSupplyWholeNRN)
+	maxSupply := nrnBaseUnits(defaultMaxSupplyWholeNRN)
 
 	return &OracleConfig{
 		// ChainID is the Oracle consensus/signing domain; NetworkID selects
@@ -256,8 +284,14 @@ func DefaultOracleConfig() *OracleConfig {
 		TokenSymbol:     "NRN",
 		InitialSupply:   initialSupply,
 		MaxSupply:       maxSupply,
+		MinStakeNRN:     economics.DefaultMinStakeNRN,
 		OwnerPrivateKey: "",
 		ContractAddress: "",
+
+		// Minimum validator stake in whole NRN (Q506 follow-up).
+		MinValidatorStakeNRN: governance.DefaultMinValidatorStakeNRN,
+		ProposalDepositNRN:   governance.DefaultProposalDepositNRN,
+
 		// xiond is supervised by KNIRVSERVER and exposed through KNIRVGATEWAY.
 		XionRPC: "http://127.0.0.1:8080/xion/rpc",
 		// KNIRVGATEWAY is the sole libp2p/DHT/GossipSub owner. Oracle has no
@@ -322,6 +356,22 @@ func NewOracle(config *OracleConfig, logger *zap.Logger) (*Oracle, error) {
 
 	// Initialize governance
 	governanceSystem := governance.NewGovernanceSystem(logger)
+	minValidatorStakeNRN := config.MinValidatorStakeNRN
+	if minValidatorStakeNRN == 0 {
+		minValidatorStakeNRN = governance.DefaultMinValidatorStakeNRN
+	}
+	if err := governanceSystem.SetMinValidatorStakeNRN(minValidatorStakeNRN, nrnToken.Decimals()); err != nil {
+		cancel()
+		return nil, fmt.Errorf("invalid minimum validator stake: %w", err)
+	}
+	proposalDepositNRN := config.ProposalDepositNRN
+	if proposalDepositNRN == 0 {
+		proposalDepositNRN = governance.DefaultProposalDepositNRN
+	}
+	if err := governanceSystem.SetProposalDepositNRN(proposalDepositNRN, nrnToken.Decimals()); err != nil {
+		cancel()
+		return nil, fmt.Errorf("invalid proposal deposit: %w", err)
+	}
 	if err := governanceSystem.SetChainID(config.ChainID); err != nil {
 		cancel()
 		return nil, err
@@ -342,6 +392,12 @@ func NewOracle(config *OracleConfig, logger *zap.Logger) (*Oracle, error) {
 
 	// Initialize economics engine
 	economicsEngine := economics.NewEconomicsEngine(nrnToken, logger)
+	if config.MinStakeNRN > 0 {
+		if err := economicsEngine.GetStakingManager().SetMinStakeNRN(config.MinStakeNRN); err != nil {
+			cancel()
+			return nil, fmt.Errorf("invalid minimum stake: %w", err)
+		}
+	}
 
 	// Initialize consensus engine
 	consensusEngine := consensus.NewConsensusEngine(

@@ -14,8 +14,8 @@ func TestBasicFramework(t *testing.T) {
 		assert.NotNil(t, suite)
 		assert.Equal(t, "http://localhost:8080", suite.knirvchainURL)
 		assert.Equal(t, "http://localhost:8081", suite.knirvgraphURL)
-		assert.Equal(t, "http://localhost:3000", suite.knirvnexusFrontendURL)
-		assert.Equal(t, "http://localhost:8080", suite.knirvnexusAPIGatewayURL)
+		assert.Equal(t, "http://localhost:3000", suite.knirvserverFrontendURL)
+		assert.Equal(t, "http://localhost:8080", suite.knirvserverAPIGatewayURL)
 		assert.Equal(t, "http://localhost:8083", suite.knirvwalletURL)
 		assert.Equal(t, "http://localhost:8084", suite.knirvshellURL)
 		assert.Equal(t, "http://localhost:8085", suite.knirvroterURL)
@@ -31,7 +31,7 @@ func TestBasicFramework(t *testing.T) {
 		urls := []string{
 			suite.knirvchainURL,
 			suite.knirvgraphURL,
-			suite.knirvnexusAPIGatewayURL,
+			suite.knirvserverAPIGatewayURL,
 			suite.knirvwalletURL,
 			suite.knirvshellURL,
 			suite.knirvroterURL,
@@ -92,8 +92,8 @@ func TestTestUtilities(t *testing.T) {
 		// Verify all components are initialized
 		assert.NotEmpty(t, suite.knirvchainURL)
 		assert.NotEmpty(t, suite.knirvgraphURL)
-		assert.NotEmpty(t, suite.knirvnexusFrontendURL)
-		assert.NotEmpty(t, suite.knirvnexusAPIGatewayURL)
+		assert.NotEmpty(t, suite.knirvserverFrontendURL)
+		assert.NotEmpty(t, suite.knirvserverAPIGatewayURL)
 		assert.NotEmpty(t, suite.knirvwalletURL)
 		assert.NotEmpty(t, suite.knirvshellURL)
 		assert.NotEmpty(t, suite.knirvroterURL)

@@ -20,6 +20,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"sync"
 	"time"
 
@@ -35,8 +36,18 @@ const holderProofPurpose = "resource-ticket-holder"
 const holderProofLifetime = 5 * time.Minute
 
 var (
-	// ErrResourceTicketReused is returned when a ticket id was already admitted.
+	// ErrResourceTicketReused is returned when a ticket id has been admitted as many
+	// times as its max_uses allows (one admit for max_uses 1: the replay case).
 	ErrResourceTicketReused = errors.New("resource ticket already used")
+	// ErrResourceTicketUses is returned when the ticket's max_uses is zero. A ticket
+	// that grants no use is never admitted (fail closed).
+	ErrResourceTicketUses = errors.New("resource ticket max_uses is zero (fail closed)")
+	// ErrResourceTicketBudget is returned when the ticket's max_spend_nrn is zero. A
+	// ticket that grants no spend is never admitted (fail closed).
+	ErrResourceTicketBudget = errors.New("resource ticket max_spend_nrn is zero (fail closed)")
+	// ErrResourceTicketOverspend is returned when the caller-supplied cost would take
+	// the ticket's spend past max_spend_nrn, or spent plus cost overflows uint64.
+	ErrResourceTicketOverspend = errors.New("resource ticket spend would exceed max_spend_nrn")
 	// ErrResourceTicketScope is returned when the ticket does not cover the requested resource, action or audience.
 	ErrResourceTicketScope = errors.New("resource ticket does not cover this resource, action or audience")
 	// ErrResourceTicketConnection is returned when the ticket is not bound to the
@@ -64,7 +75,15 @@ type ResourceTicketGate struct {
 
 	mu       sync.Mutex
 	minEpoch uint64
-	used     map[string]int64 // ticket id -> expires_at (unix); pruned on each admit
+	used     map[string]usedTicket // ticket id -> admits, spend and expires_at; pruned on each admit
+}
+
+// usedTicket counts the admits and the spend of one ticket id until the ticket
+// expires. spent is in NRN base units, the unit the caller supplies as cost.
+type usedTicket struct {
+	expires int64
+	uses    uint32
+	spent   uint64
 }
 
 // HolderProof is the holder's answer to a gateway challenge. Nonce is the challenge
@@ -134,7 +153,7 @@ func NewResourceTicketGate(chainID string, trustedRoots [][]byte, minRootEpoch u
 		chainID:  chainID,
 		roots:    roots,
 		minEpoch: minRootEpoch,
-		used:     make(map[string]int64),
+		used:     make(map[string]usedTicket),
 	}, nil
 }
 
@@ -158,10 +177,31 @@ func (g *ResourceTicketGate) SetMinRootEpoch(epoch uint64) {
 // is recorded as used only after every check passes, so a refused ticket is not
 // burned by a malformed, out-of-scope, wrong-connection or unproven attempt.
 //
+// max_uses: a ticket is admitted at most max_uses times (counted per ticket id
+// under the gate lock, until expiry). A ticket with max_uses 0 is refused with
+// ErrResourceTicketUses, and every admit past the limit is refused with
+// ErrResourceTicketReused. max_uses 1 is the original single-use behaviour. Uses
+// are counted only after every other check passes, so refused attempts burn none.
+// Admit is AdmitSpend with a cost of 0: it still counts a use and still refuses a
+// ticket whose max_spend_nrn is zero.
+//
 // A ticket with an empty holder_pubkey ignores proof (original behaviour). A ticket
 // with a holder_pubkey requires a proof signed by that key over this ticket,
 // connection and nonce.
 func (g *ResourceTicketGate) Admit(rec signing.ResourceTicketRecord, resource, action, audience, connection string, now time.Time, proof *HolderProof) error {
+	return g.AdmitSpend(rec, resource, action, audience, connection, now, proof, 0)
+}
+
+// AdmitSpend is Admit for a request that spends cost NRN base units. The unit is
+// supplied by the CALLER; the gate never prices anything, it only enforces the
+// ticket's budget. Per ticket id, under the gate lock, it tracks uses and the total
+// spent. It refuses (and records nothing) when max_spend_nrn is zero, when spent
+// plus cost overflows uint64, or when spent plus cost is greater than
+// max_spend_nrn; spending exactly the cap is accepted. All checks of Admit apply
+// first (including max_uses), and uses and spend are recorded together only after
+// every check passes, so a refused attempt burns neither. A cost of 0 still counts
+// one use. Callers pass 0 until the owner sets pricing. Errors are static strings.
+func (g *ResourceTicketGate) AdmitSpend(rec signing.ResourceTicketRecord, resource, action, audience, connection string, now time.Time, proof *HolderProof, cost uint64) error {
 	g.mu.Lock()
 	floor := g.minEpoch
 	g.mu.Unlock()
@@ -176,6 +216,12 @@ func (g *ResourceTicketGate) Admit(rec signing.ResourceTicketRecord, resource, a
 	if connection == "" || t.ConnectionID == "" || t.ConnectionID != connection {
 		return ErrResourceTicketConnection
 	}
+	if t.MaxUses == 0 {
+		return ErrResourceTicketUses
+	}
+	if t.MaxSpendNRN == 0 {
+		return ErrResourceTicketBudget
+	}
 	if err := checkHolderProof(t, g.chainID, connection, proof, now); err != nil {
 		return err
 	}
@@ -183,15 +229,22 @@ func (g *ResourceTicketGate) Admit(rec signing.ResourceTicketRecord, resource, a
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	nowUnix := now.Unix()
-	for id, exp := range g.used {
-		if exp <= nowUnix {
+	for id, u := range g.used {
+		if u.expires <= nowUnix {
 			delete(g.used, id)
 		}
 	}
-	if _, seen := g.used[t.TicketID]; seen {
+	u := g.used[t.TicketID]
+	if u.uses >= t.MaxUses {
 		return ErrResourceTicketReused
 	}
-	g.used[t.TicketID] = t.ExpiresAtUnix
+	if cost > math.MaxUint64-u.spent || u.spent+cost > t.MaxSpendNRN {
+		return ErrResourceTicketOverspend
+	}
+	u.uses++
+	u.spent += cost
+	u.expires = t.ExpiresAtUnix
+	g.used[t.TicketID] = u
 	return nil
 }
 

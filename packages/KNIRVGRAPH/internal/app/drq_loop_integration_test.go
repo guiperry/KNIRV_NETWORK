@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"KNIRVGRAPH/internal/drq"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/drq"
 )
 
 // validationContractSHA256 pins the shared validation contract fixture bytes.

@@ -141,12 +141,12 @@ test-graph:
 # protoc / protoc-gen-go (see scripts/proto-gen.sh). No schema change.
 .PHONY: proto
 proto:
-	../../scripts/proto-gen.sh "$(CURDIR)" KNIRVGRAPH/internal/protocol/proto
+	../../scripts/proto-gen.sh "$(CURDIR)" github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/protocol/proto
 # Drift check (DVE-D3-2): regenerate into a temp dir and diff against the committed
 # graph.pb.go. Never writes into the tree. See scripts/proto-check.sh.
 .PHONY: proto-check
 proto-check:
-	../../scripts/proto-check.sh "$(CURDIR)" KNIRVGRAPH/internal/protocol/proto
+	../../scripts/proto-check.sh "$(CURDIR)" github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/protocol/proto
 
 # Embedded binary for //go:embed bin/knirvgraph (embedded.go). Mirrors the KNIRVSERVER
 # graph-build step (packages/KNIRVSERVER/Makefile:543-551): go build, then gzip in place.

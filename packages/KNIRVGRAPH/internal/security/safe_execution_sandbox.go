@@ -1,14 +1,14 @@
 package security
 
 import (
-	"KNIRVGRAPH/internal/types"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"time"
 
-	"KNIRVGRAPH/internal/drq" // For Solution
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/drq" // For Solution
 )
 
 // ResourceLimits defines resource constraints for sandbox execution

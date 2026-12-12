@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"knirvmodels/pkg/hashing/schema"
+	"knirvmodels/pkg/hashing/supervision/admission"
 )
 
 type SilverConfig struct {
@@ -62,6 +63,10 @@ type QuarantineReport struct {
 	Deduplicated     int            `json:"deduplicated"`
 	ByReason         map[string]int `json:"by_reason"`
 	DuplicatesByHash map[string]int `json:"duplicates_by_hash"`
+	// ClassConflicts counts contexts that have BOTH a gold twin and a contrast twin (T-266 K1): the
+	// same context got "right" and "overridden". Both are kept, each in its own class; the conflict is
+	// a signal for the data card, not an error.
+	ClassConflicts int `json:"class_conflicts,omitempty"`
 }
 
 // keywordBreak matches the break inside a keyword: one or more newlines or tabs,
@@ -180,6 +185,17 @@ func NormalizeBronze(in []byte, cfg SilverConfig) (SilverEvent, bool) {
 	if len(ev.Task.Request) < cfg.MinTextLength || len(ev.Task.Request) > cfg.MaxTextLength {
 		return quarantined("task length outside policy"), false
 	}
+	// T-266 K1: the Override block is re-checked at ingest. A malformed block, a note over the cap,
+	// a note without its redaction version, or a note that still looks like a secret after redaction
+	// quarantines the event (it is never truncated or repaired silently), so it stays in Bronze.
+	if ov := ev.Outcome.Override; ov != nil {
+		if err := ov.Validate(); err != nil {
+			return quarantined("invalid override block"), false
+		}
+		if containsSecret(ov.Note) || containsSecret(ov.HumanAction) || containsSecret(ov.HumanNextPhase) {
+			return quarantined("secret in override block"), false
+		}
+	}
 	return ev, true
 }
 
@@ -194,21 +210,62 @@ func fingerprint(ev SilverEvent) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }
+
+// dedupKey is the Silver de-duplication key. For everything that is not a contrast candidate it is the
+// content fingerprint, exactly as before, so the admission tie-break (admission.Prefer) keeps the
+// admissible twin. A contrast candidate gets its own key, fingerprint + class + the human's choice
+// (admission.OverrideKey), so a gold twin and a contrast twin of one context are BOTH kept, two identical
+// overrides merge into one, and two different human choices stay two records (T-266 K1, R1).
+func dedupKey(ev SilverEvent) string {
+	fp := fingerprint(ev)
+	if k := admission.OverrideKey(ev.Outcome); k != "" {
+		return fp + "|contrast|" + k
+	}
+	return fp
+}
+
+// DedupSilver drops events whose content repeats an earlier event. The content
+// fingerprint ignores the outcome, so twins can differ only in their outcome: the
+// admission rule's tie-break (admission.Prefer) then keeps the admissible twin in
+// the first twin's place, so an unverified duplicate never hides a verified one.
+// A contrast candidate (an owner override of a verified and tested human path) is
+// de-duplicated by its own key and never replaces, or is replaced by, a gold twin.
 func DedupSilver(events []SilverEvent) ([]SilverEvent, QuarantineReport) {
-	seen := map[string]string{}
+	seen := map[string]int{} // dedup key -> index in out
+	type family struct{ gold, contrast, counted bool }
+	families := map[string]*family{} // content fingerprint -> classes seen
 	out := make([]SilverEvent, 0, len(events))
 	r := QuarantineReport{ByReason: map[string]int{}, DuplicatesByHash: map[string]int{}}
 	for _, ev := range events {
 		r.Total++
-		h := fingerprint(ev)
-		if _, ok := seen[h]; ok {
+		fp := fingerprint(ev)
+		fam := families[fp]
+		if fam == nil {
+			fam = &family{}
+			families[fp] = fam
+		}
+		switch admission.CandidateClass(ev.Outcome) {
+		case admission.ClassGold:
+			fam.gold = true
+		case admission.ClassContrast:
+			fam.contrast = true
+		}
+		if fam.gold && fam.contrast && !fam.counted {
+			fam.counted = true
+			r.ClassConflicts++
+		}
+		h := dedupKey(ev)
+		if i, ok := seen[h]; ok {
 			r.Quarantined++
 			r.Deduplicated++
 			r.ByReason["duplicate"]++
 			r.DuplicatesByHash[h]++
+			if admission.Prefer(out[i].Outcome, ev.Outcome) {
+				out[i] = ev
+			}
 			continue
 		}
-		seen[h] = ev.EventID
+		seen[h] = len(out)
 		out = append(out, ev)
 	}
 	return out, r
@@ -266,6 +323,14 @@ func contains(ss []string, v string) bool {
 }
 
 func (g *SplitGenerator) BuildManifest(episodes []schema.SupervisionEpisode, contrasts []schema.ContrastSet, embedder, version, tokenizer string, dims int) (*schema.DatasetManifest, error) {
+	return g.BuildManifestWithOverrides(episodes, contrasts, nil, embedder, version, tokenizer, dims)
+}
+
+// BuildManifestWithOverrides is BuildManifest plus OwnerOverride records
+// (T-266 K6, OQ-13 D). Each override must be valid, carry its computed id,
+// and anchor to an episode of this snapshot; it is locked into the anchor's
+// split. With no overrides the manifest equals BuildManifest's.
+func (g *SplitGenerator) BuildManifestWithOverrides(episodes []schema.SupervisionEpisode, contrasts []schema.ContrastSet, overrides []schema.OwnerOverride, embedder, version, tokenizer string, dims int) (*schema.DatasetManifest, error) {
 	if len(episodes) == 0 {
 		return nil, errors.New("empty Gold snapshot")
 	}
@@ -296,9 +361,30 @@ func (g *SplitGenerator) BuildManifest(episodes []schema.SupervisionEpisode, con
 		cids = append(cids, contrasts[i].ContrastSetID)
 		assign[contrasts[i].ContrastSetID] = a
 	}
-	m := &schema.DatasetManifest{SchemaVersion: schema.SupervisionSchemaVersion, CreatedAt: time.Now().UTC(), PolicyBundleHash: policy, RedactionVersion: redaction, EmbeddingModel: embedder, EmbeddingVersion: version, EmbeddingDims: dims, TokenizerVersion: tokenizer, EpisodeCount: len(ids), ContrastSetCount: len(cids), EpisodeIDs: ids, ContrastSetIDs: cids, SplitAssignments: assign, SourceHashes: ids, License: episodes[0].Provenance.License}
+	var oids []string
+	for i := range overrides {
+		if err := overrides[i].Validate(); err != nil {
+			return nil, fmt.Errorf("override %d: %w", i, err)
+		}
+		if err := overrides[i].VerifyOwnerOverrideID(); err != nil {
+			return nil, fmt.Errorf("override %d: %w", i, err)
+		}
+		a, ok := assign[overrides[i].AnchorEpisodeID]
+		if !ok {
+			return nil, fmt.Errorf("override %d: %w: anchor %s not in snapshot", i, schema.ErrSplitLeakage, overrides[i].AnchorEpisodeID)
+		}
+		if _, dup := assign[overrides[i].OverrideID]; dup {
+			return nil, fmt.Errorf("override %d: duplicate id %s", i, overrides[i].OverrideID)
+		}
+		oids = append(oids, overrides[i].OverrideID)
+		assign[overrides[i].OverrideID] = a
+	}
+	m := &schema.DatasetManifest{SchemaVersion: schema.SupervisionSchemaVersion, CreatedAt: time.Now().UTC(), PolicyBundleHash: policy, RedactionVersion: redaction, EmbeddingModel: embedder, EmbeddingVersion: version, EmbeddingDims: dims, TokenizerVersion: tokenizer, EpisodeCount: len(ids), ContrastSetCount: len(cids), EpisodeIDs: ids, ContrastSetIDs: cids, SplitAssignments: assign, SourceHashes: ids, License: episodes[0].Provenance.License, OverrideCount: len(oids), OverrideIDs: oids}
 	m.ManifestID = m.ComputeManifestID()
 	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	if err := m.VerifyOverrideSplits(overrides); err != nil {
 		return nil, err
 	}
 	return m, nil

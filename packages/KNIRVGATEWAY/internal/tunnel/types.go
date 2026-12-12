@@ -102,8 +102,13 @@ type ControlMessage struct {
 // single-use GatewayChallengeTicket (Q382/Q384); the legacy bare-peer-ID
 // fallback has been removed in favour of this fail-closed handshake.
 type RelayMessage struct {
-	TargetPeerID           string                  `json:"targetPeerId"`
+	TargetPeerID           string                 `json:"targetPeerId"`
 	GatewayChallengeTicket GatewayChallengeTicket `json:"gatewayChallengeTicket"`
+	// ResourceAuth is the optional signed resource ticket (Q509 Unit A, W2). It is
+	// REQUIRED only while a ResourceTicketGate is installed on the manager
+	// (SetResourceTicketGate); with no gate the field is ignored and the relay
+	// behaves exactly as before. The legacy GatewayChallengeTicket stays required.
+	ResourceAuth *RelayResourceAuth `json:"resourceAuth,omitempty"`
 }
 
 // GatewayChallengeTicket is a single-use, signature-checked admission ticket an

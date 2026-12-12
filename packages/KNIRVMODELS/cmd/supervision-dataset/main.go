@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"knirvmodels/pkg/hashing/schema"
+	"knirvmodels/pkg/hashing/supervision/admission"
 	"knirvmodels/pkg/hashing/supervision/pipeline"
 )
 
@@ -51,8 +52,14 @@ func materialize(args []string) {
 	if err != nil {
 		fail(err.Error())
 	}
+	// Only outcomes the admission rule accepts become gold (T-236 G1). The rest are
+	// counted on the data card and stay in Bronze.
+	admitted := admit(events)
+	if len(admitted) == 0 {
+		fail("no Bronze record has an admitted outcome (" + admission.Gate + ")")
+	}
 	g := &pipeline.SplitGenerator{Splits: []pipeline.SplitSpec{{Name: "train"}}}
-	eps, m, err := pipeline.Materialize(events, g, *embedder, *version, "supervision-v1", *dims)
+	eps, m, err := pipeline.Materialize(admitted, g, *embedder, *version, "supervision-v1", *dims)
 	if err != nil {
 		fail(err.Error())
 	}
@@ -63,12 +70,24 @@ func materialize(args []string) {
 	if err := os.WriteFile(filepath.Join(*out, "manifest.json"), b, 0640); err != nil {
 		fail(err.Error())
 	}
-	card := fmt.Sprintf("# Supervision data card\n\nManifest: %s\nEpisodes: %d\nQuarantined: %d\n", m.ManifestID, len(eps), report.Quarantined)
+	card := fmt.Sprintf("# Supervision data card\n\nManifest: %s\nEpisodes: %d\nQuarantined: %d\nNot admitted: %d\nAdmission gate: %s\n", m.ManifestID, len(eps), report.Quarantined, len(events)-len(admitted), admission.Gate)
 	if err := os.WriteFile(filepath.Join(*out, "DATA_CARD.md"), []byte(card), 0640); err != nil {
 		fail(err.Error())
 	}
 	fmt.Printf("gold=%s manifest=%s\n", filepath.Join(*out, "gold.jsonl"), m.ManifestID)
 }
+
+// admit keeps the events whose outcome the admission rule accepts.
+func admit(events []pipeline.SilverEvent) []pipeline.SilverEvent {
+	out := make([]pipeline.SilverEvent, 0, len(events))
+	for _, ev := range events {
+		if admission.Admissible(ev.Outcome) {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
 func load(path string) ([]pipeline.SilverEvent, pipeline.QuarantineReport, error) {
 	if path == "" {
 		return nil, pipeline.QuarantineReport{}, fmt.Errorf("--bronze is required")

@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -28,6 +29,12 @@ func (r *OracleRoutes) requirePullAuth(w http.ResponseWriter, req *http.Request)
 		return false
 	}
 	if err := source.AuthorizePull(req.Header.Get(replicationAuthHeader), time.Now()); err != nil {
+		var limited *oracle.PullRateLimitedError
+		if errors.As(err, &limited) {
+			w.Header().Set("Retry-After", strconv.FormatInt(limited.RetryAfterSeconds(), 10))
+			respondJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+			return false
+		}
 		respondJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
 		return false
 	}

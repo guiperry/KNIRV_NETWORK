@@ -25,6 +25,11 @@ type WebSocketServer struct {
 	isRunning    bool
 	ctx          context.Context
 	cancel       context.CancelFunc
+	// writeLocks holds one write mutex per connection (*websocket.Conn ->
+	// *sync.Mutex). gorilla/websocket allows one concurrent writer, and a
+	// connection is written by its handler (initial data, replies) and by the
+	// broadcast loop, so every write goes through writeJSON.
+	writeLocks sync.Map
 }
 
 // WebSocketConfig contains configuration for the WebSocket server
@@ -167,6 +172,7 @@ func (s *WebSocketServer) Stop() error {
 		defer s.clientsMutex.Unlock()
 		for client := range s.clients {
 			client.Close()
+			s.writeLocks.Delete(client)
 		}
 		s.clients = make(map[*websocket.Conn]bool)
 	}()
@@ -203,7 +209,7 @@ func (s *WebSocketServer) handleWebSocket(w http.ResponseWriter, r *http.Request
 		// Send metrics
 		metrics := s.dataEngine.GetMetrics()
 		if metrics != nil {
-			err := conn.WriteJSON(map[string]interface{}{
+			err := s.writeJSON(conn, map[string]interface{}{
 				"type":    "metrics",
 				"metrics": metrics,
 			})
@@ -215,7 +221,7 @@ func (s *WebSocketServer) handleWebSocket(w http.ResponseWriter, r *http.Request
 		// Send alerts
 		alerts := s.dataEngine.GetActiveAlerts()
 		if len(alerts) > 0 {
-			err := conn.WriteJSON(map[string]interface{}{
+			err := s.writeJSON(conn, map[string]interface{}{
 				"type":   "alerts",
 				"alerts": alerts,
 			})
@@ -236,6 +242,7 @@ func (s *WebSocketServer) handleClient(conn *websocket.Conn) {
 		s.clientsMutex.Lock()
 		delete(s.clients, conn)
 		s.clientsMutex.Unlock()
+		s.writeLocks.Delete(conn)
 		conn.Close()
 	}()
 
@@ -274,7 +281,7 @@ func (s *WebSocketServer) handleClientMessage(conn *websocket.Conn, data map[str
 	switch msgType {
 	case "ping":
 		// Respond with pong
-		err := conn.WriteJSON(map[string]interface{}{
+		err := s.writeJSON(conn, map[string]interface{}{
 			"type": "pong",
 			"time": time.Now().Format(time.RFC3339),
 		})
@@ -291,7 +298,7 @@ func (s *WebSocketServer) handleClientMessage(conn *websocket.Conn, data map[str
 		}
 
 		// Acknowledge subscription
-		err := conn.WriteJSON(map[string]interface{}{
+		err := s.writeJSON(conn, map[string]interface{}{
 			"type":   "subscribed",
 			"topic":  topic,
 			"status": "success",
@@ -316,7 +323,7 @@ func (s *WebSocketServer) handleClientMessage(conn *websocket.Conn, data map[str
 		resolved := s.dataEngine.ResolveAlert(alertID)
 
 		// Send response
-		err := conn.WriteJSON(map[string]interface{}{
+		err := s.writeJSON(conn, map[string]interface{}{
 			"type":     "alert_resolved",
 			"alert_id": alertID,
 			"success":  resolved,
@@ -339,6 +346,7 @@ func (s *WebSocketServer) handleBroadcasts() {
 				s.clientsMutex.Lock()
 				for _, client := range failed {
 					delete(s.clients, client)
+					s.writeLocks.Delete(client)
 				}
 				s.clientsMutex.Unlock()
 			}
@@ -356,13 +364,31 @@ func (s *WebSocketServer) writeToClients(message interface{}) []*websocket.Conn 
 
 	var failed []*websocket.Conn
 	for client := range s.clients {
-		if err := client.WriteJSON(message); err != nil {
+		if err := s.writeJSON(client, message); err != nil {
 			fmt.Printf("Failed to broadcast message: %s\n", err.Error())
 			client.Close()
 			failed = append(failed, client)
 		}
 	}
 	return failed
+}
+
+// writeJSON writes v to conn under conn's write lock, so the handler and the
+// broadcast loop never write the same connection at the same time (one writer
+// per connection; gorilla panics on concurrent writes). The unlock is deferred,
+// so a panicking write cannot leave the lock held.
+func (s *WebSocketServer) writeJSON(conn *websocket.Conn, v interface{}) error {
+	mu := s.connWriteLock(conn)
+	mu.Lock()
+	defer mu.Unlock()
+	return conn.WriteJSON(v)
+}
+
+// connWriteLock returns conn's write mutex, creating it on first use. It is
+// dropped when the connection is unregistered.
+func (s *WebSocketServer) connWriteLock(conn *websocket.Conn) *sync.Mutex {
+	mu, _ := s.writeLocks.LoadOrStore(conn, &sync.Mutex{})
+	return mu.(*sync.Mutex)
 }
 
 // handleMetrics handles HTTP requests for metrics

@@ -3,7 +3,7 @@ package processing
 import (
 	"testing"
 
-	"KNIRVGRAPH/internal/types"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 )
 
 func TestChunkerRecursive(t *testing.T) {

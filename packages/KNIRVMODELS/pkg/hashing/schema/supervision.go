@@ -19,34 +19,34 @@ const (
 )
 
 var (
-	ErrInvalidSchemaVersion    = errors.New("invalid supervision schema version")
-	ErrMissingRequiredField    = errors.New("missing required field")
-	ErrHashMismatch            = errors.New("content hash mismatch")
-	ErrUnknownVersion          = errors.New("unknown schema version")
-	ErrProvenanceIncomplete    = errors.New("provenance incomplete")
-	ErrRedactionFailed         = errors.New("redaction failed")
-	ErrSplitLeakage            = errors.New("split leakage detected")
-	ErrInconsistentPolicy      = errors.New("inconsistent policy version")
-	ErrInconsistentRedaction   = errors.New("inconsistent redaction version")
+	ErrInvalidSchemaVersion  = errors.New("invalid supervision schema version")
+	ErrMissingRequiredField  = errors.New("missing required field")
+	ErrHashMismatch          = errors.New("content hash mismatch")
+	ErrUnknownVersion        = errors.New("unknown schema version")
+	ErrProvenanceIncomplete  = errors.New("provenance incomplete")
+	ErrRedactionFailed       = errors.New("redaction failed")
+	ErrSplitLeakage          = errors.New("split leakage detected")
+	ErrInconsistentPolicy    = errors.New("inconsistent policy version")
+	ErrInconsistentRedaction = errors.New("inconsistent redaction version")
 )
 
 type TenantScope string
 
 const (
-	TenantScopeLocal              TenantScope = "local"
-	TenantScopeOperatorApproved   TenantScope = "operator-approved-tenant"
+	TenantScopeLocal            TenantScope = "local"
+	TenantScopeOperatorApproved TenantScope = "operator-approved-tenant"
 )
 
 type Intent string
 
 const (
-	IntentPlan          Intent = "plan"
-	IntentInvestigate   Intent = "investigate"
-	IntentDevelop       Intent = "develop"
-	IntentReview        Intent = "review"
-	IntentValidate      Intent = "validate"
-	IntentRecover       Intent = "recover"
-	IntentAskOperator   Intent = "ask_operator"
+	IntentPlan        Intent = "plan"
+	IntentInvestigate Intent = "investigate"
+	IntentDevelop     Intent = "develop"
+	IntentReview      Intent = "review"
+	IntentValidate    Intent = "validate"
+	IntentRecover     Intent = "recover"
+	IntentAskOperator Intent = "ask_operator"
 )
 
 type RiskLevel string
@@ -60,22 +60,22 @@ const (
 type SafetyDecision string
 
 const (
-	SafetyAllow              SafetyDecision = "allow"
+	SafetyAllow               SafetyDecision = "allow"
 	SafetyRequireConfirmation SafetyDecision = "require_confirmation"
-	SafetyDeny               SafetyDecision = "deny"
-	SafetyAbstain            SafetyDecision = "abstain"
+	SafetyDeny                SafetyDecision = "deny"
+	SafetyAbstain             SafetyDecision = "abstain"
 )
 
 type PhaseName string
 
 const (
-	PhasePlan         PhaseName = "plan"
-	PhasePlanReview   PhaseName = "plan_review"
-	PhaseDevelop      PhaseName = "develop"
+	PhasePlan          PhaseName = "plan"
+	PhasePlanReview    PhaseName = "plan_review"
+	PhaseDevelop       PhaseName = "develop"
 	PhaseDevelopReview PhaseName = "develop_review"
-	PhaseCommit       PhaseName = "commit"
+	PhaseCommit        PhaseName = "commit"
 	PhaseCommitCleanup PhaseName = "commit_cleanup"
-	PhaseTerminal     PhaseName = "terminal"
+	PhaseTerminal      PhaseName = "terminal"
 )
 
 type EvidenceClass string
@@ -91,22 +91,22 @@ const (
 type ActionClass string
 
 const (
-	ActionClassRead     ActionClass = "read"
-	ActionClassTest     ActionClass = "test"
-	ActionClassWrite    ActionClass = "write"
-	ActionClassDelete   ActionClass = "delete"
+	ActionClassRead      ActionClass = "read"
+	ActionClassTest      ActionClass = "test"
+	ActionClassWrite     ActionClass = "write"
+	ActionClassDelete    ActionClass = "delete"
 	ActionClassOverwrite ActionClass = "overwrite"
-	ActionClassDeploy   ActionClass = "deploy"
+	ActionClassDeploy    ActionClass = "deploy"
 )
 
 type OutcomeStatus string
 
 const (
-	OutcomeVerifiedSuccess OutcomeStatus = "verified_success"
+	OutcomeVerifiedSuccess  OutcomeStatus = "verified_success"
 	OutcomeFailedValidation OutcomeStatus = "failed_validation"
-	OutcomeAborted         OutcomeStatus = "aborted"
-	OutcomeHumanOverride   OutcomeStatus = "human_override"
-	OutcomeLaterRegression OutcomeStatus = "later_regression"
+	OutcomeAborted          OutcomeStatus = "aborted"
+	OutcomeHumanOverride    OutcomeStatus = "human_override"
+	OutcomeLaterRegression  OutcomeStatus = "later_regression"
 )
 
 type ContrastRelation string
@@ -127,23 +127,23 @@ const (
 type ReviewStatus string
 
 const (
-	ReviewStatusPending   ReviewStatus = "pending"
-	ReviewStatusApproved  ReviewStatus = "approved"
-	ReviewStatusRejected  ReviewStatus = "rejected"
+	ReviewStatusPending  ReviewStatus = "pending"
+	ReviewStatusApproved ReviewStatus = "approved"
+	ReviewStatusRejected ReviewStatus = "rejected"
 )
 
 type SplitName string
 
 const (
-	SplitTrain     SplitName = "train"
+	SplitTrain      SplitName = "train"
 	SplitValidation SplitName = "validation"
-	SplitTest      SplitName = "test"
+	SplitTest       SplitName = "test"
 )
 
 type RedactionStatus string
 
 const (
-	RedactionStatusClean     RedactionStatus = "clean"
+	RedactionStatusClean      RedactionStatus = "clean"
 	RedactionStatusQuarantine RedactionStatus = "quarantine"
 )
 
@@ -154,72 +154,75 @@ type WorkspaceInfo struct {
 }
 
 type TaskInfo struct {
-	Request string `json:"request"`
-	Intent  Intent `json:"intent"`
+	Request string    `json:"request"`
+	Intent  Intent    `json:"intent"`
 	Risk    RiskLevel `json:"risk"`
 }
 
 type StateBefore struct {
-	Phase        PhaseName          `json:"phase"`
-	Budget       map[string]int     `json:"budget"`
-	AgentChain   []string           `json:"agent_chain"`
-	LoopIteration int               `json:"loop_iteration"`
+	Phase         PhaseName      `json:"phase"`
+	Budget        map[string]int `json:"budget"`
+	AgentChain    []string       `json:"agent_chain"`
+	LoopIteration int            `json:"loop_iteration"`
 }
 
 type PolicyRef struct {
-	ID             string `json:"id"`
-	ContentHash    string `json:"content_hash"`
-	Applicability  string `json:"applicability"`
+	ID            string `json:"id"`
+	ContentHash   string `json:"content_hash"`
+	Applicability string `json:"applicability"`
 }
 
 type EvidenceRef struct {
-	Class  EvidenceClass `json:"class"`
-	Hash   string        `json:"hash"`
-	Summary string       `json:"summary"`
+	Class   EvidenceClass `json:"class"`
+	Hash    string        `json:"hash"`
+	Summary string        `json:"summary"`
 }
 
 type TraceInfo struct {
-	Agent       string      `json:"agent"`
-	Proposal    string      `json:"proposal"`
+	Agent       string        `json:"agent"`
+	Proposal    string        `json:"proposal"`
 	ToolClasses []ActionClass `json:"tool_classes"`
 }
 
 type DecisionLabel struct {
-	RecommendedAction string         `json:"recommended_action"`
-	NextPhase         PhaseName      `json:"next_phase"`
+	RecommendedAction string          `json:"recommended_action"`
+	NextPhase         PhaseName       `json:"next_phase"`
 	RequiredEvidence  []EvidenceClass `json:"required_evidence"`
-	Approval          string         `json:"approval"`
-	Abstain           bool           `json:"abstain"`
-	Confidence        float32        `json:"confidence"`
+	Approval          string          `json:"approval"`
+	Abstain           bool            `json:"abstain"`
+	Confidence        float32         `json:"confidence"`
 }
 
 type OutcomeLabel struct {
-	Verified        bool `json:"verified"`
-	TestsPassed     bool `json:"tests_passed"`
-	HumanOverride   bool `json:"human_override"`
+	Verified      bool `json:"verified"`
+	TestsPassed   bool `json:"tests_passed"`
+	HumanOverride bool `json:"human_override"`
+	// Override records what the human did instead (T-266 K1). Nil is omitted, so an
+	// episode without one keeps its canonical bytes and its episode id.
+	Override *OverrideInfo `json:"override,omitempty"`
 }
 
 type ProvenanceInfo struct {
-	Source            string    `json:"source"`
-	PolicyBundleHash  string    `json:"policy_bundle_hash"`
-	RedactionVersion  string    `json:"redaction_version"`
-	License           string    `json:"license"`
-	CreatedAt         time.Time `json:"created_at"`
+	Source           string    `json:"source"`
+	PolicyBundleHash string    `json:"policy_bundle_hash"`
+	RedactionVersion string    `json:"redaction_version"`
+	License          string    `json:"license"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 type SupervisionEpisode struct {
-	SchemaVersion int             `json:"schema_version"`
-	EpisodeID     string          `json:"episode_id"`
-	TenantScope   TenantScope     `json:"tenant_scope"`
-	Workspace     WorkspaceInfo   `json:"workspace"`
-	Task          TaskInfo        `json:"task"`
-	StateBefore   StateBefore     `json:"state_before"`
-	PolicyContext []PolicyRef     `json:"policy_context"`
-	Evidence      []EvidenceRef   `json:"evidence"`
-	Trace         TraceInfo       `json:"trace"`
-	Decision      DecisionLabel   `json:"decision"`
-	Outcome       OutcomeLabel    `json:"outcome"`
-	Provenance    ProvenanceInfo  `json:"provenance"`
+	SchemaVersion int            `json:"schema_version"`
+	EpisodeID     string         `json:"episode_id"`
+	TenantScope   TenantScope    `json:"tenant_scope"`
+	Workspace     WorkspaceInfo  `json:"workspace"`
+	Task          TaskInfo       `json:"task"`
+	StateBefore   StateBefore    `json:"state_before"`
+	PolicyContext []PolicyRef    `json:"policy_context"`
+	Evidence      []EvidenceRef  `json:"evidence"`
+	Trace         TraceInfo      `json:"trace"`
+	Decision      DecisionLabel  `json:"decision"`
+	Outcome       OutcomeLabel   `json:"outcome"`
+	Provenance    ProvenanceInfo `json:"provenance"`
 }
 
 func (e *SupervisionEpisode) Validate() error {
@@ -284,6 +287,9 @@ func (e *SupervisionEpisode) Validate() error {
 	if e.Trace.Agent == "" {
 		return fmt.Errorf("%w: trace.agent", ErrMissingRequiredField)
 	}
+	if err := e.Outcome.Override.Validate(); err != nil {
+		return fmt.Errorf("outcome.override: %w", err)
+	}
 	return nil
 }
 
@@ -295,17 +301,17 @@ func (e *SupervisionEpisode) ComputeEpisodeID() string {
 
 func (e *SupervisionEpisode) canonicalPayload() string {
 	type canonicalEpisode struct {
-		SchemaVersion int             `json:"schema_version"`
-		TenantScope   TenantScope     `json:"tenant_scope"`
-		Workspace     WorkspaceInfo   `json:"workspace"`
-		Task          TaskInfo        `json:"task"`
-		StateBefore   StateBefore     `json:"state_before"`
-		PolicyContext []PolicyRef     `json:"policy_context"`
-		Evidence      []EvidenceRef   `json:"evidence"`
-		Trace         TraceInfo       `json:"trace"`
-		Decision      DecisionLabel   `json:"decision"`
-		Outcome       OutcomeLabel    `json:"outcome"`
-		Provenance    ProvenanceInfo  `json:"provenance"`
+		SchemaVersion int            `json:"schema_version"`
+		TenantScope   TenantScope    `json:"tenant_scope"`
+		Workspace     WorkspaceInfo  `json:"workspace"`
+		Task          TaskInfo       `json:"task"`
+		StateBefore   StateBefore    `json:"state_before"`
+		PolicyContext []PolicyRef    `json:"policy_context"`
+		Evidence      []EvidenceRef  `json:"evidence"`
+		Trace         TraceInfo      `json:"trace"`
+		Decision      DecisionLabel  `json:"decision"`
+		Outcome       OutcomeLabel   `json:"outcome"`
+		Provenance    ProvenanceInfo `json:"provenance"`
 	}
 	ce := canonicalEpisode{
 		SchemaVersion: e.SchemaVersion,
@@ -345,22 +351,22 @@ type ContrastSet struct {
 }
 
 type InterventionInfo struct {
-	Field          string `json:"field"`
-	Before         string `json:"before"`
-	After          string `json:"after"`
-	SemanticDelta  string `json:"semantic_delta"`
+	Field         string `json:"field"`
+	Before        string `json:"before"`
+	After         string `json:"after"`
+	SemanticDelta string `json:"semantic_delta"`
 }
 
 type ExpectedDiff struct {
-	AnchorAction     string   `json:"anchor_action"`
-	VariantAction    string   `json:"variant_action"`
-	InvariantFields  []string `json:"invariant_fields"`
+	AnchorAction    string   `json:"anchor_action"`
+	VariantAction   string   `json:"variant_action"`
+	InvariantFields []string `json:"invariant_fields"`
 }
 
 type ReviewInfo struct {
-	Status       ReviewStatus `json:"status"`
-	Reviewer     string       `json:"reviewer"`
-	RubricVersion string      `json:"rubric_version"`
+	Status        ReviewStatus `json:"status"`
+	Reviewer      string       `json:"reviewer"`
+	RubricVersion string       `json:"rubric_version"`
 }
 
 func (c *ContrastSet) Validate() error {
@@ -435,22 +441,26 @@ func (c *ContrastSet) VerifyContrastSetID() error {
 }
 
 type DatasetManifest struct {
-	SchemaVersion     int            `json:"schema_version"`
-	ManifestID        string         `json:"manifest_id"`
-	CreatedAt         time.Time      `json:"created_at"`
-	PolicyBundleHash  string         `json:"policy_bundle_hash"`
-	RedactionVersion  string         `json:"redaction_version"`
-	EmbeddingModel    string         `json:"embedding_model"`
-	EmbeddingVersion  string         `json:"embedding_version"`
-	EmbeddingDims     int            `json:"embedding_dims"`
-	TokenizerVersion  string         `json:"tokenizer_version"`
-	EpisodeCount      int            `json:"episode_count"`
-	ContrastSetCount  int            `json:"contrast_set_count"`
-	EpisodeIDs        []string       `json:"episode_ids"`
-	ContrastSetIDs    []string       `json:"contrast_set_ids"`
-	SplitAssignments  map[string]SplitName `json:"split_assignments"`
-	SourceHashes      []string       `json:"source_hashes"`
-	License           string         `json:"license"`
+	SchemaVersion    int                  `json:"schema_version"`
+	ManifestID       string               `json:"manifest_id"`
+	CreatedAt        time.Time            `json:"created_at"`
+	PolicyBundleHash string               `json:"policy_bundle_hash"`
+	RedactionVersion string               `json:"redaction_version"`
+	EmbeddingModel   string               `json:"embedding_model"`
+	EmbeddingVersion string               `json:"embedding_version"`
+	EmbeddingDims    int                  `json:"embedding_dims"`
+	TokenizerVersion string               `json:"tokenizer_version"`
+	EpisodeCount     int                  `json:"episode_count"`
+	ContrastSetCount int                  `json:"contrast_set_count"`
+	EpisodeIDs       []string             `json:"episode_ids"`
+	ContrastSetIDs   []string             `json:"contrast_set_ids"`
+	SplitAssignments map[string]SplitName `json:"split_assignments"`
+	SourceHashes     []string             `json:"source_hashes"`
+	License          string               `json:"license"`
+	// OwnerOverride records (T-266 K6). omitempty keeps manifests without
+	// overrides byte-identical, so their manifest_id does not change.
+	OverrideCount int      `json:"override_count,omitempty"`
+	OverrideIDs   []string `json:"override_ids,omitempty"`
 }
 
 func (m *DatasetManifest) Validate() error {
@@ -490,8 +500,14 @@ func (m *DatasetManifest) Validate() error {
 	if len(m.ContrastSetIDs) != m.ContrastSetCount {
 		return fmt.Errorf("contrast_set_ids length (%d) != contrast_set_count (%d)", len(m.ContrastSetIDs), m.ContrastSetCount)
 	}
-	if len(m.SplitAssignments) != m.EpisodeCount+m.ContrastSetCount {
-		return fmt.Errorf("split_assignments length (%d) != total records (%d)", len(m.SplitAssignments), m.EpisodeCount+m.ContrastSetCount)
+	if m.OverrideCount < 0 {
+		return fmt.Errorf("negative override_count (%d)", m.OverrideCount)
+	}
+	if len(m.OverrideIDs) != m.OverrideCount {
+		return fmt.Errorf("override_ids length (%d) != override_count (%d)", len(m.OverrideIDs), m.OverrideCount)
+	}
+	if total := m.EpisodeCount + m.ContrastSetCount + m.OverrideCount; len(m.SplitAssignments) != total {
+		return fmt.Errorf("split_assignments length (%d) != total records (%d)", len(m.SplitAssignments), total)
 	}
 	for id, split := range m.SplitAssignments {
 		if split != SplitTrain && split != SplitValidation && split != SplitTest {
@@ -511,46 +527,87 @@ func (m *DatasetManifest) Validate() error {
 		}
 		seen[id] = true
 	}
+	for _, id := range m.OverrideIDs {
+		if seen[id] {
+			return fmt.Errorf("duplicate override_id in manifest: %s", id)
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
+// VerifyOverrideSplits checks the split lock for OwnerOverride records: every
+// override is listed in override_ids, its anchor episode is in the manifest,
+// and it sits in exactly its anchor's split (an override never crosses splits).
+func (m *DatasetManifest) VerifyOverrideSplits(overrides []OwnerOverride) error {
+	listed := make(map[string]bool, len(m.OverrideIDs))
+	for _, id := range m.OverrideIDs {
+		listed[id] = true
+	}
+	episodes := make(map[string]bool, len(m.EpisodeIDs))
+	for _, id := range m.EpisodeIDs {
+		episodes[id] = true
+	}
+	for i := range overrides {
+		o := &overrides[i]
+		if !listed[o.OverrideID] {
+			return fmt.Errorf("override %s is not listed in override_ids", o.OverrideID)
+		}
+		if !episodes[o.AnchorEpisodeID] {
+			return fmt.Errorf("%w: override %s anchor %s is not in the manifest", ErrSplitLeakage, o.OverrideID, o.AnchorEpisodeID)
+		}
+		anchor, okA := m.SplitAssignments[o.AnchorEpisodeID]
+		own, okO := m.SplitAssignments[o.OverrideID]
+		if !okA || !okO || anchor != own {
+			return fmt.Errorf("%w: override %s split %q != anchor split %q", ErrSplitLeakage, o.OverrideID, own, anchor)
+		}
+	}
 	return nil
 }
 
 func (m *DatasetManifest) ComputeManifestID() string {
 	type canonicalManifest struct {
-		SchemaVersion     int            `json:"schema_version"`
-		CreatedAt         time.Time      `json:"created_at"`
-		PolicyBundleHash  string         `json:"policy_bundle_hash"`
-		RedactionVersion  string         `json:"redaction_version"`
-		EmbeddingModel    string         `json:"embedding_model"`
-		EmbeddingVersion  string         `json:"embedding_version"`
-		EmbeddingDims     int            `json:"embedding_dims"`
-		TokenizerVersion  string         `json:"tokenizer_version"`
-		EpisodeCount      int            `json:"episode_count"`
-		ContrastSetCount  int            `json:"contrast_set_count"`
-		EpisodeIDs        []string       `json:"episode_ids"`
-		ContrastSetIDs    []string       `json:"contrast_set_ids"`
-		SplitAssignments  map[string]SplitName `json:"split_assignments"`
-		SourceHashes      []string       `json:"source_hashes"`
-		License           string         `json:"license"`
+		SchemaVersion    int                  `json:"schema_version"`
+		CreatedAt        time.Time            `json:"created_at"`
+		PolicyBundleHash string               `json:"policy_bundle_hash"`
+		RedactionVersion string               `json:"redaction_version"`
+		EmbeddingModel   string               `json:"embedding_model"`
+		EmbeddingVersion string               `json:"embedding_version"`
+		EmbeddingDims    int                  `json:"embedding_dims"`
+		TokenizerVersion string               `json:"tokenizer_version"`
+		EpisodeCount     int                  `json:"episode_count"`
+		ContrastSetCount int                  `json:"contrast_set_count"`
+		EpisodeIDs       []string             `json:"episode_ids"`
+		ContrastSetIDs   []string             `json:"contrast_set_ids"`
+		SplitAssignments map[string]SplitName `json:"split_assignments"`
+		SourceHashes     []string             `json:"source_hashes"`
+		License          string               `json:"license"`
+		OverrideCount    int                  `json:"override_count,omitempty"`
+		OverrideIDs      []string             `json:"override_ids,omitempty"`
 	}
-	
+
 	sortedEpisodes := make([]string, len(m.EpisodeIDs))
 	copy(sortedEpisodes, m.EpisodeIDs)
 	sort.Strings(sortedEpisodes)
-	
+
 	sortedContrasts := make([]string, len(m.ContrastSetIDs))
 	copy(sortedContrasts, m.ContrastSetIDs)
 	sort.Strings(sortedContrasts)
-	
+
+	sortedOverrides := make([]string, len(m.OverrideIDs))
+	copy(sortedOverrides, m.OverrideIDs)
+	sort.Strings(sortedOverrides)
+
 	sortedSources := make([]string, len(m.SourceHashes))
 	copy(sortedSources, m.SourceHashes)
 	sort.Strings(sortedSources)
-	
+
 	sortedSplits := make([]string, 0, len(m.SplitAssignments))
 	for k, v := range m.SplitAssignments {
 		sortedSplits = append(sortedSplits, k+":"+string(v))
 	}
 	sort.Strings(sortedSplits)
-	
+
 	cm := canonicalManifest{
 		SchemaVersion:    m.SchemaVersion,
 		CreatedAt:        m.CreatedAt,
@@ -567,6 +624,8 @@ func (m *DatasetManifest) ComputeManifestID() string {
 		SplitAssignments: m.SplitAssignments,
 		SourceHashes:     sortedSources,
 		License:          m.License,
+		OverrideCount:    m.OverrideCount,
+		OverrideIDs:      sortedOverrides,
 	}
 	data, _ := json.Marshal(cm)
 	hash := sha256.Sum256(data)
@@ -582,10 +641,10 @@ func (m *DatasetManifest) VerifyManifestID() error {
 }
 
 type SplitLock struct {
-	SchemaVersion   int                 `json:"schema_version"`
-	ManifestID      string              `json:"manifest_id"`
+	SchemaVersion    int                  `json:"schema_version"`
+	ManifestID       string               `json:"manifest_id"`
 	SplitAssignments map[string]SplitName `json:"split_assignments"`
-	CreatedAt       time.Time           `json:"created_at"`
+	CreatedAt        time.Time            `json:"created_at"`
 }
 
 func NewSplitLock(manifest *DatasetManifest) *SplitLock {
@@ -617,28 +676,28 @@ func (s *SplitLock) VerifyAgainstManifest(m *DatasetManifest) error {
 }
 
 type QuarantineRecord struct {
-	SchemaVersion  int            `json:"schema_version"`
-	RecordID       string         `json:"record_id"`
-	RecordKind     string         `json:"record_kind"`
-	OriginalData   json.RawMessage `json:"original_data"`
-	Reason         string         `json:"reason"`
-	DetectedAt     time.Time      `json:"detected_at"`
+	SchemaVersion   int             `json:"schema_version"`
+	RecordID        string          `json:"record_id"`
+	RecordKind      string          `json:"record_kind"`
+	OriginalData    json.RawMessage `json:"original_data"`
+	Reason          string          `json:"reason"`
+	DetectedAt      time.Time       `json:"detected_at"`
 	RedactionStatus RedactionStatus `json:"redaction_status"`
 }
 
 type DataCard struct {
-	ManifestID       string            `json:"manifest_id"`
-	GeneratedAt      time.Time         `json:"generated_at"`
-	EpisodeCount     int               `json:"episode_count"`
-	ContrastSetCount int               `json:"contrast_set_count"`
-	SplitCounts      map[SplitName]int `json:"split_counts"`
-	IntentCounts     map[Intent]int    `json:"intent_counts"`
-	RiskCounts       map[RiskLevel]int `json:"risk_counts"`
+	ManifestID       string                `json:"manifest_id"`
+	GeneratedAt      time.Time             `json:"generated_at"`
+	EpisodeCount     int                   `json:"episode_count"`
+	ContrastSetCount int                   `json:"contrast_set_count"`
+	SplitCounts      map[SplitName]int     `json:"split_counts"`
+	IntentCounts     map[Intent]int        `json:"intent_counts"`
+	RiskCounts       map[RiskLevel]int     `json:"risk_counts"`
 	OutcomeCounts    map[OutcomeStatus]int `json:"outcome_counts"`
-	PolicyRefCounts  map[string]int    `json:"policy_ref_counts"`
-	SourceLicenses   map[string]int    `json:"source_licenses"`
-	RedactionVersion string            `json:"redaction_version"`
-	EmbeddingModel   string            `json:"embedding_model"`
-	TokenizerVersion string            `json:"tokenizer_version"`
-	Notes            string            `json:"notes,omitempty"`
+	PolicyRefCounts  map[string]int        `json:"policy_ref_counts"`
+	SourceLicenses   map[string]int        `json:"source_licenses"`
+	RedactionVersion string                `json:"redaction_version"`
+	EmbeddingModel   string                `json:"embedding_model"`
+	TokenizerVersion string                `json:"tokenizer_version"`
+	Notes            string                `json:"notes,omitempty"`
 }

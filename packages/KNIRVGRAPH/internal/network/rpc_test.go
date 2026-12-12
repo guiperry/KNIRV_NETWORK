@@ -1,12 +1,12 @@
 package network
 
 import (
-	"KNIRVGRAPH/internal/graphchain"
-	"KNIRVGRAPH/internal/locator"
-	"KNIRVGRAPH/internal/storage"
-	"KNIRVGRAPH/internal/types"
 	"bytes"
 	"encoding/json"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/graphchain"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"net/http"
 	"net/http/httptest"
 	"testing"

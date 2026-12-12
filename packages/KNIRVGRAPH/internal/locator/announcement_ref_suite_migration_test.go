@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
 )
 
 // One run moves both prefixes, reports suite counts apart from node counts, and writes one marker.

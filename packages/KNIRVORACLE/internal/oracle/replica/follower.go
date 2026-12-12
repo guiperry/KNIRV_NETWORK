@@ -104,6 +104,7 @@ type Status struct {
 	LagSeconds        int64    `json:"lag_seconds"`
 	Diverged          bool     `json:"diverged"`
 	Paused            bool     `json:"paused"`
+	PausedReason      string   `json:"paused_reason,omitempty"` // why paused, when known (PausedReasonRateLimited)
 	UnverifiedClasses []string `json:"unverified_classes,omitempty"`
 }
 
@@ -119,6 +120,10 @@ type Follower struct {
 	onApplied   func(Snapshot) error
 	syncMu      sync.Mutex
 	retries     map[string]sourceRetry
+	// rateLimitWindow bounds how long only-429 rounds keep eligibility;
+	// rateLimitedSince is the start of the current only-429 run (zero = none).
+	rateLimitWindow  time.Duration
+	rateLimitedSince time.Time
 
 	mu       sync.RWMutex
 	snapshot Snapshot
@@ -131,6 +136,38 @@ type Follower struct {
 type sourceRetry struct {
 	failures uint
 	next     time.Time
+	// rateLimited marks a wait set by a 429 (RateLimitedError): the source is
+	// busy, not failing, so it neither grows the backoff nor pauses the mirror.
+	rateLimited bool
+}
+
+// maxRateLimitedWait caps how long SyncSources skips a rate-limited source.
+const maxRateLimitedWait = 30 * time.Second
+
+// A source that only answers 429 keeps the mirror's eligibility for a bounded
+// window; after it the standby is paused with PausedReasonRateLimited, and the
+// next successful pull resumes it. The window is configurable:
+//
+//	ORACLE_REPLICATION_RATE_LIMIT_PAUSE  Go duration > 0 (e.g. "5m"); default 5m
+//
+// A set but invalid value makes Open fail.
+const (
+	DefaultRateLimitPauseWindow = 5 * time.Minute
+	PausedReasonRateLimited     = "rate limited"
+
+	envRateLimitPauseWindow = "ORACLE_REPLICATION_RATE_LIMIT_PAUSE"
+)
+
+func rateLimitPauseWindow() (time.Duration, error) {
+	raw := os.Getenv(envRateLimitPauseWindow)
+	if raw == "" {
+		return DefaultRateLimitPauseWindow, nil
+	}
+	window, err := time.ParseDuration(raw)
+	if err != nil || window <= 0 {
+		return 0, fmt.Errorf("replica: invalid %s: %q (want a Go duration > 0, e.g. 5m)", envRateLimitPauseWindow, raw)
+	}
+	return window, nil
 }
 
 func retryKey(index int, source Source) string {
@@ -147,11 +184,15 @@ func Open(path, trustAnchor string) (*Follower, error) {
 	if path == "" {
 		return nil, fmt.Errorf("replica: state path is required")
 	}
+	window, err := rateLimitPauseWindow()
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, fmt.Errorf("replica: create directory: %w", err)
 	}
 	f := &Follower{path: path, trustAnchor: trustAnchor, now: time.Now, verifyHead: replication.VerifyHead, compare: replication.Compare,
-		status: Status{Paused: true, UnverifiedClasses: []string{"R1", "R2", "R3", "R4", "R5", "R6"}}}
+		status: Status{Paused: true, UnverifiedClasses: []string{"R1", "R2", "R3", "R4", "R5", "R6"}}, rateLimitWindow: window}
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return f, nil
@@ -205,6 +246,15 @@ func (f *Follower) SetPaused(paused bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.status.Paused = paused
+	f.status.PausedReason = ""
+}
+
+// pauseWithReason pauses the standby and records why (shown in its status).
+func (f *Follower) pauseWithReason(reason string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status.Paused = true
+	f.status.PausedReason = reason
 }
 
 // ClearDivergence is the deliberately narrow recovery operation for a forked
@@ -253,7 +303,9 @@ func (f *Follower) ClearDivergence(expectedHeadHash string) error {
 }
 
 // SyncSources tries the configured sources in order. Failure of every source
-// pauses eligibility until a later successful pull.
+// pauses eligibility until a later successful pull. A source that only
+// answered 429 (ErrRateLimited) is retried after its Retry-After and does not
+// pause the mirror; any other error still pauses it (fail closed).
 func (f *Follower) SyncSources(ctx context.Context, sources []Source) error {
 	f.syncMu.Lock()
 	defer f.syncMu.Unlock()
@@ -270,18 +322,39 @@ func (f *Follower) SyncSources(ctx context.Context, sources []Source) error {
 		}
 	}
 	var lastErr error
+	rateLimitedOnly := len(sources) > 0
 	for index, source := range sources {
 		key := retryKey(index, source)
 		retry := f.retries[key]
 		if f.now().Before(retry.next) {
+			if !retry.rateLimited {
+				rateLimitedOnly = false
+			}
 			continue
 		}
 		if err := f.Sync(ctx, source); err == nil {
 			delete(f.retries, key)
+			f.rateLimitedSince = time.Time{}
 			f.SetPaused(false)
 			return nil
 		} else {
 			lastErr = err
+			var limited *RateLimitedError
+			if errors.As(err, &limited) {
+				wait := limited.RetryAfter
+				if wait <= 0 {
+					wait = defaultRetryAfter
+				}
+				if wait > maxRateLimitedWait {
+					wait = maxRateLimitedWait
+				}
+				retry.next = f.now().Add(wait)
+				retry.rateLimited = true
+				f.retries[key] = retry
+				continue
+			}
+			rateLimitedOnly = false
+			retry.rateLimited = false
 			if retry.failures < 8 {
 				retry.failures++
 			}
@@ -296,6 +369,27 @@ func (f *Follower) SyncSources(ctx context.Context, sources []Source) error {
 			}
 		}
 	}
+	if rateLimitedOnly {
+		// Every source is only busy: keep the current eligibility, but only for
+		// a bounded window. After it the standby pauses with a reason.
+		if lastErr == nil {
+			lastErr = fmt.Errorf("%w: waiting for Retry-After", ErrRateLimited)
+		}
+		now := f.now()
+		if f.rateLimitedSince.IsZero() {
+			f.rateLimitedSince = now
+		}
+		window := f.rateLimitWindow
+		if window <= 0 {
+			window = DefaultRateLimitPauseWindow
+		}
+		if now.Sub(f.rateLimitedSince) >= window {
+			f.pauseWithReason(PausedReasonRateLimited)
+			return fmt.Errorf("replica: standby paused (%s): only 429 answers for %s: %w", PausedReasonRateLimited, now.Sub(f.rateLimitedSince), lastErr)
+		}
+		return lastErr
+	}
+	f.rateLimitedSince = time.Time{}
 	f.SetPaused(true)
 	if lastErr == nil {
 		lastErr = fmt.Errorf("replica: no source ready")
@@ -573,15 +667,10 @@ func cloneState(in *ledger.State) (*ledger.State, error) {
 	if in == nil {
 		return ledger.NewState(), nil
 	}
-	body, err := json.Marshal(in)
-	if err != nil {
-		return nil, fmt.Errorf("replica: encode local state: %w", err)
-	}
-	var out ledger.State
-	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, fmt.Errorf("replica: decode local state: %w", err)
-	}
-	return &out, nil
+	// Clone is a real deep copy that keeps every map non-nil. A JSON round trip
+	// does not: Bonds, SpendHolds and Starters are omitempty, so an empty map came
+	// back nil and the first replayed hold or starter record panicked (T-197).
+	return in.Clone(), nil
 }
 
 func (f *Follower) persist(snapshot Snapshot, status Status) error {

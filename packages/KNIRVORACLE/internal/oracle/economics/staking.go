@@ -12,6 +12,19 @@ import (
 	"go.uber.org/zap"
 )
 
+// DefaultMinStakeNRN is the built-in minimum stake in WHOLE NRN (Q506 F2). The
+// base-unit minimum is this times 10^Decimals() of the token (1000 NRN is 10^21 base
+// units at 18 decimals); it is computed with math/big, never a literal. The Oracle
+// config key ORACLE_MIN_STAKE_NRN (OracleConfig.MinStakeNRN) overrides it.
+const DefaultMinStakeNRN uint64 = 1000
+
+// wholeNRNToBaseUnits returns whole x 10^decimals as a fresh *big.Int. It never
+// multiplies in uint64, so no whole-NRN value can overflow.
+func wholeNRNToBaseUnits(whole uint64, decimals uint8) *big.Int {
+	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(decimals)), nil)
+	return new(big.Int).Mul(new(big.Int).SetUint64(whole), scale)
+}
+
 // StakeStatus represents the status of a stake
 type StakeStatus int
 
@@ -85,7 +98,7 @@ func NewStakingManager(nrnToken *token.NRN, logger *zap.Logger) *StakingManager 
 		chainBonds:      make(map[string]*ChainBond),
 		bondedByStaker:  make(map[types.Address]*big.Int),
 		totalStaked:     big.NewInt(0),
-		minStake:        big.NewInt(1000000000), // 1000 NRN minimum
+		minStake:        wholeNRNToBaseUnits(DefaultMinStakeNRN, nrnToken.Decimals()),
 		unbondingPeriod: 28 * 24 * time.Hour,
 		escrowAddress:   escrowAddress,
 		logger:          logger,
@@ -432,6 +445,23 @@ func cloneStake(stake *Stake) *Stake {
 		out.UnbondingAt = &when
 	}
 	return &out
+}
+
+// SetMinStakeNRN sets the minimum stake in WHOLE NRN, converted with the token's
+// Decimals() (math/big). Zero is refused (it would remove the floor); the minimum
+// applies only to NEW Stake calls: existing stakes are never changed or unstaked.
+func (sm *StakingManager) SetMinStakeNRN(whole uint64) error {
+	if whole == 0 {
+		return fmt.Errorf("minimum stake must be positive")
+	}
+	return sm.SetMinStake(wholeNRNToBaseUnits(whole, sm.nrnToken.Decimals()))
+}
+
+// MinStake returns a copy of the current minimum stake in base units.
+func (sm *StakingManager) MinStake() *big.Int {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	return new(big.Int).Set(sm.minStake)
 }
 
 // SetMinStake sets the minimum stake amount

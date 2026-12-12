@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
 
 	"github.com/gorilla/mux"
 	"go.uber.org/zap"

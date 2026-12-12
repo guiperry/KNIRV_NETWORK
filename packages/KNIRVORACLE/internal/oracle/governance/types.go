@@ -222,12 +222,12 @@ type NetworkParameters struct {
 // DefaultNetworkParameters returns the default network parameters
 func DefaultNetworkParameters() *NetworkParameters {
 	return &NetworkParameters{
-		ProposalDeposit:    big.NewInt(100000000), // 100 NRN
-		VotingPeriod:       50400,                 // ~7 days at 5s/block
+		ProposalDeposit:    MinValidatorStakeBaseUnits(DefaultProposalDepositNRN, DefaultNRNDecimals),
+		VotingPeriod:       50400, // ~7 days at 5s/block
 		QuorumThreshold:    0.33,
 		PassThreshold:      0.5,
 		VetoThreshold:      0.33,
-		MinValidatorStake:  big.NewInt(1000000000), // 1000 NRN
+		MinValidatorStake:  MinValidatorStakeBaseUnits(DefaultMinValidatorStakeNRN, DefaultNRNDecimals), // 1000 NRN at 18 decimals
 		MaxValidators:      100,
 		UnbondingPeriod:    201600, // ~28 days
 		SlashingPercentage: 0.05,

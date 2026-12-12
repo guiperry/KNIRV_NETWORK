@@ -1,13 +1,6 @@
 package network
 
 import (
-	"KNIRVGRAPH/internal/drq"
-	"KNIRVGRAPH/internal/economics"
-	"KNIRVGRAPH/internal/indexing"
-	"KNIRVGRAPH/internal/locator"
-	graphmetrics "KNIRVGRAPH/internal/metrics"
-	"KNIRVGRAPH/internal/query"
-	"KNIRVGRAPH/internal/types"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -15,6 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/drq"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/economics"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/indexing"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
+	graphmetrics "github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/metrics"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/query"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"net"
 	"net/http"
 	"os"
@@ -636,6 +636,12 @@ func (rpc *RPCServer) getAllErrors(w http.ResponseWriter, r *http.Request) {
 	}
 	// The backend (internal token) reads the full record, so its Testlab and
 	// dataset routes keep code_context and project_path (Q83).
+	// A trusted forwarder may ask for one owner's view (own private nodes plus
+	// public ones); the header is honored only with a valid internal token.
+	if nodes, ok := rpc.ownerScopedErrors(r); ok {
+		json.NewEncoder(w).Encode(nodes)
+		return
+	}
 	if internalTokenOK(r) {
 		json.NewEncoder(w).Encode(rpc.nrvSystem.GetAllErrorNodes())
 		return

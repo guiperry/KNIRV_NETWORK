@@ -41,9 +41,9 @@ func TestLauncherOraclePromoterImplementsContract(t *testing.T) {
 // swap calls, so the integration test can assert the production NewOracleManager
 // path actually invokes the promoter.
 type fakeAppRolePromoter struct {
-	mu      sync.Mutex
-	promote int
-	swap    int
+	mu       sync.Mutex
+	promote  int
+	swap     int
 	lastRole string
 }
 
@@ -129,6 +129,11 @@ func TestNewOracleManagerRejectsNilPromoterRegression(t *testing.T) {
 // (it builds with OraclePromoter{} directly) and therefore does not protect the
 // production call site.
 func TestStartupConstructsOracleFailoverManagerWithPromoter(t *testing.T) {
+	// startOpenBao reads the launcher token from <config dir>/openbao.env: give it a private temp
+	// config dir with a FAKE 0600 file instead of the host's real config dir.
+	t.Setenv("KNIRV_CONFIG_DIR", t.TempDir())
+	t.Setenv("KNIRV_APP_DATA_DIR", t.TempDir())
+	useFakeRecoveryEnv(t)
 	app := &ServerApp{
 		config: &Config{Secrets: SecretsConfig{OpenBao: OpenBaoConfig{Enabled: true}}},
 		bao:    &fakeBaoManager{},

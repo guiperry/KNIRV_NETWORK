@@ -7,9 +7,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"KNIRVGRAPH/internal/drq"
-	"KNIRVGRAPH/internal/indexing"
-	"KNIRVGRAPH/internal/query"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/drq"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/indexing"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/query"
 
 	"go.uber.org/zap"
 )

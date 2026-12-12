@@ -16,6 +16,8 @@ func TestChainBondLocksAndSlashesStakedNRN(t *testing.T) {
 	}
 	engine := NewEconomicsEngine(nrn, zap.NewNop())
 	owner := nrn.Owner()
+	// Q506 F2: this fixture works at the old tiny scale; the real minimum is 1000 NRN at 18 decimals.
+	_ = engine.GetStakingManager().SetMinStake(big.NewInt(1_000_000_000))
 	if _, err := engine.GetStakingManager().Stake(owner, big.NewInt(2_000_000_000)); err != nil {
 		t.Fatalf("stake: %v", err)
 	}

@@ -6,9 +6,9 @@ name: proto drift check
 # and scripts/proto-check.sh diffs it against the committed file. It never writes into
 # the tree.
 #
-# EXPECTED: this check shows DRIFT until the owner's regeneration commit lands
-# (Q474, closed by Ori). A DRIFT failure before that commit is the correct result,
-# not a broken workflow.
+# EXPECTED: PASS. The regenerated graph.pb.go files were committed (b7d17d7d7,
+# 2026-11-23) and Q474 is closed. A DRIFT failure now means the committed file no
+# longer matches shared-proto/graph/v1/graph.proto under the pins below: regenerate it.
 #
 # Pins (the versions that produced the committed graph.pb.go, see scripts/proto-gen.sh):
 #   protoc         25.7       (libprotoc 25.7; header protoc v4.25.7)

@@ -20,10 +20,10 @@ func TestAddResource(t *testing.T) {
 	rc := NewResourceCache()
 
 	resource := ResourceEntry{
-		ID:          "skill-123",
-		Type:        "skill",
+		ID:           "skill-123",
+		Type:         "skill",
 		Multiaddress: "/ip4/127.0.0.1/tcp/4001",
-		Source:      "knirvgraph",
+		Source:       "knirvgraph",
 	}
 
 	rc.AddResource(resource)
@@ -50,18 +50,18 @@ func TestAddResource_Update(t *testing.T) {
 	rc := NewResourceCache()
 
 	r1 := ResourceEntry{
-		ID:          "cap-1",
-		Type:        "capability",
+		ID:           "cap-1",
+		Type:         "capability",
 		Multiaddress: "/ip4/1.2.3.4/tcp/4001",
-		Source:      "knirvchain",
+		Source:       "knirvchain",
 	}
 	rc.AddResource(r1)
 
 	r2 := ResourceEntry{
-		ID:          "cap-1",
-		Type:        "capability",
+		ID:           "cap-1",
+		Type:         "capability",
 		Multiaddress: "/ip4/5.6.7.8/tcp/4002",
-		Source:      "knirvchain",
+		Source:       "knirvchain",
 	}
 	rc.AddResource(r2)
 
@@ -116,10 +116,10 @@ func TestConcurrentAccess(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			rc.AddResource(ResourceEntry{
-				ID:          string(rune('a' + idx)),
-				Type:        "skill",
+				ID:           string(rune('a' + idx)),
+				Type:         "skill",
 				Multiaddress: "/ip4/127.0.0.1/tcp/4001",
-				Source:      "knirvgraph",
+				Source:       "knirvgraph",
 			})
 		}(i)
 	}

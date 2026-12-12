@@ -3,7 +3,7 @@ package processing
 import (
 	"testing"
 
-	"KNIRVGRAPH/internal/types"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 )
 
 func TestExtractorEntities(t *testing.T) {

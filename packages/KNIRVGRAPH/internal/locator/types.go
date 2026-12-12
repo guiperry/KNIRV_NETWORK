@@ -3,7 +3,7 @@ package locator
 import (
 	"time"
 
-	"KNIRVGRAPH/internal/protocol/proto"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/protocol/proto"
 
 	"google.golang.org/protobuf/types/known/structpb"
 )

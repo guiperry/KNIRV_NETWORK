@@ -1,23 +1,24 @@
 package app
 
 import (
-	"KNIRVGRAPH/internal/dht"
-	"KNIRVGRAPH/internal/economics"
-	"KNIRVGRAPH/internal/embeddings"
-	"KNIRVGRAPH/internal/graphchain"
-	"KNIRVGRAPH/internal/indexing"
-	"KNIRVGRAPH/internal/locator"
-	"KNIRVGRAPH/internal/network"
-	"KNIRVGRAPH/internal/processing"
-	"KNIRVGRAPH/internal/query"
-	"KNIRVGRAPH/internal/retrieval"
-	"KNIRVGRAPH/internal/storage"
-	"KNIRVGRAPH/internal/synthesis"
-	"KNIRVGRAPH/internal/types"
-	"KNIRVGRAPH/internal/vector"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/grading"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/dht"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/economics"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/embeddings"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/graphchain"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/indexing"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/network"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/processing"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/query"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/retrieval"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/synthesis"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/vector"
 	"github.com/guiperry/text-embedder/pkg/embed"
 	"net"
 	"net/http"
@@ -30,6 +31,16 @@ import (
 
 	"go.uber.org/zap"
 )
+
+// newErrorTestSuiteStore builds the error-node test-suite store with the
+// production NRV bracket encoder, so a suite seals at
+// locator.ErrorTestSuiteSize contributions (D8.1). It is the same encoder
+// backend_server uses to verify sealed suites (grading.GradeVerified with
+// grading.NewNRVBracketEncoder), so seal and verify stay byte-identical. The
+// encoder is stateless: no key and no config.
+func newErrorTestSuiteStore(kv locator.KV) *locator.ErrorTestSuiteStore {
+	return locator.NewErrorTestSuiteStore(kv).WithBracketEncoder(grading.NewNRVBracketEncoder())
+}
 
 func getOracleSocketPath() string {
 	if envPath := strings.TrimSpace(os.Getenv("KNIRV_APP_DATA_DIR")); envPath != "" {
@@ -403,7 +414,7 @@ func NewApp(homeDir string, rpcPort int, enableAutoRelay bool) (*App, error) {
 	// Error-node test suites: the tests KNIRVARENA contributors write for each
 	// error, sealed at locator.ErrorTestSuiteSize and shared by swarm-solution
 	// grading and KNIRVSERVER's badge-credential benchmark.
-	rpc.SetErrorTestSuiteStore(locator.NewErrorTestSuiteStore(storageInstance))
+	rpc.SetErrorTestSuiteStore(newErrorTestSuiteStore(storageInstance))
 	// Fail closed (Q461): error commits are stored only when the signer trust
 	// store is configured and loads. A missing or bad file never stops the node:
 	// every error commit is refused and health reports the verifier degraded.
@@ -662,7 +673,7 @@ func NewAppWithConfig(homeDir string, rpcPort int, appConfig *Config, enableAuto
 	// Error-node test suites: the tests KNIRVARENA contributors write for each
 	// error, sealed at locator.ErrorTestSuiteSize and shared by swarm-solution
 	// grading and KNIRVSERVER's badge-credential benchmark.
-	rpc.SetErrorTestSuiteStore(locator.NewErrorTestSuiteStore(storageInstance))
+	rpc.SetErrorTestSuiteStore(newErrorTestSuiteStore(storageInstance))
 	// Fail closed (Q461): error commits are stored only when the signer trust
 	// store is configured and loads. A missing or bad file never stops the node:
 	// every error commit is refused and health reports the verifier degraded.

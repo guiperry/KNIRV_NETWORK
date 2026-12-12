@@ -30,6 +30,9 @@ type OracleRoutes struct {
 	logger         *zap.Logger
 	mintMu         sync.Mutex
 	usedMintNonces map[string]time.Time
+	// rentals is the persisted lease (rental) store behind the rental routes
+	// (rental.go); opened on first use from the Oracle's data directory.
+	rentals rentalStoreHolder
 }
 
 // NewOracleRoutes creates a new oracle routes handler
@@ -340,9 +343,9 @@ func (r *OracleRoutes) handleBondHold(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 	var reqBody struct {
-		HoldID    string                   `json:"hold_id"`
-		Hold      signing.BondHold    `json:"hold"`
-		Signature string                   `json:"signature"`
+		HoldID    string           `json:"hold_id"`
+		Hold      signing.BondHold `json:"hold"`
+		Signature string           `json:"signature"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&reqBody); err != nil {
 		http.Error(w, fmt.Sprintf("Invalid request: %v", err), http.StatusBadRequest)
@@ -403,7 +406,12 @@ func (r *OracleRoutes) handleProposals(w http.ResponseWriter, req *http.Request)
 			Nonce     uint64                     `json:"nonce"`
 			Signature string                     `json:"signature"`
 		}
-		if err := json.NewDecoder(req.Body).Decode(&submit); err != nil {
+		// UseNumber: proposal Content numbers stay json.Number with the client's
+		// exact text (amounts of 1e21 and more, above 2^53), instead of float64
+		// (T-195). The authorization payload below re-marshals that same text.
+		dec := json.NewDecoder(req.Body)
+		dec.UseNumber()
+		if err := dec.Decode(&submit); err != nil {
 			http.Error(w, fmt.Sprintf("Invalid request: %v", err), http.StatusBadRequest)
 			return
 		}

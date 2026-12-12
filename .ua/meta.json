@@ -1,5 +1,6 @@
 {
-  "gitCommitHash": "bab3ea974be8147aa4966a8009a0868a7384d688",
-  "analyzedAt": "2026-11-05T06:25:44.913Z",
-  "generatedWith": "understand-anything"
+  "lastAnalyzedAt": "2026-12-09T06:46:48.058338+00:00",
+  "gitCommitHash": "018016d552654d6257bf541647b2978bd7d77bf6",
+  "version": "1.0.0",
+  "analyzedFiles": 5170
 }

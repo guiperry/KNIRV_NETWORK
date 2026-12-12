@@ -4,7 +4,8 @@ package routes
 // token-level spend-hold lifecycle in token/spendhold.go over HTTP:
 //
 //	POST /oracle/v3/spend/hold     open a per-Connection hold (operator-signed)
-//	POST /oracle/v3/spend/capture  capture one call's cost against an open hold
+//	POST /oracle/v3/spend/capture  capture one call's cost against an open hold,
+//	                               only with an accepted delivery receipt id
 //	POST /oracle/v3/spend/close    settle a hold and refund the uncaptured remainder
 //
 // All three are gated by the internal service token, like the skill-economics
@@ -34,6 +35,7 @@ func spendHoldStatus(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, token.ErrSpendHoldExhausted),
 		errors.Is(err, token.ErrSpendCaptureConflict),
+		errors.Is(err, token.ErrSpendReceiptReused),
 		errors.Is(err, token.ErrSpendHoldClosed):
 		return http.StatusConflict
 	default:
@@ -93,9 +95,10 @@ func (r *OracleRoutes) handleSpendCapture(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	var body struct {
-		HoldID string `json:"hold_id"`
-		CallID string `json:"call_id"`
-		Cost   string `json:"cost"`
+		HoldID    string `json:"hold_id"`
+		CallID    string `json:"call_id"`
+		ReceiptID string `json:"receipt_id"`
+		Cost      string `json:"cost"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		http.Error(w, fmt.Sprintf("Invalid request: %v", err), http.StatusBadRequest)
@@ -109,12 +112,18 @@ func (r *OracleRoutes) handleSpendCapture(w http.ResponseWriter, req *http.Reque
 		http.Error(w, "call_id is required", http.StatusBadRequest)
 		return
 	}
+	// No receipt, no charge: the receipt id is required and checked before the cost is
+	// parsed or the hold is read (the internal token was already verified).
+	if err := token.ValidateReceiptID(body.ReceiptID); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	cost, ok := new(big.Int).SetString(strings.TrimSpace(body.Cost), 10)
 	if !ok || cost.Sign() < 0 {
 		http.Error(w, "cost must be a non-negative base-10 integer", http.StatusBadRequest)
 		return
 	}
-	if err := r.oracle.GetNRNToken().Capture(body.HoldID, body.CallID, cost, time.Now()); err != nil {
+	if err := r.oracle.GetNRNToken().CaptureWithReceipt(body.HoldID, body.CallID, body.ReceiptID, cost, time.Now()); err != nil {
 		http.Error(w, fmt.Sprintf("Spend capture failed: %v", err), spendHoldStatus(err))
 		return
 	}
@@ -142,7 +151,8 @@ func (r *OracleRoutes) handleSpendClose(w http.ResponseWriter, req *http.Request
 		http.Error(w, "hold_id is required", http.StatusBadRequest)
 		return
 	}
-	if err := r.oracle.GetNRNToken().CloseSpendHold(body.HoldID, time.Now()); err != nil {
+	var releaser token.AllowanceReleaser = r.oracle.GetNRNToken()
+	if err := releaser.ReleaseUnspent(body.HoldID, time.Now()); err != nil {
 		http.Error(w, fmt.Sprintf("Spend close failed: %v", err), spendHoldStatus(err))
 		return
 	}

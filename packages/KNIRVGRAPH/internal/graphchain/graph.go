@@ -1,11 +1,11 @@
 package graphchain
 
 import (
-	"KNIRVGRAPH/internal/operationlog"
-	"KNIRVGRAPH/internal/storage"
-	"KNIRVGRAPH/internal/types"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/operationlog"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"math/big"
 	"sort"
 	"sync"

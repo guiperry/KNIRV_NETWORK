@@ -1,7 +1,7 @@
 package processing
 
 import (
-	"KNIRVGRAPH/internal/types"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"regexp"
 	"strings"
 	"time"

@@ -1,11 +1,11 @@
 package embeddings
 
 import (
-	"KNIRVGRAPH/internal/types"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"io"
 	"net/http"
 	"os/exec"

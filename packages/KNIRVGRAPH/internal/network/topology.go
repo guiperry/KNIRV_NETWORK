@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"KNIRVGRAPH/internal/drq"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/drq"
 )
 
 func init() {

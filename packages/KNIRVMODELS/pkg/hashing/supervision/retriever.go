@@ -12,6 +12,7 @@ import (
 
 	"knirvmodels/pkg/embeddings"
 	"knirvmodels/pkg/hashing/schema"
+	"knirvmodels/pkg/hashing/supervision/admission"
 )
 
 const (
@@ -34,6 +35,16 @@ type IndexEntry struct {
 	Intent            string    `json:"intent"`
 	OutcomeVerified   bool      `json:"outcome_verified"`
 	CreatedAt         time.Time `json:"created_at"`
+	// T-266 K1. All omitempty: an index built before K1 has none of them and is read exactly as before
+	// (every entry gold or none, no precedent). Class is set from admission.Classify, there is no local
+	// rule; OutcomeVerified keeps meaning "gold" for JSON compatibility. The owner's note is NOT here.
+	Class          string `json:"class,omitempty"`
+	HumanAction    string `json:"human_action,omitempty"`
+	HumanNextPhase string `json:"human_next_phase,omitempty"`
+	// Partition is the (Stem, Cortex) partition the entry belongs to; SharedOptIn says its owner opted
+	// in to the shared HEAD. A contrast entry of another partition is never a precedent without opt-in.
+	Partition   string `json:"partition,omitempty"`
+	SharedOptIn bool   `json:"shared_opt_in,omitempty"`
 }
 type Index struct {
 	Version           int          `json:"version"`
@@ -47,7 +58,24 @@ type Index struct {
 func NewIndex(embedder string, dims int) *Index {
 	return &Index{Version: FormatVersion, EmbedderID: embedder, Dimensions: dims, Entries: []IndexEntry{}}
 }
+
+// AddOptions are the K1 inputs of an index entry that the episode alone cannot give.
+type AddOptions struct {
+	// Confirmation is the verified owner confirmation of this episode, or nil. With nil the entry is
+	// the legacy one (OutcomeVerified from the v2 compat rule, no Class): no contrast can exist without
+	// a confirmation, and nothing changes for a caller that never passes one.
+	Confirmation *admission.Confirmation
+	// Partition and SharedOptIn are copied to the entry (see IndexEntry).
+	Partition   string
+	SharedOptIn bool
+}
+
 func (idx *Index) Add(ep *schema.SupervisionEpisode, embed EmbeddingFunc) error {
+	return idx.AddWith(ep, embed, AddOptions{})
+}
+
+// AddWith adds an episode with the K1 options.
+func (idx *Index) AddWith(ep *schema.SupervisionEpisode, embed EmbeddingFunc, opts AddOptions) error {
 	if err := ep.Validate(); err != nil {
 		return err
 	}
@@ -69,7 +97,17 @@ func (idx *Index) Add(ep *schema.SupervisionEpisode, embed EmbeddingFunc) error 
 	for i, p := range ep.PolicyContext {
 		pol[i] = p.ID
 	}
-	idx.Entries = append(idx.Entries, IndexEntry{EpisodeID: ep.EpisodeID, Embedding: v, RecommendedAction: ep.Decision.RecommendedAction, NextPhase: string(ep.Decision.NextPhase), Risk: string(ep.Task.Risk), PolicyIDs: pol, RequiredEvidence: req, Intent: string(ep.Task.Intent), OutcomeVerified: ep.Outcome.Verified && !ep.Outcome.HumanOverride, CreatedAt: ep.Provenance.CreatedAt})
+	entry := IndexEntry{EpisodeID: ep.EpisodeID, Embedding: v, RecommendedAction: ep.Decision.RecommendedAction, NextPhase: string(ep.Decision.NextPhase), Risk: string(ep.Task.Risk), PolicyIDs: pol, RequiredEvidence: req, Intent: string(ep.Task.Intent), OutcomeVerified: admission.Admissible(ep.Outcome), CreatedAt: ep.Provenance.CreatedAt, Partition: opts.Partition, SharedOptIn: opts.SharedOptIn}
+	if opts.Confirmation != nil {
+		class, _ := admission.Classify(admission.Input{Outcome: ep.Outcome, Confirmation: opts.Confirmation})
+		entry.Class = string(class)
+		entry.OutcomeVerified = class == admission.ClassGold
+		if class == admission.ClassContrast {
+			entry.HumanAction = ep.Outcome.Override.HumanAction
+			entry.HumanNextPhase = ep.Outcome.Override.HumanNextPhase
+		}
+	}
+	idx.Entries = append(idx.Entries, entry)
 	return nil
 }
 func (idx *Index) Save(path string) error {
@@ -118,6 +156,9 @@ func (idx *Index) Validate() error {
 type RetrievalConfig struct {
 	K                                                    int
 	SimilarityThreshold, ConflictThreshold, MinConsensus float32
+	// Partition is the (Stem, Cortex) partition this retriever serves. A contrast entry of another
+	// partition is a precedent only when its SharedOptIn is set (T-266 K1, OQ-4 / T-267).
+	Partition string
 }
 
 func DefaultRetrievalConfig() *RetrievalConfig {
@@ -168,18 +209,34 @@ type SuperviseContext struct {
 	TaskSummary      schema.TaskInfo      `json:"task_summary"`
 }
 type SupervisorAdvice struct {
-	RecommendedAction   string   `json:"recommended_action"`
-	NextPhase           string   `json:"next_phase"`
-	MissingEvidence     []string `json:"missing_evidence,omitempty"`
-	PolicyReferences    []string `json:"policy_references,omitempty"`
-	Confidence          float32  `json:"confidence"`
-	Abstain             bool     `json:"abstain"`
-	AbstainReason       string   `json:"abstain_reason,omitempty"`
-	RetrievalRefs       []string `json:"retrieval_refs,omitempty"`
-	ModelVersion        string   `json:"model_version"`
-	DatasetManifestHash string   `json:"dataset_manifest_hash"`
-	PolicyBundleHash    string   `json:"policy_bundle_hash"`
+	RecommendedAction string   `json:"recommended_action"`
+	NextPhase         string   `json:"next_phase"`
+	MissingEvidence   []string `json:"missing_evidence,omitempty"`
+	PolicyReferences  []string `json:"policy_references,omitempty"`
+	Confidence        float32  `json:"confidence"`
+	Abstain           bool     `json:"abstain"`
+	AbstainReason     string   `json:"abstain_reason,omitempty"`
+	// OwnerPrecedent and SuppressedAction are set when the advice was stepped back because the owner
+	// overrode the voted action in a similar context (T-266 K1, OQ-10 A). The owner's note never is.
+	OwnerPrecedent      *OwnerPrecedent `json:"owner_precedent,omitempty"`
+	SuppressedAction    string          `json:"suppressed_action,omitempty"`
+	RetrievalRefs       []string        `json:"retrieval_refs,omitempty"`
+	ModelVersion        string          `json:"model_version"`
+	DatasetManifestHash string          `json:"dataset_manifest_hash"`
+	PolicyBundleHash    string          `json:"policy_bundle_hash"`
 }
+
+// OwnerPrecedent is what the owner did instead in the most similar past override of the voted action.
+type OwnerPrecedent struct {
+	HumanAction    string  `json:"human_action"`
+	HumanNextPhase string  `json:"human_next_phase"`
+	EpisodeID      string  `json:"episode_id"`
+	Similarity     float32 `json:"similarity"`
+}
+
+// OwnerOverrodeReason is the abstain reason of a stepped-back advice.
+const OwnerOverrodeReason = "owner overrode this action in a similar context"
+
 type Retriever interface {
 	Advise(SuperviseContext) (SupervisorAdvice, error)
 }
@@ -259,8 +316,44 @@ func (r *SemanticRetriever) Advise(c SuperviseContext) (SupervisorAdvice, error)
 	if consensus < r.config.MinConsensus {
 		return r.abstain("insufficient consensus", c), nil
 	}
+	// T-266 K1 (OQ-10 A): warn and step back. Only CONTRAST entries (confirmed, V and T on the human's
+	// path, an Override action and next phase) whose rejected side equals the voted action, at or above
+	// the vote's own similarity threshold, in this partition (or opted in to the shared HEAD), count. A
+	// contrast entry never votes: the human's action is shown as a precedent, never adopted as advice.
+	if prec := r.precedent(all, action); prec != nil {
+		a := r.abstain(OwnerOverrodeReason, c)
+		a.OwnerPrecedent = prec
+		a.SuppressedAction = action
+		return a, nil
+	}
 	return SupervisorAdvice{RecommendedAction: action, NextPhase: phase(top, action), MissingEvidence: missing(c, top), Confidence: clamp(top[0].Similarity*.6 + consensus*.4), RetrievalRefs: refs(top), ModelVersion: r.modelVer, DatasetManifestHash: r.idx.DatasetManifestID, PolicyBundleHash: r.idx.PolicyBundleHash}, nil
 }
+
+// precedent picks the most similar contrast entry that rejected the voted action; on equal similarity
+// the newest entry wins, then the lower episode id (so the choice is deterministic).
+func (r *SemanticRetriever) precedent(all RankedResults, voted string) *OwnerPrecedent {
+	var best *RankResult
+	for i := range all {
+		x := &all[i]
+		e := x.Entry
+		if e.Class != string(admission.ClassContrast) || e.RecommendedAction != voted || x.Similarity < r.config.SimilarityThreshold {
+			continue
+		}
+		if e.Partition != r.config.Partition && !e.SharedOptIn {
+			continue
+		}
+		if best == nil || x.Similarity > best.Similarity ||
+			(x.Similarity == best.Similarity && (e.CreatedAt.After(best.Entry.CreatedAt) ||
+				(e.CreatedAt.Equal(best.Entry.CreatedAt) && e.EpisodeID < best.Entry.EpisodeID))) {
+			best = x
+		}
+	}
+	if best == nil {
+		return nil
+	}
+	return &OwnerPrecedent{HumanAction: best.Entry.HumanAction, HumanNextPhase: best.Entry.HumanNextPhase, EpisodeID: best.Entry.EpisodeID, Similarity: best.Similarity}
+}
+
 func (r *SemanticRetriever) abstain(reason string, c SuperviseContext) SupervisorAdvice {
 	id := ""
 	if r.idx != nil {

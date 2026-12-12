@@ -1,10 +1,10 @@
 package synthesis
 
 import (
-	"KNIRVGRAPH/internal/types"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"net/http"
 	"strings"
 	"time"

@@ -27,7 +27,6 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
-	"github.com/libp2p/go-libp2p/core/protocol"
 	"github.com/libp2p/go-libp2p/p2p/discovery/mdns"
 	"github.com/libp2p/go-libp2p/p2p/host/autorelay"
 	"github.com/libp2p/go-libp2p/p2p/net/connmgr"
@@ -173,8 +172,9 @@ func NewDiscoveryManager(chainID string, p2pPort int, clientOnly bool, IsBootnod
 		return nil, fmt.Errorf("failed to create libp2p host: %w", err)
 	}
 
-	// Setup DHT for peer discovery with unique protocol prefix for test isolation
-	dhtProtocolPrefix := protocol.ID(fmt.Sprintf("/KNIRVCHAIN-dht/%s/%s", chainID, h.ID().String()[:8]))
+	// Setup DHT for peer discovery with the chain-wide protocol prefix shared by every
+	// node of the chain (M5-2a(b)); no per-peer part.
+	dhtProtocolPrefix := chainDHTProtocolPrefix(chainID)
 	idht, err := dual.New(ctx, h,
 		dual.DHTOption(dht.Mode(dht.ModeServer)),
 		dual.DHTOption(dht.BootstrapPeers(convertToAddrInfo(DefaultBootstrapPeers)...)),

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"KNIRVGRAPH/internal/graphchain"
-	"KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/graphchain"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

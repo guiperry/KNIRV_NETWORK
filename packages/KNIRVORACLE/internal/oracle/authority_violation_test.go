@@ -111,6 +111,8 @@ func newAuthorityHarness(t *testing.T, bond uint64) *authorityHarness {
 	// The bond owner is the token owner (which holds the minted supply and is staked).
 	// Derive its private key from the owner pub hex so we can sign the D14 enrolment hold.
 	owner := nrn.Owner()
+	// Q506 F2: this fixture works at the old tiny scale; the real minimum is 1000 NRN at 18 decimals.
+	_ = o.economicsEngine.GetStakingManager().SetMinStake(big.NewInt(1_000_000_000))
 	if _, err := o.economicsEngine.GetStakingManager().Stake(owner, big.NewInt(2_000_000_000)); err != nil {
 		t.Fatal(err)
 	}

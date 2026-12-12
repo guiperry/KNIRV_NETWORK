@@ -352,3 +352,104 @@ func TestCortexBinding(t *testing.T) {
 		}
 	})
 }
+
+func TestRestoreRefusesForeignCortexAdapter(t *testing.T) {
+	ctx := context.Background()
+	// seed registers three adapters with no owner check, then restores under a
+	// second manager over the same store with the given enforcement.
+	seed := func(t *testing.T) (*Store, Base, string) {
+		fl := &fakeLlama{}
+		m, dir := newMgr(t, fl)
+		for _, c := range []struct{ n, cortex string }{{"mine", "cortex-a"}, {"foreign", "cortex-b"}, {"legacy", ""}} {
+			if _, err := m.Register(ctx, c.n, cortexLoRA(t, dir, c.n, c.cortex)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		st, err := OpenStore(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st, m.base, dir
+	}
+	restore := func(t *testing.T, cfg func(*Manager)) (*Manager, *fakeLlama) {
+		st, base, _ := seed(t)
+		fl := &fakeLlama{}
+		m := NewManager(st, base, fl.restart, NewGate())
+		cfg(m)
+		if err := m.Restore(ctx); err != nil {
+			t.Fatalf("Restore: %v", err)
+		}
+		return m, fl
+	}
+	names := func(m *Manager) []string {
+		var n []string
+		for _, e := range m.Loaded() {
+			n = append(n, e.Name)
+		}
+		return n
+	}
+
+	t.Run("mismatch and empty recorded id are refused, match loads", func(t *testing.T) {
+		m, fl := restore(t, func(m *Manager) { m.ExpectedCortexID = "cortex-a" })
+		if got := names(m); len(got) != 1 || got[0] != "mine" {
+			t.Fatalf("loaded %v, want [mine]", got)
+		}
+		for _, s := range fl.sets {
+			for _, n := range s {
+				if n != "mine" {
+					t.Fatalf("llama was started with %q", n)
+				}
+			}
+		}
+	})
+
+	t.Run("exact comparison, no case folding or prefix match", func(t *testing.T) {
+		m, _ := restore(t, func(m *Manager) { m.ExpectedCortexID = "CORTEX-A" })
+		if len(m.Loaded()) != 0 {
+			t.Fatalf("loaded %v", names(m))
+		}
+	})
+
+	t.Run("RequireCortex with empty expected id refuses everything", func(t *testing.T) {
+		m, _ := restore(t, func(m *Manager) { m.RequireCortex = true })
+		if len(m.Loaded()) != 0 {
+			t.Fatalf("loaded %v", names(m))
+		}
+	})
+
+	t.Run("RequireCortex with expected id enforces it", func(t *testing.T) {
+		m, _ := restore(t, func(m *Manager) { m.RequireCortex = true; m.ExpectedCortexID = "cortex-a" })
+		if got := names(m); len(got) != 1 || got[0] != "mine" {
+			t.Fatalf("loaded %v", got)
+		}
+	})
+
+	t.Run("no enforcement configured: behaviour unchanged", func(t *testing.T) {
+		m, _ := restore(t, func(m *Manager) {})
+		if len(m.Loaded()) != 3 {
+			t.Fatalf("loaded %v", names(m))
+		}
+	})
+
+	t.Run("adapter file rewritten to another Cortex after registration is refused", func(t *testing.T) {
+		st, base, dir := seed(t)
+		cortexLoRA(t, dir, "mine", "cortex-b") // same path, now foreign
+		fl := &fakeLlama{}
+		m := NewManager(st, base, fl.restart, NewGate())
+		m.ExpectedCortexID = "cortex-a"
+		if err := m.Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(m.Loaded()) != 0 {
+			t.Fatalf("loaded %v", names(m))
+		}
+	})
+
+	t.Run("refusal error is ErrCortexMismatch and carries no path", func(t *testing.T) {
+		m := &Manager{ExpectedCortexID: "cortex-a"}
+		err := m.checkCortex(Entry{Name: "f", Path: "/secret/path.gguf", CortexID: "cortex-b"})
+		if !errors.Is(err, ErrCortexMismatch) || strings.Contains(err.Error(), "/secret") {
+			t.Fatalf("err=%v", err)
+		}
+	})
+}

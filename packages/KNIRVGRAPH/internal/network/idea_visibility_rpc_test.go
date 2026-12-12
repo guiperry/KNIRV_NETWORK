@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
 )
 
 // doJSONAs is doJSON plus the caller's Cortex header used by owner-scoped idea reads.

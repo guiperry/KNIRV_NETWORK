@@ -6,9 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,8 +35,12 @@ type ReplicationSource struct {
 	heads    []replication.SignedHead
 	epoch    uint64
 	nonces   map[string]int64
-	lastPull map[string]int64
 	interval time.Duration
+
+	// Authenticated pull rate limit: one token bucket per verified signer.
+	pullBuckets map[string]*pullBucket
+	pullBurst   float64
+	pullRefill  float64
 
 	// loop tracks the periodic run goroutine so Stop can wait for it to exit.
 	loop sync.WaitGroup
@@ -47,18 +54,92 @@ func (o *Oracle) Replication() *ReplicationSource { return o.replication }
 // test can drive the loop without waiting half a minute per tick.
 var replicationTickInterval = 30 * time.Second
 
+// Authenticated replication pulls are rate limited per signer with a token
+// bucket. One follower sync makes at least three authenticated pulls back to
+// back (state, registry, aux), so the burst must cover a whole sync; the
+// refill rate bounds what one validator identity can pull over time.
+//
+// Configuration (environment, read when the source is built; unset = default):
+//
+//	ORACLE_REPLICATION_PULL_BURST   bucket size in pulls, integer >= 1 (default 8)
+//	ORACLE_REPLICATION_PULL_REFILL  pulls added per second, number > 0 (default 4)
+//
+// An over-limit pull is refused with *PullRateLimitedError (HTTP 429 and
+// Retry-After at the route). Buckets exist only for signers that passed the
+// signature and validator-set checks, so unauthenticated callers cannot make
+// the source allocate memory.
+const (
+	DefaultReplicationPullBurst  = 8
+	DefaultReplicationPullRefill = 4.0
+
+	envReplicationPullBurst  = "ORACLE_REPLICATION_PULL_BURST"
+	envReplicationPullRefill = "ORACLE_REPLICATION_PULL_REFILL"
+)
+
+type pullBucket struct {
+	tokens float64
+	at     time.Time
+}
+
+// PullRateLimitedError is returned by AuthorizePull when an authenticated
+// signer has used its burst. RetryAfter is when the next pull will be accepted.
+type PullRateLimitedError struct {
+	RetryAfter time.Duration
+}
+
+func (e *PullRateLimitedError) Error() string {
+	return fmt.Sprintf("replication pull rate limited, retry after %s", e.RetryAfter)
+}
+
+// RetryAfterSeconds is the Retry-After header value: whole seconds, rounded
+// up, at least 1.
+func (e *PullRateLimitedError) RetryAfterSeconds() int64 {
+	seconds := int64(math.Ceil(e.RetryAfter.Seconds()))
+	if seconds < 1 {
+		seconds = 1
+	}
+	return seconds
+}
+
+// replicationPullLimits reads the pull rate limit from the environment. A set
+// but invalid value is an error: the operator asked for something else.
+func replicationPullLimits() (float64, float64, error) {
+	burst, refill := float64(DefaultReplicationPullBurst), DefaultReplicationPullRefill
+	if raw := os.Getenv(envReplicationPullBurst); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 {
+			return 0, 0, fmt.Errorf("invalid %s: %q (want an integer >= 1)", envReplicationPullBurst, raw)
+		}
+		burst = float64(value)
+	}
+	if raw := os.Getenv(envReplicationPullRefill); raw != "" {
+		value, err := strconv.ParseFloat(raw, 64)
+		if err != nil || !(value > 0) || math.IsInf(value, 0) {
+			return 0, 0, fmt.Errorf("invalid %s: %q (want a number > 0)", envReplicationPullRefill, raw)
+		}
+		refill = value
+	}
+	return burst, refill, nil
+}
+
 // initReplicationSource builds the signer and loads the persisted head chain.
 // It runs for active and standby nodes: a standby re-serves the root-signed
 // head it verified, so it needs the same storage.
 func (o *Oracle) initReplicationSource() error {
+	burst, refill, err := replicationPullLimits()
+	if err != nil {
+		return fmt.Errorf("replication source: %w", err)
+	}
 	source := &ReplicationSource{
-		oracle:   o,
-		logger:   o.logger,
-		path:     filepath.Join(o.config.DataDir, "replication_heads.json"),
-		epoch:    1,
-		nonces:   map[string]int64{},
-		lastPull: map[string]int64{},
-		interval: replicationTickInterval,
+		oracle:      o,
+		logger:      o.logger,
+		path:        filepath.Join(o.config.DataDir, "replication_heads.json"),
+		epoch:       1,
+		nonces:      map[string]int64{},
+		interval:    replicationTickInterval,
+		pullBuckets: map[string]*pullBucket{},
+		pullBurst:   burst,
+		pullRefill:  refill,
 	}
 
 	if o.config.ReplicationSigner != nil {
@@ -379,8 +460,9 @@ func (s *ReplicationSource) StateRecords(from uint64, limit int) []map[string]an
 }
 
 // AuthorizePull validates the X-Knirv-Replica-Auth header: a base64-encoded
-// signed replication-pull envelope. Nonce replay and a per-signer rate limit
-// are enforced here; the signature and validator-set checks are the SDK's.
+// signed replication-pull envelope. Nonce replay and the per-signer token
+// bucket are enforced here, only after the SDK's signature and validator-set
+// checks pass. An over-limit pull returns *PullRateLimitedError.
 func (s *ReplicationSource) AuthorizePull(header string, now time.Time) error {
 	if header == "" {
 		return fmt.Errorf("%w: missing X-Knirv-Replica-Auth", replication.ErrPullAuth)
@@ -408,11 +490,21 @@ func (s *ReplicationSource) AuthorizePull(header string, now time.Time) error {
 	if _, seen := s.nonces[request.Nonce]; seen {
 		return fmt.Errorf("%w: nonce already used", replication.ErrPullAuth)
 	}
-	if last, ok := s.lastPull[signed.Address]; ok && now.Unix()-last < 1 {
-		return fmt.Errorf("%w: rate limited", replication.ErrPullAuth)
+	// Addresses are bech32 (one canonical lower-case form), so a case variant
+	// of the same address shares its bucket.
+	if wait, ok := s.takePullTokenLocked(strings.ToLower(signed.Address), now); !ok {
+		return &PullRateLimitedError{RetryAfter: wait}
 	}
 	s.nonces[request.Nonce] = now.Unix()
-	s.lastPull[signed.Address] = now.Unix()
+	// Buckets are keyed by verified validator addresses only; drop those of
+	// signers that left the validator set so the map stays bounded by it.
+	if len(s.pullBuckets) > len(allowed) {
+		for address := range s.pullBuckets {
+			if !allowed[address] {
+				delete(s.pullBuckets, address)
+			}
+		}
+	}
 	// Keep the replay set bounded: drop entries older than the skew window.
 	for nonce, at := range s.nonces {
 		if now.Unix()-at > int64(replication.MaxClockSkew/time.Second)*2 {
@@ -420,6 +512,26 @@ func (s *ReplicationSource) AuthorizePull(header string, now time.Time) error {
 		}
 	}
 	return nil
+}
+
+// takePullTokenLocked refills the signer's bucket for the time since its last
+// pull and takes one token. When none is left it returns how long until one is.
+// A clock that moved backwards refills nothing. Caller holds s.mu.
+func (s *ReplicationSource) takePullTokenLocked(address string, now time.Time) (time.Duration, bool) {
+	bucket, ok := s.pullBuckets[address]
+	if !ok {
+		bucket = &pullBucket{tokens: s.pullBurst, at: now}
+		s.pullBuckets[address] = bucket
+	}
+	if elapsed := now.Sub(bucket.at); elapsed > 0 {
+		bucket.tokens = math.Min(s.pullBurst, bucket.tokens+elapsed.Seconds()*s.pullRefill)
+		bucket.at = now
+	}
+	if bucket.tokens >= 1 {
+		bucket.tokens--
+		return 0, true
+	}
+	return time.Duration((1 - bucket.tokens) / s.pullRefill * float64(time.Second)), false
 }
 
 // replicationCheckpointView snapshots the audit MMR and highest checkpoint end

@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"time"
 
-	"KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage/storageerr"
 
 	gproto "google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -91,6 +91,13 @@ type ErrorSubmitResult struct {
 	// new node. Such a node is never merged.
 	SuspectedDuplicateOf string
 	SuspectedScore       float64
+	// DistinctDVECount is how many distinct DVEs have a recorded sighting on the
+	// node, counting the submission just made (E1b). The originator alone is 1;
+	// one witness more is 2. A repeat by the same DVE does not raise it, and an
+	// anonymous submission (no DVE id) records no sighting, so it never raises it.
+	// It counts the node this submission resolved to, so a private submission
+	// sees only its own owner's node. Zero on an error return.
+	DistinctDVECount uint64
 }
 
 // NearMatch is a flagged near-duplicate reported by a NearMatchFunc.
@@ -155,7 +162,7 @@ func (rec *errorDedupRecord) countsFor(dve string, now time.Time) bool {
 }
 
 // errorDedupLocked returns the duplicate record for id, loading it from the
-// error store on first use. Only storage.ErrNotFound means "no record": a fresh
+// error store on first use. Only storageerr.ErrNotFound means "no record": a fresh
 // record is then created and cached. Any other read or decode failure returns
 // an error and caches nothing, so the caller fails closed and a transient store
 // fault cannot blank the originator for the life of the process (plan D5a.1).
@@ -168,7 +175,7 @@ func (nrv *LocatorSystem) errorDedupLocked(id string) (*errorDedupRecord, error)
 	if nrv.errorStore != nil {
 		raw, err := nrv.errorStore.Get([]byte(errorDedupKeyPrefix + id))
 		switch {
-		case errors.Is(err, storage.ErrNotFound):
+		case errors.Is(err, storageerr.ErrNotFound):
 			// No record yet: keep the fresh one.
 		case err != nil:
 			return nil, fmt.Errorf("read duplicate record for %s: %w", id, err)
@@ -340,6 +347,8 @@ func (nrv *LocatorSystem) submitErrorLocked(sub ErrorSubmission, candidate *Erro
 			Node:            existing,
 			Outcome:         ErrorOutcomeDuplicate,
 			OriginatorDVEID: rec.OriginatorDVEID,
+			// A sighting that does not count adds no DVE, so this is the stored count.
+			DistinctDVECount: uint64(len(rec.Sightings)),
 		}
 		if !rec.countsFor(sub.SubmitterDVEID, now) {
 			return res, false, nil
@@ -355,12 +364,13 @@ func (nrv *LocatorSystem) submitErrorLocked(sub ErrorSubmission, candidate *Erro
 			if err := nrv.persistErrorDedupLocked(rec); err != nil {
 				// The count is already applied. The window record is not, so
 				// a retry may count again. The error is returned, not hidden.
-				return ErrorSubmitResult{Node: updated, Outcome: ErrorOutcomeDuplicate, OriginatorDVEID: rec.OriginatorDVEID, CountIncremented: true},
+				return ErrorSubmitResult{Node: updated, Outcome: ErrorOutcomeDuplicate, OriginatorDVEID: rec.OriginatorDVEID, CountIncremented: true, DistinctDVECount: uint64(len(rec.Sightings))},
 					false, fmt.Errorf("persist duplicate record for %s: %w", id, err)
 			}
 		}
 		res.Node = updated
 		res.CountIncremented = true
+		res.DistinctDVECount = uint64(len(rec.Sightings))
 		return res, false, nil
 	}
 
@@ -369,7 +379,7 @@ func (nrv *LocatorSystem) submitErrorLocked(sub ErrorSubmission, candidate *Erro
 	if sub.SubmitterDVEID != "" {
 		rec.Sightings[sub.SubmitterDVEID] = now.Unix()
 	}
-	res := ErrorSubmitResult{Outcome: ErrorOutcomeCreated, OriginatorDVEID: sub.SubmitterDVEID, CountIncremented: true}
+	res := ErrorSubmitResult{Outcome: ErrorOutcomeCreated, OriginatorDVEID: sub.SubmitterDVEID, CountIncremented: true, DistinctDVECount: uint64(len(rec.Sightings))}
 	// The near-match hook is skipped for a private submission: its answer names
 	// another node, and that could reveal a private node to the submitter.
 	if nrv.nearMatch != nil && vis == VisibilityPublic {

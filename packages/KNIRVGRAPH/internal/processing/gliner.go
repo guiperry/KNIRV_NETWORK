@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"KNIRVGRAPH/internal/types"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 )
 
 // GLiNERClient implements the common GLiNER server /predict contract. Keeping

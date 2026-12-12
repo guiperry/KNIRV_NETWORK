@@ -15,10 +15,10 @@ import (
 	"sync"
 	"time"
 
-	"KNIRVGRAPH/internal/drq"
-	"KNIRVGRAPH/internal/embeddings"
-	"KNIRVGRAPH/internal/locator"
-	"KNIRVGRAPH/internal/types"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/drq"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/embeddings"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 
 	"go.uber.org/zap"
 )

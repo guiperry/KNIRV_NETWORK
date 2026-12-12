@@ -119,7 +119,17 @@ path "knirv-kv/data/node/device" { capabilities = ["read"] }
 path "knirv-kv/data/node/registration" { capabilities = ["read"] }
 path "knirv/sign/direct/failover-identity" { capabilities = ["update"] }
 path "knirv/sign/message/failover-identity" { capabilities = ["update"] }
-path "knirv/sign/raw/failover-identity" { capabilities = ["update"] }`},
+path "knirv/sign/raw/failover-identity" { capabilities = ["update"] }
+path "knirv/sign/message/dve-evidence" { capabilities = ["update"] }
+path "knirv/keys/dve-evidence" { capabilities = ["read"] }`},
+	// dve-evidence: the node signer for DVE evidence (DVE_Connection.md D6a step 3).
+	// Sign-only on the message path of the single node key "dve-evidence": no direct
+	// (transaction) or raw signing, no key-metadata read, no KV read. The plugin's key
+	// policy remains the independent server-side limit on the (knirv.dve,
+	// validation-result) and (knirv.dve, evidence-bundle) pairs, chain ID and rate.
+	// The backend role carries the same sign grant plus a read of the public key
+	// metadata, which the verifier needs; this role is the sign-only identity.
+	{"dve-evidence", `path "knirv/sign/message/dve-evidence" { capabilities = ["update"] }`},
 	// oracle-standby: a bootnode's mirrored (failover) Oracle. It may read the
 	// validator settings and sign replication-pull on bootnode-master only; the
 	// plugin key policy enforces the domain/purpose allowlist server-side, so a
@@ -146,6 +156,7 @@ const (
 	RoleBackend       = "backend"
 	RoleOracleStandby = "oracle-standby"
 	RoleOracleActive  = "oracle-active"
+	RoleDVEEvidence   = "dve-evidence"
 )
 
 // BootstrapRoleNames returns the AppRole / policy names the bootstrap creates.

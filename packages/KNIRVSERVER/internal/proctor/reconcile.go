@@ -14,6 +14,7 @@ package proctor
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"sort"
 	"sync"
 	"time"
@@ -33,7 +34,33 @@ var (
 	ErrTableFull           = errors.New("proctor: ticket table is full (fail closed)")
 	ErrUnknownReceipt      = errors.New("proctor: no accepted receipt with that id on that ticket")
 	ErrDisputeWindowClosed = errors.New("proctor: dispute window for that receipt has closed")
+	ErrAmountShape         = errors.New("proctor: amount is not a canonical decimal string of base units")
 )
+
+// MaxAmountDigits caps a base-unit decimal string (78 digits holds 2^256), the same
+// cap as the SDK delivery receipt.
+const MaxAmountDigits = 78
+
+// canonicalAmount: ASCII digits only, 1..MaxAmountDigits long, no leading zero unless
+// the value is exactly "0". No sign, space or separator. (No strconv: this package's
+// import allow-list is pinned.)
+func canonicalAmount(s string) bool {
+	if s == "" || len(s) > MaxAmountDigits {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return s == "0" || s[0] != '0'
+}
+
+// amountBig parses a canonical amount. The caller has checked canonicalAmount.
+func amountBig(s string) *big.Int {
+	v, _ := new(big.Int).SetString(s, 10)
+	return v
+}
 
 // Status is where one issued ticket stands.
 type Status string
@@ -79,7 +106,9 @@ type IssuedTicket struct {
 	GrantID      string
 	Resource     string
 	Action       string
-	MaxSpendNRN  uint64
+	// MaxSpendBase is the ticket maximum spend in BASE UNITS, a canonical decimal string
+	// (up to 78 digits, no uint64 ceiling), as the SDK ticket and delivery receipt carry it.
+	MaxSpendBase string
 	MaxUses      uint32
 	IssuedAt     time.Time
 	ExpiresAt    time.Time
@@ -92,8 +121,9 @@ type Receipt struct {
 	ConnectionID string
 	Resource     string
 	Action       string
-	AmountNRN    uint64
-	DeliveredAt  time.Time
+	// AmountBase is the delivered amount in BASE UNITS (canonical decimal string).
+	AmountBase  string
+	DeliveredAt time.Time
 }
 
 // Finding is one reconciliation result that needs attention.
@@ -107,10 +137,11 @@ type Finding struct {
 
 // TicketState is a copy of one ticket's reconciliation state.
 type TicketState struct {
-	Ticket   IssuedTicket
-	Status   Status
-	Uses     uint32
-	SpentNRN uint64
+	Ticket IssuedTicket
+	Status Status
+	Uses   uint32
+	// SpentBase is the sum of the accepted receipts, in base units (decimal string).
+	SpentBase string
 	// ReceiptIDs lists the accepted receipts in arrival order.
 	ReceiptIDs []string
 }
@@ -126,6 +157,9 @@ type Config struct {
 	MaxTickets       int
 	MaxFindings      int
 	MaxUsesPerTicket uint32
+	// Sink receives the automatic disputes and the forwarded payer disputes (K5). Nil
+	// means none are sent: findings are still recorded, and a payer dispute is refused.
+	Sink DisputeSink
 }
 
 type acceptedReceipt struct {
@@ -137,7 +171,7 @@ type acceptedReceipt struct {
 type entry struct {
 	ticket   IssuedTicket
 	status   Status
-	spent    uint64
+	spent    *big.Int
 	order    []string
 	receipts map[string]*acceptedReceipt
 	lastSeen time.Time
@@ -152,6 +186,16 @@ type Reconciler struct {
 	tickets  map[string]*entry
 	findings []Finding
 	dropped  uint64
+
+	// K5 dispute forwarding (dispute_sink.go).
+	sent     map[string]struct{}    // ticket|receipt already accepted by the sink
+	inflight map[string]struct{}    // ticket|receipt being sent now
+	unsent   map[string]AutoDispute // automatic disputes the sink refused, for RetryDisputes
+	// sentOrder is the FIFO of sent keys; sent is bounded to maxSent (R3).
+	sentOrder []string
+	maxSent   int
+	// disputesDropped counts disputes lost because unsent was full or retries expired.
+	disputesDropped uint64
 }
 
 // NewReconciler refuses a non-positive dispute window: the plan asks for a
@@ -169,7 +213,9 @@ func NewReconciler(cfg Config) (*Reconciler, error) {
 	if cfg.MaxUsesPerTicket == 0 {
 		cfg.MaxUsesPerTicket = DefaultMaxUsesPerTicket
 	}
-	return &Reconciler{cfg: cfg, tickets: make(map[string]*entry)}, nil
+	return &Reconciler{cfg: cfg, tickets: make(map[string]*entry),
+		sent: make(map[string]struct{}), inflight: make(map[string]struct{}), unsent: make(map[string]AutoDispute),
+		maxSent: cfg.MaxTickets * int(cfg.MaxUsesPerTicket)}, nil
 }
 
 // RecordIssued records a ticket this Proctor issued. Recording the same ticket
@@ -179,6 +225,9 @@ func (r *Reconciler) RecordIssued(t IssuedTicket) error {
 	if t.TicketID == "" || t.ConnectionID == "" || t.Resource == "" || t.Action == "" ||
 		t.MaxUses == 0 || t.IssuedAt.IsZero() || !t.ExpiresAt.After(t.IssuedAt) {
 		return ErrTicketShape
+	}
+	if !canonicalAmount(t.MaxSpendBase) {
+		return fmt.Errorf("%w: max spend %q", ErrAmountShape, t.MaxSpendBase)
 	}
 	if t.MaxUses > r.cfg.MaxUsesPerTicket {
 		return fmt.Errorf("%w: max uses %d exceeds the cap %d", ErrTicketShape, t.MaxUses, r.cfg.MaxUsesPerTicket)
@@ -194,20 +243,46 @@ func (r *Reconciler) RecordIssued(t IssuedTicket) error {
 	if len(r.tickets) >= r.cfg.MaxTickets {
 		return ErrTableFull
 	}
-	r.tickets[t.TicketID] = &entry{ticket: t, status: StatusOpen, receipts: make(map[string]*acceptedReceipt)}
+	r.tickets[t.TicketID] = &entry{ticket: t, status: StatusOpen, spent: new(big.Int), receipts: make(map[string]*acceptedReceipt)}
 	return nil
 }
 
 // MatchReceipt matches one authenticated receipt against the issued tickets and
 // returns what it found. An empty result means the receipt was accepted clean.
 // A receipt that produces a finding is never counted toward Uses or SpentNRN.
+//
+// A finding of kind mismatch, overuse, overspend or late_receipt also raises an
+// automatic dispute to the configured Sink (design R3 path b), once per receipt. The
+// sink is called after the lock is released; a sink failure is kept as a
+// dispute_not_forwarded finding and retried by RetryDisputes. It does not change the
+// returned findings.
 func (r *Reconciler) MatchReceipt(rc Receipt, now time.Time) []Finding {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	out := r.matchLocked(rc, now)
+	var auto *AutoDispute
+	if len(out) == 1 && autoDisputeKind(out[0].Kind) {
+		if e, ok := r.tickets[rc.TicketID]; ok {
+			auto = &AutoDispute{TicketID: rc.TicketID, ConnectionID: e.ticket.ConnectionID, ReceiptID: rc.ReceiptID,
+				Kind: out[0].Kind, Reason: out[0].Detail, At: now}
+		}
+	}
+	r.mu.Unlock()
+	if auto != nil {
+		r.forwardAuto(*auto)
+	}
+	return out
+}
+
+// matchLocked is the reconciliation itself. The caller holds r.mu.
+func (r *Reconciler) matchLocked(rc Receipt, now time.Time) []Finding {
 
 	if rc.ReceiptID == "" || rc.TicketID == "" || rc.DeliveredAt.IsZero() {
 		return r.add(Finding{Kind: FindingMalformedReceipt, TicketID: rc.TicketID, ReceiptID: rc.ReceiptID,
 			Detail: "receipt id, ticket id and delivery time are required", At: now})
+	}
+	if !canonicalAmount(rc.AmountBase) {
+		return r.add(Finding{Kind: FindingMalformedReceipt, TicketID: rc.TicketID, ReceiptID: rc.ReceiptID,
+			Detail: "receipt amount is not a canonical decimal string of base units", At: now})
 	}
 	e, ok := r.tickets[rc.TicketID]
 	if !ok {
@@ -241,10 +316,12 @@ func (r *Reconciler) MatchReceipt(rc Receipt, now time.Time) []Finding {
 		return r.add(Finding{Kind: FindingOveruse, TicketID: t.TicketID, ReceiptID: rc.ReceiptID,
 			Detail: fmt.Sprintf("ticket allows %d use(s)", t.MaxUses), At: now})
 	}
-	if rc.AmountNRN > t.MaxSpendNRN-e.spent {
+	amount := amountBig(rc.AmountBase)
+	left := new(big.Int).Sub(amountBig(t.MaxSpendBase), e.spent)
+	if amount.Cmp(left) > 0 {
 		e.status = StatusDisputed
 		return r.add(Finding{Kind: FindingOverspend, TicketID: t.TicketID, ReceiptID: rc.ReceiptID,
-			Detail: fmt.Sprintf("amount %d exceeds the %d left of the ticket's maximum spend", rc.AmountNRN, t.MaxSpendNRN-e.spent), At: now})
+			Detail: fmt.Sprintf("amount %s exceeds the %s left of the ticket's maximum spend", rc.AmountBase, left.String()), At: now})
 	}
 	// A receipt presented after the ticket's expiry plus the dispute window is
 	// late even if no Sweep has run to close the ticket: it must not be accepted
@@ -257,7 +334,7 @@ func (r *Reconciler) MatchReceipt(rc Receipt, now time.Time) []Finding {
 
 	e.receipts[rc.ReceiptID] = &acceptedReceipt{receipt: rc, matchedAt: now}
 	e.order = append(e.order, rc.ReceiptID)
-	e.spent += rc.AmountNRN
+	e.spent.Add(e.spent, amount)
 	e.lastSeen = now
 	if e.status == StatusOpen {
 		e.status = StatusMatched
@@ -334,7 +411,7 @@ func (r *Reconciler) State(ticketID string) (TicketState, bool) {
 		return TicketState{}, false
 	}
 	return TicketState{
-		Ticket: e.ticket, Status: e.status, Uses: uint32(len(e.order)), SpentNRN: e.spent,
+		Ticket: e.ticket, Status: e.status, Uses: uint32(len(e.order)), SpentBase: e.spent.String(),
 		ReceiptIDs: append([]string(nil), e.order...),
 	}, true
 }
@@ -375,6 +452,6 @@ func (r *Reconciler) add(f Finding) []Finding {
 
 func sameTicket(a, b IssuedTicket) bool {
 	return a.TicketID == b.TicketID && a.ConnectionID == b.ConnectionID && a.GrantID == b.GrantID &&
-		a.Resource == b.Resource && a.Action == b.Action && a.MaxSpendNRN == b.MaxSpendNRN &&
+		a.Resource == b.Resource && a.Action == b.Action && a.MaxSpendBase == b.MaxSpendBase &&
 		a.MaxUses == b.MaxUses && a.IssuedAt.Equal(b.IssuedAt) && a.ExpiresAt.Equal(b.ExpiresAt)
 }

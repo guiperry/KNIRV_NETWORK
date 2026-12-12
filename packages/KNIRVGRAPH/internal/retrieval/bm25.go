@@ -1,9 +1,9 @@
 package retrieval
 
 import (
-	"KNIRVGRAPH/internal/types"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"math"
 	"regexp"
 	"sort"

@@ -22,8 +22,8 @@ import (
 	"os"
 	"time"
 
-	"KNIRVGRAPH/internal/locator"
-	"KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage"
 )
 
 func main() {

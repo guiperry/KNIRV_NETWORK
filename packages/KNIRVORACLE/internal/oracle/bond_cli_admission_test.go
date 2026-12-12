@@ -60,6 +60,8 @@ func newAuthorityBondRegistration(t *testing.T, o *Oracle, key *ecdsa.PrivateKey
 	}
 	// The D14 bond is locked by the Oracle's economics engine, which requires the bond
 	// owner to have an active stake.
+	// Q506 F2: this fixture works at the old tiny scale; the real minimum is 1000 NRN at 18 decimals.
+	_ = o.economicsEngine.GetStakingManager().SetMinStake(big.NewInt(1_000_000_000))
 	if _, err := o.economicsEngine.GetStakingManager().Stake(opAddr, big.NewInt(1_000_000_000)); err != nil {
 		t.Fatalf("stake: %v", err)
 	}
@@ -374,6 +376,8 @@ func TestAuthorityBondHoldCannotAuthorizeTwoChains(t *testing.T) {
 	if _, err := tok.Mint(opAddr, big.NewInt(2_000_000_000)); err != nil {
 		t.Fatalf("mint: %v", err)
 	}
+	// Q506 F2: this fixture works at the old tiny scale; the real minimum is 1000 NRN at 18 decimals.
+	_ = o.economicsEngine.GetStakingManager().SetMinStake(big.NewInt(1_000_000_000))
 	if _, err := o.economicsEngine.GetStakingManager().Stake(opAddr, big.NewInt(1_000_000_000)); err != nil {
 		t.Fatalf("stake: %v", err)
 	}

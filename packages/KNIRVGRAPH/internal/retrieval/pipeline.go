@@ -1,10 +1,10 @@
 package retrieval
 
 import (
-	"KNIRVGRAPH/internal/storage"
-	"KNIRVGRAPH/internal/types"
-	"KNIRVGRAPH/internal/vector"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/vector"
 	"sort"
 	"sync"
 )

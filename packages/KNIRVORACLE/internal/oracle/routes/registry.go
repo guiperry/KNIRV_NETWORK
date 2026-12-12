@@ -72,6 +72,17 @@ func (r *OracleRoutes) routeTable() []routeDef {
 		{"/oracle/v3/spend/hold", classMutating, false, r.handleSpendHold},
 		{"/oracle/v3/spend/capture", classMutating, false, r.handleSpendCapture},
 		{"/oracle/v3/spend/close", classMutating, false, r.handleSpendClose},
+		// Spend-backed resource ticket (M4b): root-signed against an open hold,
+		// stamped with the root epoch. Signs, so standby refuses it.
+		{"/oracle/v3/spend/ticket", classMutating, false, r.handleSpendTicket},
+
+		// Lease (rental) endpoints (M8-1): open a lease (renter-signed deposit hold,
+		// optional spend hold, persisted record), end it (deposit back to the renter,
+		// spend hold closed, record ended) and read its record. Internal-service-token
+		// gated; capture against the lease's spend hold uses /oracle/v3/spend/capture.
+		{"/oracle/v3/rental/open", classMutating, false, r.handleRentalOpen},
+		{"/oracle/v3/rental/end", classMutating, false, r.handleRentalEnd},
+		{"/oracle/v3/rental/", classRead, false, r.handleRentalGet},
 
 		// Governance endpoints.
 		{"/oracle/v3/governance/proposals", classRead, false, r.handleProposals},

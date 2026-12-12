@@ -1,10 +1,10 @@
 package network
 
 import (
-	"KNIRVGRAPH/internal/locator"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
 	"net/http"
 	"os"
 	"strings"

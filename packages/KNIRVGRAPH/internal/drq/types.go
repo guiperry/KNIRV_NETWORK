@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"KNIRVGRAPH/internal/protocol/proto"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/protocol/proto"
 )
 
 // ErrorNode is the canonical error node, generated from

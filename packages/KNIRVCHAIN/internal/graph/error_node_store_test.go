@@ -13,8 +13,8 @@ import (
 func TestErrorNodeFixtureSetsAll27Fields(t *testing.T) {
 	n := fullErrorNode(t)
 	fields := n.ProtoReflect().Descriptor().Fields()
-	if fields.Len() != 27 {
-		t.Fatalf("ErrorNode has %d fields, want 27", fields.Len())
+	if fields.Len() != 28 {
+		t.Fatalf("ErrorNode has %d fields, want 28", fields.Len())
 	}
 	m := n.ProtoReflect()
 	for i := 0; i < fields.Len(); i++ {
@@ -25,7 +25,7 @@ func TestErrorNodeFixtureSetsAll27Fields(t *testing.T) {
 	}
 }
 
-// The D3 exit test: a fully populated 27-field node must survive store and read unchanged.
+// The D3 exit test: a fully populated 28-field node (27 + resolved_by_skill, D5a-2) must survive store and read unchanged.
 func TestStoreRoundTripsAll27Fields(t *testing.T) {
 	ns, _ := newTestStore(nil)
 	want := fullErrorNode(t)
@@ -380,7 +380,9 @@ func TestNilContextNodeRoundTripAndAccessors(t *testing.T) {
 // no protojson whitespace. Pinning it fails any change to the digest input
 // (for example, switching to protojson text). If the ErrorNode schema changes on
 // purpose, recompute this value and update the comment.
-const goldenFullErrorNodeDigest = "a3fecb58d677aa4172adfb417790025671e430ac29f03904cca9fefab633ac2d"
+// D5a-2 added resolved_by_skill (field 28, fixture value "skill-1"): the previous
+// 27-field value was a3fecb58d677aa4172adfb417790025671e430ac29f03904cca9fefab633ac2d.
+const goldenFullErrorNodeDigest = "99e440c52852113fa0ca84754442e6107f5fc3450d23e0bdd6c5f58c1e9823d1"
 
 func TestErrorNodeDigestGolden(t *testing.T) {
 	got, err := ErrorNodeDigest(fullErrorNode(t))

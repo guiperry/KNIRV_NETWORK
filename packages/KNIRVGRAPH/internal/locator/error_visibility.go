@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"time"
 
-	"KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage/storageerr"
 )
 
 // Error-node visibility (artificial_identity_pivot.md §15.1).
@@ -253,7 +253,7 @@ func (nrv *LocatorSystem) errorVisibilityLocked(id string) (*ErrorVisibilityReco
 		return nil, nil
 	}
 	raw, err := nrv.errorStore.Get([]byte(errorVisibilityKeyPrefix + id))
-	if errors.Is(err, storage.ErrNotFound) {
+	if errors.Is(err, storageerr.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
@@ -286,7 +286,7 @@ func (nrv *LocatorSystem) persistErrorVisibilityLocked(rec *ErrorVisibilityRecor
 }
 
 // effectiveVisibilityLocked returns the visibility and owner of node id. A
-// sidecar row decides when it exists. A missing row (storage.ErrNotFound) fails
+// sidecar row decides when it exists. A missing row (storageerr.ErrNotFound) fails
 // closed to private for every node, legacy nodes included (owner decision Q413,
 // artificial_identity_pivot.md 15.1). An explicit public row is still public.
 // An id the locator does not hold also reads as private. A read or decode

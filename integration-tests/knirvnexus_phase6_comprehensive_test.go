@@ -19,8 +19,8 @@ import (
 // TestMain sets up the integration test environment
 func TestMain(m *testing.M) {
 	// Wait for services to be ready
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", TEST_TIMEOUT) {
-		fmt.Printf("Warning: KNIRVSERVER service not available at %s\n", KNIRVNEXUS_BASE_URL)
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", TEST_TIMEOUT) {
+		fmt.Printf("Warning: KNIRVSERVER service not available at %s\n", KNIRVSERVER_BASE_URL)
 		fmt.Println("Integration tests will run in mock mode")
 	}
 
@@ -67,7 +67,7 @@ func makePhase6Request(method, url string, body interface{}, headers map[string]
 
 func TestKNIRVNEXUSUnifiedBinaryIntegration(t *testing.T) {
 	t.Run("TestHealthEndpoint", func(t *testing.T) {
-		resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/health", nil, nil)
+		resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/health", nil, nil)
 		if err != nil {
 			t.Skipf("KNIRVSERVER service not available: %v", err)
 			return
@@ -109,7 +109,7 @@ func TestKNIRVNEXUSUnifiedBinaryIntegration(t *testing.T) {
 
 		for _, endpoint := range endpoints {
 			t.Run(fmt.Sprintf("Test%s", endpoint.path), func(t *testing.T) {
-				resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+endpoint.path, nil, nil)
+				resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+endpoint.path, nil, nil)
 				if err != nil {
 					t.Skipf("KNIRVSERVER service not available: %v", err)
 					return
@@ -146,7 +146,7 @@ func TestKNIRVNEXUSAuthenticationIntegration(t *testing.T) {
 		}
 
 		for _, endpoint := range protectedEndpoints {
-			resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+endpoint, nil, nil)
+			resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+endpoint, nil, nil)
 			if err != nil {
 				t.Skipf("KNIRVSERVER service not available: %v", err)
 				return
@@ -165,7 +165,7 @@ func TestKNIRVNEXUSAuthenticationIntegration(t *testing.T) {
 			"Authorization": "Bearer TESTNET_ADMIN_TOKEN",
 		}
 
-		resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/api/system-health", nil, headers)
+		resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/api/system-health", nil, headers)
 		if err != nil {
 			t.Skipf("KNIRVSERVER service not available: %v", err)
 			return
@@ -185,7 +185,7 @@ func TestKNIRVNEXUSCrossServiceIntegration(t *testing.T) {
 			name string
 			url  string
 		}{
-			{"KNIRVSERVER", KNIRVNEXUS_BASE_URL + "/health"},
+			{"KNIRVSERVER", KNIRVSERVER_BASE_URL + "/health"},
 			// Add other services when available
 		}
 
@@ -204,7 +204,7 @@ func TestKNIRVNEXUSCrossServiceIntegration(t *testing.T) {
 
 	t.Run("TestDatabaseIntegration", func(t *testing.T) {
 		// Test database operations through API
-		resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/api/system-health", nil, nil)
+		resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/api/system-health", nil, nil)
 		if err != nil {
 			t.Skipf("KNIRVSERVER service not available: %v", err)
 			return
@@ -230,7 +230,7 @@ func TestKNIRVNEXUSRealTimeUpdates(t *testing.T) {
 		// Note: This is a basic connectivity test
 		client := &http.Client{Timeout: 5 * time.Second}
 
-		req, err := http.NewRequest("GET", KNIRVNEXUS_BASE_URL+"/api/events", nil)
+		req, err := http.NewRequest("GET", KNIRVSERVER_BASE_URL+"/api/events", nil)
 		if err != nil {
 			t.Skipf("Cannot create SSE request: %v", err)
 			return
@@ -265,7 +265,7 @@ func TestKNIRVNEXUSPerformanceBaseline(t *testing.T) {
 
 		for _, endpoint := range endpoints {
 			start := time.Now()
-			resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+endpoint, nil, nil)
+			resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+endpoint, nil, nil)
 			duration := time.Since(start)
 
 			if err != nil {
@@ -289,7 +289,7 @@ func TestKNIRVNEXUSPerformanceBaseline(t *testing.T) {
 
 		for i := 0; i < concurrency; i++ {
 			go func(id int) {
-				resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/health", nil, nil)
+				resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/health", nil, nil)
 				if err == nil {
 					resp.Body.Close()
 					assert.Equal(t, http.StatusOK, resp.StatusCode,
@@ -320,7 +320,7 @@ func TestKNIRVNEXUSErrorHandling(t *testing.T) {
 		}
 
 		for _, endpoint := range invalidEndpoints {
-			resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+endpoint, nil, nil)
+			resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+endpoint, nil, nil)
 			if err != nil {
 				t.Skipf("Cannot test invalid endpoint %s: %v", endpoint, err)
 				continue
@@ -335,7 +335,7 @@ func TestKNIRVNEXUSErrorHandling(t *testing.T) {
 
 	t.Run("TestInvalidMethods", func(t *testing.T) {
 		// Test invalid HTTP methods on valid endpoints
-		resp, err := makePhase6Request("DELETE", KNIRVNEXUS_BASE_URL+"/health", nil, nil)
+		resp, err := makePhase6Request("DELETE", KNIRVSERVER_BASE_URL+"/health", nil, nil)
 		if err != nil {
 			t.Skipf("Cannot test invalid method: %v", err)
 			return

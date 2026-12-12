@@ -60,6 +60,13 @@ var ErrRunnerDead = errors.New("decision module unavailable")
 const DefaultCallTimeout = 30 * time.Second
 
 // Runner owns one WASI instance. Calls are serialised: the module is single-threaded.
+//
+// Lifecycle (KR T-261): the module runs in its own goroutine (started by
+// NewRunner) and may be inside a WASI call (a stdin read, a stdout write) at
+// any time. Tearing the runtime down while it is there races with wazero's
+// resource cleanup. So Close and kill first make the module leave (stop), then
+// wait until its goroutine has returned (exited), and only then close the
+// runtime, once (closeRuntime). No lock is held across that wait.
 type Runner struct {
 	// Timeout bounds each call; zero means DefaultCallTimeout.
 	Timeout time.Duration
@@ -69,8 +76,22 @@ type Runner struct {
 	in      *io.PipeWriter
 	out     *bufio.Reader
 	outPipe *io.PipeReader
-	done    chan error
 	dead    error
+
+	// modCancel cancels the module's own context. The runtime is built with
+	// WithCloseOnContextDone, so a module busy computing also stops.
+	modCancel context.CancelFunc
+	// exited is done when the module goroutine has returned (markExited);
+	// exitErr is its result, written before markExited. Contexts serve as
+	// one-shot signals: this package declares its own close().
+	exited     <-chan struct{}
+	markExited context.CancelFunc
+	exitErr    error
+	// rtOnce closes the runtime exactly once, and only after exited.
+	rtOnce       sync.Once
+	rtErr        error
+	rtClosed     <-chan struct{}
+	markRTClosed context.CancelFunc
 }
 
 type response struct {
@@ -81,7 +102,7 @@ type response struct {
 
 // NewRunner starts the module with modelDir mounted read-only at /m.
 func NewRunner(ctx context.Context, modelDir string) (*Runner, error) {
-	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithCompilationCache(compilationCache))
+	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithCompilationCache(compilationCache).WithCloseOnContextDone(true))
 	if _, err := wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
 		rt.Close(ctx)
 		return nil, err
@@ -97,13 +118,47 @@ func NewRunner(ctx context.Context, modelDir string) (*Runner, error) {
 		WithStdin(inR).WithStdout(outW).WithStderr(io.Discard).
 		WithFSConfig(wazero.NewFSConfig().WithReadOnlyDirMount(modelDir, "/m")).
 		WithStartFunctions("_start")
-	r := &Runner{rt: rt, in: inW, out: bufio.NewReader(outR), outPipe: outR, done: make(chan error, 1)}
+	// The module's context keeps the caller's values but not its cancellation:
+	// only stop (Close/kill) ends the module, as before.
+	modCtx, modCancel := context.WithCancel(context.WithoutCancel(ctx))
+	exitCtx, markExited := context.WithCancel(context.Background())
+	rtCtx, markRTClosed := context.WithCancel(context.Background())
+	r := &Runner{rt: rt, in: inW, out: bufio.NewReader(outR), outPipe: outR,
+		modCancel: modCancel,
+		exited:    exitCtx.Done(), markExited: markExited,
+		rtClosed: rtCtx.Done(), markRTClosed: markRTClosed}
 	go func() {
-		_, err := rt.InstantiateModule(ctx, compiled, cfg)
+		_, err := rt.InstantiateModule(modCtx, compiled, cfg)
 		outW.CloseWithError(errors.New("decision module exited"))
-		r.done <- err
+		r.exitErr = err
+		r.markExited()
 	}()
 	return r, nil
+}
+
+// stop makes the module goroutine leave the module: stdin gets EOF (a blocked
+// read returns), stdout breaks (a blocked write returns) and the module context
+// is cancelled (a busy module stops at its next check). It does not wait.
+func (r *Runner) stop() {
+	r.in.Close()
+	r.outPipe.Close()
+	r.modCancel()
+}
+
+// closeRuntime closes the wazero runtime once. Callers must have received from
+// r.exited first: the module goroutine is then out of every WASI call.
+func (r *Runner) closeRuntime(ctx context.Context) error {
+	r.rtOnce.Do(func() {
+		r.rtErr = r.rt.Close(ctx)
+		r.markRTClosed()
+	})
+	return r.rtErr
+}
+
+// closeAfterExit closes the runtime once the module goroutine has returned.
+func (r *Runner) closeAfterExit() {
+	<-r.exited
+	r.closeRuntime(context.Background())
 }
 
 // Dead reports why the runner can no longer serve, or nil.
@@ -113,16 +168,17 @@ func (r *Runner) Dead() error {
 	return r.dead
 }
 
-// kill marks the runner dead and tears the instance down. Closing the pipes
-// unblocks any goroutine stuck in a read or write. Caller holds r.mu.
+// kill marks the runner dead and tears the instance down. stop unblocks any
+// goroutine stuck in a read or write; the runtime is closed in the background
+// after the module goroutine has returned, so r.mu is never held across that
+// wait. Caller holds r.mu.
 func (r *Runner) kill(cause error) {
 	if r.dead != nil {
 		return
 	}
 	r.dead = fmt.Errorf("%w: %v", ErrRunnerDead, cause)
-	r.in.Close()
-	r.outPipe.Close()
-	go r.rt.Close(context.Background())
+	r.stop()
+	go r.closeAfterExit()
 }
 
 func (r *Runner) call(ctx context.Context, req any, into any) error {
@@ -226,8 +282,16 @@ func (r *Runner) ReasonSetsCtx(ctx context.Context, questions json.RawMessage) (
 	return raw, err
 }
 
+// Close stops the module, waits for its goroutine to return and then closes the
+// runtime. If ctx ends first, Close returns ctx.Err() and the runtime is closed
+// in the background as soon as the module has returned.
 func (r *Runner) Close(ctx context.Context) error {
-	r.in.Close()
-	r.outPipe.Close()
-	return r.rt.Close(ctx)
+	r.stop()
+	select {
+	case <-r.exited:
+		return r.closeRuntime(ctx)
+	case <-ctx.Done():
+		go r.closeAfterExit()
+		return ctx.Err()
+	}
 }

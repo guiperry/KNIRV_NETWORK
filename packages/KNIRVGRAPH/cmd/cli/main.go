@@ -1,10 +1,10 @@
 package main
 
 import (
-	"KNIRVGRAPH/internal/types"
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"io"
 	"log"
 	"net/http"

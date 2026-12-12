@@ -40,7 +40,7 @@ type RequestResult struct {
 }
 
 func TestKNIRVNEXUSPerformanceLoad(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for performance testing")
 	}
 
@@ -105,7 +105,7 @@ func TestKNIRVNEXUSPerformanceLoad(t *testing.T) {
 }
 
 func TestKNIRVNEXUSConcurrentUsers(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for concurrent user testing")
 	}
 
@@ -139,7 +139,7 @@ func TestKNIRVNEXUSConcurrentUsers(t *testing.T) {
 }
 
 func TestKNIRVNEXUSMemoryUsage(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for memory testing")
 	}
 
@@ -212,7 +212,7 @@ func TestKNIRVNEXUSMemoryUsage(t *testing.T) {
 }
 
 func TestKNIRVNEXUSNetworkLatency(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for latency testing")
 	}
 
@@ -223,7 +223,7 @@ func TestKNIRVNEXUSNetworkLatency(t *testing.T) {
 
 		for i := 0; i < iterations; i++ {
 			start := time.Now()
-			resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/health", nil, nil)
+			resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/health", nil, nil)
 			latency := time.Since(start)
 
 			if err == nil && resp.StatusCode == http.StatusOK {
@@ -295,7 +295,7 @@ func runLoadTest(t *testing.T, endpoint string, concurrency, requestsPerWorker i
 
 			for j := 0; j < requestsPerWorker; j++ {
 				reqStart := time.Now()
-				resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+endpoint, nil, nil)
+				resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+endpoint, nil, nil)
 				latency := time.Since(reqStart)
 
 				result := RequestResult{

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"KNIRVGRAPH/internal/drq"
-	"KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/drq"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
 
 	"go.uber.org/zap"
 	"google.golang.org/protobuf/types/known/structpb"

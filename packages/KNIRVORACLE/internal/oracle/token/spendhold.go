@@ -82,6 +82,9 @@ type spendHold struct {
 	// Captures binds a call id to the cost it captured, giving idempotent retries
 	// (a replay with the same cost is a no-op; a different cost is rejected).
 	Captures map[string]*big.Int
+	// Receipts binds an accepted delivery receipt id to the one call id it
+	// captured (receipt-gated captures only). A receipt id is never reused.
+	Receipts map[string]string
 	// RefundTo is where the uncaptured remainder goes when the hold closes. The
 	// zero address means the operator (an operator-funded hold). A hold funded
 	// from a starter allowance names that allowance account here, so closing it
@@ -210,19 +213,24 @@ func (n *NRN) SpendHold(connectionID, holdID string, hold knirvsigning.BondHold,
 	return nil
 }
 
-// Capture records a partial capture of `cost` from a spend hold. It MUST be called
-// only after the call succeeds — a failed call never calls Capture, so it costs
-// the operator nothing (pivot §11). Capture is the no-overspend gate: under the
-// token lock it checks Spent+cost <= Cap before claiming, so two concurrent calls
-// cannot both pass the precheck and overdraw (bond.go:313-316). It is idempotent
-// on call id: a retried capture with the same cost is a no-op; a different cost
-// for the same call id is rejected (bond.go:333-346).
+// capture records a capture of `cost` from a spend hold. It MUST be called only
+// after the call succeeds: a failed call never captures, so it costs the operator
+// nothing (pivot §11). It is the no-overspend gate: under the token lock it checks
+// Spent+cost <= Cap before claiming, so two concurrent calls cannot both pass the
+// precheck and overdraw (bond.go:313-316). It is idempotent on call id: a retried
+// capture with the same cost is a no-op; a different cost for the same call id is
+// rejected (bond.go:333-346).
 //
-// Capture never credits more than the escrow holds: the escrow balance is checked
+// It never credits more than the escrow holds: the escrow balance is checked
 // before any durable write, and a short escrow fails with
 // types.ErrInsufficientBalance with nothing recorded and nothing moved. The record
 // is written before the cache is mutated (the same order as bond.go Hold).
-func (n *NRN) Capture(holdID, callID string, cost *big.Int, now time.Time) error {
+//
+// UNEXPORTED ON PURPOSE (Q509): there is no exported receipt-less Capture. The only
+// exported capture is CaptureWithReceipt (spendreceipt.go), which validates the
+// delivery receipt id first; the route calls only that (routes/spend_hold.go,
+// handleSpendCapture). receiptID is empty only for a caller inside this package.
+func (n *NRN) capture(holdID, callID, receiptID string, cost *big.Int, now time.Time) error {
 	if holdID == "" {
 		return fmt.Errorf("spend capture: hold id is required")
 	}
@@ -244,6 +252,12 @@ func (n *NRN) Capture(holdID, callID string, cost *big.Int, now time.Time) error
 	}
 	if sh.ExpiresAtUnix != 0 && uint64(now.Unix()) > sh.ExpiresAtUnix {
 		return fmt.Errorf("spend capture: hold %q expired", holdID)
+	}
+	// A receipt-gated capture is first checked against the receipts already bound.
+	if receiptID != "" {
+		if done, err := n.receiptReplayLocked(sh, callID, receiptID, cost); done {
+			return err
+		}
 	}
 	// No-overspend guard: the whole check + claim is under the lock so it is atomic.
 	if new(big.Int).Add(sh.Spent, cost).Cmp(sh.Cap) > 0 {
@@ -272,7 +286,7 @@ func (n *NRN) Capture(holdID, callID string, cost *big.Int, now time.Time) error
 	// One durable record carries the full split so a replay applies the same moves.
 	if err := n.recordBatch([]ledger.BatchEntry{
 		{Kind: ledger.KindSpendCapture, Payload: ledger.SpendCapture{
-			HoldID: holdID, CallID: callID, Cost: cost.String(),
+			HoldID: holdID, CallID: callID, Cost: cost.String(), ReceiptID: receiptID,
 			EscrowAddr: sh.EscrowAddr.String(),
 			Burn:       burn.String(), Publisher: publisher.String(), Host: host.String(), Proctor: proctor.String(),
 			BurnAddr: burnAddr.String(), PubAddr: pubAddr.String(), HostAddr: hostAddr.String(), ProcAddr: procAddr.String(),
@@ -297,6 +311,12 @@ func (n *NRN) Capture(holdID, callID string, cost *big.Int, now time.Time) error
 	}
 	sh.Spent = new(big.Int).Add(sh.Spent, cost)
 	sh.Captures[callID] = new(big.Int).Set(cost)
+	if receiptID != "" {
+		if sh.Receipts == nil {
+			sh.Receipts = map[string]string{}
+		}
+		sh.Receipts[receiptID] = callID
+	}
 	if sh.Spent.Cmp(sh.Cap) == 0 {
 		sh.Status = spendStatusCapturedFull
 	} else {
@@ -381,6 +401,10 @@ func (n *NRN) HydrateSpendHolds(spends map[string]ledger.SpendState) error {
 			}
 			captures[callID] = cost
 		}
+		receipts := make(map[string]string, len(st.Receipts))
+		for receiptID, callID := range st.Receipts {
+			receipts[receiptID] = callID
+		}
 		var refundTo types.Address
 		if st.RefundAddr != "" {
 			if refundTo, err = types.AddressFromString(st.RefundAddr); err != nil {
@@ -391,7 +415,7 @@ func (n *NRN) HydrateSpendHolds(spends map[string]ledger.SpendState) error {
 			HoldID: holdID, ConnectionID: st.ConnectionID, Operator: operator,
 			Cap: capAmount, Spent: spent, RootRegistryID: st.RootRegistryID,
 			ExpiresAtUnix: st.ExpiresAtUnix, EscrowAddr: escrow, Status: st.Status,
-			Captures: captures, RefundTo: refundTo,
+			Captures: captures, Receipts: receipts, RefundTo: refundTo,
 		}
 	}
 	n.mu.Lock()

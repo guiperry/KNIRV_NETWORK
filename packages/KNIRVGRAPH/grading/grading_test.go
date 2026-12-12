@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"KNIRVGRAPH/grading"
-	"KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/grading"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
 )
 
 // fixedEncoder is a deterministic bracket encoder: it depends on the node ID,

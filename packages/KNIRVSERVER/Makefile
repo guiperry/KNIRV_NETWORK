@@ -656,16 +656,21 @@ validation-chain-build: $(SDK_CORE_VERIFY_STAMP) validation-chain-deps ## Build 
 	@gzip -cf $(VALIDATION_CHAIN_DIR)/target/release/validationchain > $(ROOT_DIR)/pkg/embedded/validationchain/bin/validationchain
 	@echo "$(GREEN)validation_chain binary embedded: $(ROOT_DIR)/pkg/embedded/validationchain/bin/validationchain$(NC)"
 
-# The gate warns before sync about hand-edited pins/copies that sync will repair,
-# then fails closed on stale digests sync cannot repair, a bad SDK source WASM,
-# a stamp/version mismatch, or a missing dist artifact.
-.PHONY: FORCE knirvbao-sync knirvbao-verify verify-sdk-core
+# The gate refreshes SDK-generated pins from the current dist manifest before
+# synchronizing the embedded copies. It still fails closed when the dist
+# manifest, source WASM, SHA record, or generated pins do not agree.
+.PHONY: FORCE sdk-core-stamp knirvbao-sync knirvbao-verify verify-sdk-core
 FORCE:
+sdk-core-stamp: ## Refresh SDK Go/npm core stamps from the current dist manifest
+	@echo "$(BLUE)Refreshing KNIRVSDK core stamps from the dist manifest...$(NC)"
+	cd "$(KNIRVSDK_DIR)" && node scripts/sdk-dist.mjs stamp
+
 knirvbao-sync: ## Sync embedded knirv_core.wasm + pin constants from KNIRVSDK stamp
 	KNIRVSDK_DIR="$(KNIRVSDK_DIR)" bash scripts/sync-knirvbao-core.sh
 
 $(SDK_CORE_VERIFY_STAMP): FORCE $(SDK_CORE_VERIFY_SOURCES)
 	@mkdir -p $(BUILD_DIR)
+	$(MAKE) sdk-core-stamp
 	go run ./cmd/verify-sdk-core -warn -sdk-dir "$(KNIRVSDK_DIR)"
 	$(MAKE) knirvbao-sync
 	go run ./cmd/verify-sdk-core -sdk-dir "$(KNIRVSDK_DIR)"

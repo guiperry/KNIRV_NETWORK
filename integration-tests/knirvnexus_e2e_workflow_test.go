@@ -37,7 +37,7 @@ type E2ESystemHealth struct {
 }
 
 func TestKNIRVNEXUSE2ECompleteWorkflows(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for E2E testing")
 	}
 
@@ -45,7 +45,7 @@ func TestKNIRVNEXUSE2ECompleteWorkflows(t *testing.T) {
 		// Test complete DVE node registration workflow
 
 		// Step 1: Check initial DVE nodes state
-		resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/api/dve-nodes", nil, nil)
+		resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/api/dve-nodes", nil, nil)
 		if err != nil {
 			t.Skipf("Cannot access DVE nodes endpoint: %v", err)
 			return
@@ -94,7 +94,7 @@ func TestKNIRVNEXUSE2ECompleteWorkflows(t *testing.T) {
 		// Test complete validation task creation and execution workflow
 
 		// Step 1: Check current validation tasks
-		resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/api/validation-tasks", nil, nil)
+		resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/api/validation-tasks", nil, nil)
 		if err != nil {
 			t.Skipf("Cannot access validation tasks endpoint: %v", err)
 			return
@@ -140,7 +140,7 @@ func TestKNIRVNEXUSE2ECompleteWorkflows(t *testing.T) {
 }
 
 func TestKNIRVNEXUSE2ESystemHealthMonitoring(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for system health testing")
 	}
 
@@ -148,7 +148,7 @@ func TestKNIRVNEXUSE2ESystemHealthMonitoring(t *testing.T) {
 		// Test complete system health monitoring workflow
 
 		// Step 1: Check basic health endpoint
-		resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/health", nil, nil)
+		resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/health", nil, nil)
 		require.NoError(t, err, "Health endpoint should be accessible")
 		defer resp.Body.Close()
 
@@ -161,7 +161,7 @@ func TestKNIRVNEXUSE2ESystemHealthMonitoring(t *testing.T) {
 		assert.Equal(t, "healthy", healthResponse["status"], "Service should be healthy")
 
 		// Step 2: Check detailed system health
-		resp, err = makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/api/system-health", nil, nil)
+		resp, err = makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/api/system-health", nil, nil)
 		if err != nil {
 			t.Skipf("Cannot access system health endpoint: %v", err)
 			return
@@ -197,7 +197,7 @@ func TestKNIRVNEXUSE2ESystemHealthMonitoring(t *testing.T) {
 		healthyCount := 0
 
 		for i := 0; i < healthChecks; i++ {
-			resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/health", nil, nil)
+			resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/health", nil, nil)
 			if err == nil && resp.StatusCode == http.StatusOK {
 				healthyCount++
 				resp.Body.Close()
@@ -215,7 +215,7 @@ func TestKNIRVNEXUSE2ESystemHealthMonitoring(t *testing.T) {
 }
 
 func TestKNIRVNEXUSE2EUserAuthenticationWorkflow(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for authentication testing")
 	}
 
@@ -246,7 +246,7 @@ func TestKNIRVNEXUSE2EUserAuthenticationWorkflow(t *testing.T) {
 				accessibleEndpoints := 0
 
 				for _, endpoint := range protectedEndpoints {
-					resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+endpoint, nil, headers)
+					resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+endpoint, nil, headers)
 					if err != nil {
 						t.Logf("Cannot test endpoint %s for user %s: %v", endpoint, user.name, err)
 						continue
@@ -274,7 +274,7 @@ func TestKNIRVNEXUSE2EUserAuthenticationWorkflow(t *testing.T) {
 }
 
 func TestKNIRVNEXUSE2ERealTimeDataUpdates(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for real-time testing")
 	}
 
@@ -291,7 +291,7 @@ func TestKNIRVNEXUSE2ERealTimeDataUpdates(t *testing.T) {
 		}
 
 		for _, endpoint := range endpoints {
-			resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+endpoint, nil, nil)
+			resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+endpoint, nil, nil)
 			if err != nil {
 				t.Logf("Cannot get initial data for %s: %v", endpoint, err)
 				continue
@@ -315,7 +315,7 @@ func TestKNIRVNEXUSE2ERealTimeDataUpdates(t *testing.T) {
 		changedEndpoints := 0
 
 		for _, endpoint := range endpoints {
-			resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+endpoint, nil, nil)
+			resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+endpoint, nil, nil)
 			if err != nil {
 				continue
 			}
@@ -346,7 +346,7 @@ func TestKNIRVNEXUSE2ERealTimeDataUpdates(t *testing.T) {
 
 		// Try to connect to SSE endpoint
 		client := &http.Client{Timeout: 3 * time.Second}
-		req, err := http.NewRequest("GET", KNIRVNEXUS_BASE_URL+"/api/events", nil)
+		req, err := http.NewRequest("GET", KNIRVSERVER_BASE_URL+"/api/events", nil)
 		if err == nil {
 			req.Header.Set("Accept", "text/event-stream")
 			resp, err := client.Do(req)
@@ -365,7 +365,7 @@ func TestKNIRVNEXUSE2ERealTimeDataUpdates(t *testing.T) {
 }
 
 func TestKNIRVNEXUSE2EErrorRecoveryWorkflow(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for error recovery testing")
 	}
 
@@ -373,7 +373,7 @@ func TestKNIRVNEXUSE2EErrorRecoveryWorkflow(t *testing.T) {
 		// Test error recovery and resilience workflow
 
 		// Step 1: Verify system is healthy
-		resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/health", nil, nil)
+		resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/health", nil, nil)
 		require.NoError(t, err, "Health check should work")
 		defer resp.Body.Close()
 
@@ -393,7 +393,7 @@ func TestKNIRVNEXUSE2EErrorRecoveryWorkflow(t *testing.T) {
 
 		for _, scenario := range errorScenarios {
 			t.Run(scenario.name, func(t *testing.T) {
-				resp, err := makePhase6Request(scenario.method, KNIRVNEXUS_BASE_URL+scenario.endpoint, nil, nil)
+				resp, err := makePhase6Request(scenario.method, KNIRVSERVER_BASE_URL+scenario.endpoint, nil, nil)
 				if err != nil {
 					t.Logf("Error scenario %s: %v", scenario.name, err)
 					return
@@ -407,7 +407,7 @@ func TestKNIRVNEXUSE2EErrorRecoveryWorkflow(t *testing.T) {
 		}
 
 		// Step 3: Verify system is still healthy after error scenarios
-		resp, err = makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/health", nil, nil)
+		resp, err = makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/health", nil, nil)
 		require.NoError(t, err, "Health check should still work after errors")
 		defer resp.Body.Close()
 

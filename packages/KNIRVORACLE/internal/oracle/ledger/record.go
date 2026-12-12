@@ -197,9 +197,12 @@ type SpendHold struct {
 // moved from the escrow to the four destinations in one batch; the replay applies
 // the same moves so a promoted root sees identical captured totals.
 type SpendCapture struct {
-	HoldID     string `json:"hold_id"`
-	CallID     string `json:"call_id"`
-	Cost       string `json:"cost"`
+	HoldID string `json:"hold_id"`
+	CallID string `json:"call_id"`
+	Cost   string `json:"cost"`
+	// ReceiptID is the delivery receipt id the capture was accepted against. It is
+	// empty for a capture recorded before receipt gating. A replay binds it to CallID.
+	ReceiptID  string `json:"receipt_id,omitempty"`
 	EscrowAddr string `json:"escrow_addr"`
 	Burn       string `json:"burn"`
 	Publisher  string `json:"publisher"`

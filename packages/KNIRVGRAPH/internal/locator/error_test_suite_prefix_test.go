@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"KNIRVGRAPH/internal/locator"
-	"KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage"
 )
 
 // suiteJSON is a stored test suite in the shape the store writes.

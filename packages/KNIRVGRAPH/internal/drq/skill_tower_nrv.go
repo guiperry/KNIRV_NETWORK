@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
 )
 
 // NRVSkillTowerStore adapts KNIRVGRAPH's LocatorSystem skill registry to the

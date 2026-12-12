@@ -1,10 +1,13 @@
 package governance
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"math/big"
 	"sort"
 
 	"github.com/knirvcorp/knirvoracle/internal/oracle/ledger"
@@ -88,7 +91,10 @@ func (gs *GovernanceSystem) Hydrate(raw json.RawMessage) error {
 		return nil
 	}
 	var snap snapshot
-	if err := json.Unmarshal(raw, &snap); err != nil {
+	// UseNumber: proposal Content is map[string]interface{}; a float64 decode
+	// would round amounts above 2^53 and turn 1e21 into "1e+21" on the next
+	// re-marshal. json.Number keeps the recorded digits (T-195).
+	if err := unmarshalUseNumber(raw, &snap); err != nil {
 		return fmt.Errorf("governance hydrate: %w", err)
 	}
 
@@ -120,7 +126,81 @@ func (gs *GovernanceSystem) Hydrate(raw json.RawMessage) error {
 	}
 	if snap.Params != nil {
 		gs.params = snap.Params
+		// Q506: a snapshot written before the 6-decimal slip was fixed carries the
+		// legacy 1e9 default, which was never a governance choice: replace exactly
+		// that value with the configured minimum, once, and log old and new. Any
+		// other persisted value was set on purpose (a governance vote): keep it,
+		// warn if it differs from the configured default, never rewrite it.
+		// A persisted minimum that is absent, zero or negative is INVALID (it would
+		// mean "no minimum"), not a governance decision: replace it with the
+		// configured minimum (built-in default when none is configured), log an
+		// error once with old and new, and keep starting.
+		if gs.params.MinValidatorStake == nil || gs.params.MinValidatorStake.Sign() <= 0 {
+			replacement := gs.minStakeConfigured
+			if replacement == nil {
+				replacement = MinValidatorStakeBaseUnits(DefaultMinValidatorStakeNRN, DefaultNRNDecimals)
+			}
+			old := "<nil>"
+			if gs.params.MinValidatorStake != nil {
+				old = gs.params.MinValidatorStake.String()
+			}
+			gs.logger.Error("persisted min validator stake is not positive; replacing it with the configured minimum",
+				zap.String("old", old),
+				zap.String("new", replacement.String()))
+			gs.params.MinValidatorStake = new(big.Int).Set(replacement)
+		} else if gs.minStakeConfigured != nil {
+			switch {
+			case gs.params.MinValidatorStake.Cmp(legacyMinValidatorStake()) == 0:
+				gs.logger.Info("min validator stake migrated from the legacy 6-decimal default",
+					zap.String("old", gs.params.MinValidatorStake.String()),
+					zap.String("new", gs.minStakeConfigured.String()))
+				gs.params.MinValidatorStake = new(big.Int).Set(gs.minStakeConfigured)
+			case gs.params.MinValidatorStake.Cmp(gs.minStakeConfigured) != 0:
+				gs.logger.Warn("persisted min validator stake differs from the configured default; keeping the persisted (governance) value",
+					zap.String("persisted", gs.params.MinValidatorStake.String()),
+					zap.String("configured", gs.minStakeConfigured.String()))
+			}
+		}
+		// Q506 diff 2: the proposal deposit had the same 6-decimal slip. Same rule:
+		// ONLY the exact legacy 1e8 is replaced by the configured value (once, old
+		// and new logged); any other persisted value is a governance decision and is
+		// kept, with a warning when it differs from the configured default.
+		// A persisted deposit that is absent, zero or negative is INVALID (a free
+		// proposal), not a governance decision: replace it with the configured
+		// deposit (built-in default when none is configured), log one error with old
+		// and new, keep starting.
+		if gs.params.ProposalDeposit == nil || gs.params.ProposalDeposit.Sign() <= 0 {
+			replacement := gs.depositConfigured
+			if replacement == nil {
+				replacement = MinValidatorStakeBaseUnits(DefaultProposalDepositNRN, DefaultNRNDecimals)
+			}
+			old := "<nil>"
+			if gs.params.ProposalDeposit != nil {
+				old = gs.params.ProposalDeposit.String()
+			}
+			gs.logger.Error("persisted proposal deposit is not positive; replacing it with the configured deposit",
+				zap.String("old", old),
+				zap.String("new", replacement.String()))
+			gs.params.ProposalDeposit = new(big.Int).Set(replacement)
+		} else {
+			gs.migrateLegacyParam("proposal deposit", &gs.params.ProposalDeposit, legacyProposalDeposit(), gs.depositConfigured)
+		}
 	}
 	gs.lastFingerprint = ""
+	return nil
+}
+
+// unmarshalUseNumber decodes like json.Unmarshal (one JSON value, nothing after
+// it) but leaves numbers in interface{} values as json.Number, so their text is
+// kept exactly. Typed fields (*big.Int, float64, uint64) decode as before.
+func unmarshalUseNumber(data []byte, v interface{}) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("unexpected data after the JSON value")
+	}
 	return nil
 }

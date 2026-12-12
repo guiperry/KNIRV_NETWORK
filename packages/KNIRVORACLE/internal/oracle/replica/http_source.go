@@ -6,11 +6,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/guiperry/knirv-sdk-go/replication"
 	"github.com/guiperry/knirv-sdk-go/signing"
@@ -25,6 +27,59 @@ type HTTPSource struct {
 	chainID string
 	client  *http.Client
 	signer  signing.RemoteSigner
+	// sleep waits between rate-limited attempts; tests replace it.
+	sleep func(context.Context, time.Duration) error
+}
+
+// A source answering 429 Too Many Requests is busy, not wrong. The HTTP source
+// waits the advertised Retry-After (capped) and retries with a fresh signed
+// pull a bounded number of times; after that it returns *RateLimitedError,
+// which the follower schedules as a retry without pausing the mirror. Every
+// other non-2xx status is returned at once, as before.
+const (
+	maxRateLimitRetries = 3
+	maxRetryAfterWait   = 5 * time.Second
+	defaultRetryAfter   = time.Second
+)
+
+// ErrRateLimited matches every *RateLimitedError.
+var ErrRateLimited = errors.New("replica: source rate limited")
+
+// RateLimitedError reports a source that still answered 429 after the bounded
+// retries. RetryAfter is the last advertised wait (capped).
+type RateLimitedError struct {
+	Path       string
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitedError) Error() string {
+	return fmt.Sprintf("replica: source %s rate limited, retry after %s", e.Path, e.RetryAfter)
+}
+
+func (e *RateLimitedError) Unwrap() error { return ErrRateLimited }
+
+// retryAfter parses a Retry-After header given in seconds. A missing or
+// unparsable value means defaultRetryAfter; the wait is capped.
+func retryAfter(header string) time.Duration {
+	seconds, err := strconv.ParseInt(strings.TrimSpace(header), 10, 64)
+	if err != nil || seconds < 0 {
+		return defaultRetryAfter
+	}
+	if seconds >= int64(maxRetryAfterWait/time.Second) {
+		return maxRetryAfterWait
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+func sleepContext(ctx context.Context, wait time.Duration) error {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func NewHTTPSource(baseURL, chainID string, signer signing.RemoteSigner, client *http.Client) (*HTTPSource, error) {
@@ -38,7 +93,7 @@ func NewHTTPSource(baseURL, chainID string, signer signing.RemoteSigner, client 
 	if client == nil {
 		client = http.DefaultClient
 	}
-	return &HTTPSource{baseURL: strings.TrimRight(baseURL, "/"), chainID: chainID, signer: signer, client: client}, nil
+	return &HTTPSource{baseURL: strings.TrimRight(baseURL, "/"), chainID: chainID, signer: signer, client: client, sleep: sleepContext}, nil
 }
 
 func (s *HTTPSource) Head(ctx context.Context) (replication.SignedHead, error) {
@@ -90,40 +145,64 @@ func (s *HTTPSource) get(ctx context.Context, path string, query url.Values, aut
 	if len(query) > 0 {
 		endpoint += "?" + query.Encode()
 	}
+	sleep := s.sleep
+	if sleep == nil {
+		sleep = sleepContext
+	}
+	for attempt := 0; ; attempt++ {
+		wait, err := s.getOnce(ctx, endpoint, path, authenticated, out)
+		if !errors.Is(err, ErrRateLimited) {
+			return err
+		}
+		if attempt >= maxRateLimitRetries {
+			return &RateLimitedError{Path: path, RetryAfter: wait}
+		}
+		if err := sleep(ctx, wait); err != nil {
+			return err
+		}
+	}
+}
+
+// getOnce makes one request, signing a fresh pull (new nonce) when the path is
+// authenticated. On 429 it returns ErrRateLimited and the advertised wait.
+func (s *HTTPSource) getOnce(ctx context.Context, endpoint, path string, authenticated bool, out any) (time.Duration, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if authenticated {
 		if s.signer == nil {
-			return fmt.Errorf("%w: standby signer unavailable", replication.ErrPullAuth)
+			return 0, fmt.Errorf("%w: standby signer unavailable", replication.ErrPullAuth)
 		}
 		nonce, err := randomNonce()
 		if err != nil {
-			return err
+			return 0, err
 		}
 		signed, err := replication.SignPull(s.signer, replication.PullRequest{ChainID: s.chainID, Nonce: nonce})
 		if err != nil {
-			return err
+			return 0, err
 		}
 		body, err := json.Marshal(signed)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		req.Header.Set("X-Knirv-Replica-Auth", base64.StdEncoding.EncodeToString(body))
 	}
 	response, err := s.client.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusTooManyRequests {
+		return retryAfter(response.Header.Get("Retry-After")), fmt.Errorf("%w: %s returned %s", ErrRateLimited, path, response.Status)
+	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return fmt.Errorf("replica: source %s returned %s", path, response.Status)
+		return 0, fmt.Errorf("replica: source %s returned %s", path, response.Status)
 	}
 	if err := json.NewDecoder(response.Body).Decode(out); err != nil {
-		return fmt.Errorf("replica: decode %s: %w", path, err)
+		return 0, fmt.Errorf("replica: decode %s: %w", path, err)
 	}
-	return nil
+	return 0, nil
 }
 
 func randomNonce() (string, error) {

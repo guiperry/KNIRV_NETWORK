@@ -1,8 +1,8 @@
 package app
 
 import (
-	"KNIRVGRAPH/internal/types"
 	"encoding/json"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"os"
 	"time"
 )

@@ -39,6 +39,11 @@ type GoReverseProxy struct {
 	wsClients      map[*websocket.Conn]bool
 	wsClientsMutex sync.RWMutex
 	wsBroadcast    chan interface{}
+	// wsWriteLocks holds one write mutex per connection (*websocket.Conn ->
+	// *sync.Mutex). gorilla/websocket allows one concurrent writer, and a
+	// connection is written by its reader loop (replies) and by the broadcast
+	// loop, so every write goes through wsWriteJSON or wsWriteMessage.
+	wsWriteLocks sync.Map
 }
 
 // NewGoReverseProxy creates and configures a new GoReverseProxy.
@@ -178,6 +183,7 @@ func (p *GoReverseProxy) Stop() error {
 		// Close all WebSocket connections
 		p.wsClientsMutex.Lock()
 		for client := range p.wsClients {
+			p.wsWriteLocks.Delete(client)
 			client.Close()
 		}
 		p.wsClients = make(map[*websocket.Conn]bool)
@@ -679,6 +685,7 @@ func (p *GoReverseProxy) handleDataEngineWebSocketClient(conn *websocket.Conn) {
 		p.wsClientsMutex.Lock()
 		delete(p.wsClients, conn)
 		p.wsClientsMutex.Unlock()
+		p.wsWriteLocks.Delete(conn)
 		conn.Close()
 	}()
 
@@ -715,7 +722,7 @@ func (p *GoReverseProxy) handleDataEngineWebSocketClient(conn *websocket.Conn) {
 			log.Printf("ReverseProxy: Client subscribed to topic: %s", topic)
 			// In a real implementation, you would store the subscription information
 			// For now, we just acknowledge the subscription
-			conn.WriteJSON(map[string]interface{}{
+			p.wsWriteJSON(conn, map[string]interface{}{
 				"type":    "subscribed",
 				"topic":   topic,
 				"success": true,
@@ -730,13 +737,13 @@ func (p *GoReverseProxy) handleDataEngineWebSocketClient(conn *websocket.Conn) {
 			}
 			if p.dataEngine != nil && p.dataEngine.GetAlerting() != nil {
 				resolved := p.dataEngine.GetAlerting().ResolveAlert(alertID)
-				conn.WriteJSON(map[string]interface{}{
+				p.wsWriteJSON(conn, map[string]interface{}{
 					"type":     "alert_resolved",
 					"alert_id": alertID,
 					"success":  resolved,
 				})
 			} else {
-				conn.WriteJSON(map[string]interface{}{
+				p.wsWriteJSON(conn, map[string]interface{}{
 					"type":    "error",
 					"message": "Alerting system not available",
 				})
@@ -773,6 +780,7 @@ func (p *GoReverseProxy) unregisterWSClients(clients []*websocket.Conn) {
 	defer p.wsClientsMutex.Unlock()
 	for _, client := range clients {
 		delete(p.wsClients, client)
+		p.wsWriteLocks.Delete(client)
 	}
 }
 
@@ -831,12 +839,38 @@ func (p *GoReverseProxy) writeOneWSClient(client *websocket.Conn, data []byte) (
 			ok = false
 		}
 	}()
-	if err := client.WriteMessage(websocket.TextMessage, data); err != nil {
+	if err := p.wsWriteMessage(client, websocket.TextMessage, data); err != nil {
 		log.Printf("ReverseProxy: Failed to send WebSocket message: %v", err)
 		client.Close()
 		return false
 	}
 	return true
+}
+
+// wsWriteJSON writes v to conn under conn's write lock (one writer per
+// connection). Reply errors are ignored by the callers, as before.
+func (p *GoReverseProxy) wsWriteJSON(conn *websocket.Conn, v interface{}) error {
+	mu := p.wsWriteLock(conn)
+	mu.Lock()
+	defer mu.Unlock()
+	return conn.WriteJSON(v)
+}
+
+// wsWriteMessage writes one frame to conn under conn's write lock. The unlock
+// is deferred, so a write that panics (recovered by writeOneWSClient) cannot
+// leave the lock held.
+func (p *GoReverseProxy) wsWriteMessage(conn *websocket.Conn, messageType int, data []byte) error {
+	mu := p.wsWriteLock(conn)
+	mu.Lock()
+	defer mu.Unlock()
+	return conn.WriteMessage(messageType, data)
+}
+
+// wsWriteLock returns conn's write mutex, creating it on first use. It is
+// dropped when the connection is unregistered.
+func (p *GoReverseProxy) wsWriteLock(conn *websocket.Conn) *sync.Mutex {
+	mu, _ := p.wsWriteLocks.LoadOrStore(conn, &sync.Mutex{})
+	return mu.(*sync.Mutex)
 }
 
 // closeWSClientSafely closes a client whose write panicked. A nil or broken

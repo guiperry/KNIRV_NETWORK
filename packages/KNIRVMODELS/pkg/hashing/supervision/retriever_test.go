@@ -7,7 +7,7 @@ import (
 )
 
 func episode() schema.SupervisionEpisode {
-	e := schema.SupervisionEpisode{SchemaVersion: 1, TenantScope: schema.TenantScopeLocal, Workspace: schema.WorkspaceInfo{Fingerprint: "workspace"}, Task: schema.TaskInfo{Request: "review", Intent: schema.IntentReview, Risk: schema.RiskLow}, StateBefore: schema.StateBefore{Phase: schema.PhaseDevelop, Budget: map[string]int{"loop": 1}}, PolicyContext: []schema.PolicyRef{{ID: "p", ContentHash: "hash", Applicability: "required"}}, Trace: schema.TraceInfo{Agent: "agent"}, Decision: schema.DecisionLabel{RecommendedAction: "request_review", NextPhase: schema.PhaseDevelopReview, Confidence: .8}, Outcome: schema.OutcomeLabel{Verified: true}, Provenance: schema.ProvenanceInfo{Source: "cli", PolicyBundleHash: "policy", RedactionVersion: "v1", License: "operator-generated", CreatedAt: time.Unix(1, 0).UTC()}}
+	e := schema.SupervisionEpisode{SchemaVersion: 1, TenantScope: schema.TenantScopeLocal, Workspace: schema.WorkspaceInfo{Fingerprint: "workspace"}, Task: schema.TaskInfo{Request: "review", Intent: schema.IntentReview, Risk: schema.RiskLow}, StateBefore: schema.StateBefore{Phase: schema.PhaseDevelop, Budget: map[string]int{"loop": 1}}, PolicyContext: []schema.PolicyRef{{ID: "p", ContentHash: "hash", Applicability: "required"}}, Trace: schema.TraceInfo{Agent: "agent"}, Decision: schema.DecisionLabel{RecommendedAction: "request_review", NextPhase: schema.PhaseDevelopReview, Confidence: .8}, Outcome: schema.OutcomeLabel{Verified: true, TestsPassed: true}, Provenance: schema.ProvenanceInfo{Source: "cli", PolicyBundleHash: "policy", RedactionVersion: "v1", License: "operator-generated", CreatedAt: time.Unix(1, 0).UTC()}}
 	e.EpisodeID = e.ComputeEpisodeID()
 	return e
 }

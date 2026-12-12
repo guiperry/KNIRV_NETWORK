@@ -33,7 +33,7 @@ func ticket(id string) IssuedTicket {
 	return IssuedTicket{
 		TicketID: id, ConnectionID: "conn-1", GrantID: "grant-1",
 		Resource: "knirv://skill/lint", Action: "invoke",
-		MaxSpendNRN: 10, MaxUses: 2,
+		MaxSpendBase: "10", MaxUses: 2,
 		IssuedAt: t0, ExpiresAt: t0.Add(5 * time.Minute),
 	}
 }
@@ -42,7 +42,7 @@ func receipt(id, ticketID string, amount uint64) Receipt {
 	return Receipt{
 		ReceiptID: id, TicketID: ticketID, ConnectionID: "conn-1",
 		Resource: "knirv://skill/lint", Action: "invoke",
-		AmountNRN: amount, DeliveredAt: t0.Add(time.Minute),
+		AmountBase: strconv.FormatUint(amount, 10), DeliveredAt: t0.Add(time.Minute),
 	}
 }
 
@@ -86,7 +86,7 @@ func TestMatchingReceiptReconcilesCleanAndSettles(t *testing.T) {
 		t.Fatalf("clean receipt raised findings: %+v", got)
 	}
 	st := mustState(t, r, "tk-1")
-	if st.Status != StatusMatched || st.Uses != 1 || st.SpentNRN != 4 || len(st.ReceiptIDs) != 1 || st.ReceiptIDs[0] != "rc-1" {
+	if st.Status != StatusMatched || st.Uses != 1 || st.SpentBase != "4" || len(st.ReceiptIDs) != 1 || st.ReceiptIDs[0] != "rc-1" {
 		t.Fatalf("state after match = %+v", st)
 	}
 
@@ -102,7 +102,7 @@ func TestMatchingReceiptReconcilesCleanAndSettles(t *testing.T) {
 		t.Fatalf("settling sweep raised %+v", got)
 	}
 	st = mustState(t, r, "tk-1")
-	if st.Status != StatusSettled || st.SpentNRN != 4 {
+	if st.Status != StatusSettled || st.SpentBase != "4" {
 		t.Fatalf("state after settle = %+v", st)
 	}
 	if kept, dropped := r.Findings(); len(kept) != 0 || dropped != 0 {
@@ -147,7 +147,7 @@ func TestNoReceiptWithinWindowIsFlaggedOnce(t *testing.T) {
 		t.Fatalf("finding names ticket %q", got[0].TicketID)
 	}
 	st := mustState(t, r, "tk-1")
-	if st.Status != StatusMissingReceipt || st.SpentNRN != 0 || st.Uses != 0 {
+	if st.Status != StatusMissingReceipt || st.SpentBase != "0" || st.Uses != 0 {
 		t.Fatalf("state = %+v", st)
 	}
 
@@ -171,7 +171,7 @@ func TestReplayedReceiptIsDetectedAndCountedOnce(t *testing.T) {
 	wantOneFinding(t, r.MatchReceipt(receipt("rc-1", "tk-1", 6), now.Add(2*time.Second)), FindingDuplicateReceipt)
 
 	st := mustState(t, r, "tk-1")
-	if st.Uses != 1 || st.SpentNRN != 4 || st.Status != StatusMatched {
+	if st.Uses != 1 || st.SpentBase != "4" || st.Status != StatusMatched {
 		t.Fatalf("replay changed the state: %+v", st)
 	}
 }
@@ -182,7 +182,7 @@ func TestReplayAfterSettleIsADuplicateNotALateReceipt(t *testing.T) {
 	r.MatchReceipt(receipt("rc-1", "tk-1", 4), t0.Add(time.Minute))
 	r.Sweep(t0.Add(time.Hour))
 	wantOneFinding(t, r.MatchReceipt(receipt("rc-1", "tk-1", 4), t0.Add(2*time.Hour)), FindingDuplicateReceipt)
-	if st := mustState(t, r, "tk-1"); st.Status != StatusSettled || st.SpentNRN != 4 {
+	if st := mustState(t, r, "tk-1"); st.Status != StatusSettled || st.SpentBase != "4" {
 		t.Fatalf("state = %+v", st)
 	}
 }
@@ -195,7 +195,7 @@ func TestUsesBeyondTheTicketAreFlagged(t *testing.T) {
 	r.MatchReceipt(receipt("rc-2", "tk-1", 1), now)
 	wantOneFinding(t, r.MatchReceipt(receipt("rc-3", "tk-1", 1), now), FindingOveruse)
 	st := mustState(t, r, "tk-1")
-	if st.Uses != 2 || st.SpentNRN != 2 || st.Status != StatusDisputed {
+	if st.Uses != 2 || st.SpentBase != "2" || st.Status != StatusDisputed {
 		t.Fatalf("state = %+v", st)
 	}
 }
@@ -209,7 +209,7 @@ func TestSpendBeyondTheTicketIsFlaggedAndNotCounted(t *testing.T) {
 	}
 	wantOneFinding(t, r.MatchReceipt(receipt("rc-2", "tk-1", 1), now), FindingOverspend)
 	st := mustState(t, r, "tk-1")
-	if st.SpentNRN != 10 || st.Uses != 1 || st.Status != StatusDisputed {
+	if st.SpentBase != "10" || st.Uses != 1 || st.Status != StatusDisputed {
 		t.Fatalf("state = %+v", st)
 	}
 
@@ -217,8 +217,8 @@ func TestSpendBeyondTheTicketIsFlaggedAndNotCounted(t *testing.T) {
 	mustIssue(t, r, ticket("tk-2"))
 	r.MatchReceipt(receipt("rc-a", "tk-2", 3), now)
 	wantOneFinding(t, r.MatchReceipt(receipt("rc-b", "tk-2", ^uint64(0)), now), FindingOverspend)
-	if st := mustState(t, r, "tk-2"); st.SpentNRN != 3 {
-		t.Fatalf("spent = %d, want 3", st.SpentNRN)
+	if st := mustState(t, r, "tk-2"); st.SpentBase != "3" {
+		t.Fatalf("spent = %s, want 3", st.SpentBase)
 	}
 }
 
@@ -236,7 +236,7 @@ func TestReceiptThatDoesNotMatchTheTicketIsFlagged(t *testing.T) {
 			mutate(&rc)
 			wantOneFinding(t, r.MatchReceipt(rc, t0.Add(time.Minute)), FindingMismatch)
 			st := mustState(t, r, "tk-1")
-			if st.Uses != 0 || st.SpentNRN != 0 || st.Status != StatusDisputed {
+			if st.Uses != 0 || st.SpentBase != "0" || st.Status != StatusDisputed {
 				t.Fatalf("state = %+v", st)
 			}
 		})
@@ -311,12 +311,12 @@ func TestReceiptAfterTheTicketWasClosedIsLate(t *testing.T) {
 
 	wantOneFinding(t, r.MatchReceipt(receipt("rc-late", "tk-missing", 1), closed.Add(time.Second)), FindingLateReceipt)
 	st := mustState(t, r, "tk-missing")
-	if st.Status != StatusDisputed || st.Uses != 0 || st.SpentNRN != 0 {
+	if st.Status != StatusDisputed || st.Uses != 0 || st.SpentBase != "0" {
 		t.Fatalf("tk-missing state = %+v", st)
 	}
 	wantOneFinding(t, r.MatchReceipt(receipt("rc-late", "tk-settled", 1), closed.Add(time.Second)), FindingLateReceipt)
 	st = mustState(t, r, "tk-settled")
-	if st.Status != StatusDisputed || st.Uses != 1 || st.SpentNRN != 2 {
+	if st.Status != StatusDisputed || st.Uses != 1 || st.SpentBase != "2" {
 		t.Fatalf("tk-settled state = %+v", st)
 	}
 }
@@ -333,7 +333,7 @@ func TestMatchReceiptLateWithoutSweep(t *testing.T) {
 	wantOneFinding(t, r.MatchReceipt(rc, late), FindingLateReceipt)
 
 	st := mustState(t, r, "tk-1")
-	if st.Status != StatusDisputed || st.Uses != 0 || st.SpentNRN != 0 || len(st.ReceiptIDs) != 0 {
+	if st.Status != StatusDisputed || st.Uses != 0 || st.SpentBase != "0" || len(st.ReceiptIDs) != 0 {
 		t.Fatalf("late receipt was accepted or counted: %+v", st)
 	}
 }
@@ -413,11 +413,11 @@ func TestRecordIssuedRefusesBadConflictingAndOverflowingTickets(t *testing.T) {
 	mustIssue(t, r, ticket("tk-1"))
 	mustIssue(t, r, ticket("tk-1")) // identical: no-op
 	changed := ticket("tk-1")
-	changed.MaxSpendNRN = 1000
+	changed.MaxSpendBase = "1000"
 	if err := r.RecordIssued(changed); !errors.Is(err, ErrTicketConflict) {
 		t.Fatalf("err = %v, want ErrTicketConflict", err)
 	}
-	if st := mustState(t, r, "tk-1"); st.Ticket.MaxSpendNRN != 10 {
+	if st := mustState(t, r, "tk-1"); st.Ticket.MaxSpendBase != "10" {
 		t.Fatalf("a conflicting record overwrote the ticket: %+v", st.Ticket)
 	}
 	mustIssue(t, r, ticket("tk-2"))
@@ -473,11 +473,17 @@ func TestSweepVisitsTicketsInIDOrder(t *testing.T) {
 	}
 }
 
+// packageImportAllowList is the import allow-list of every non-test file in this
+// package. math/big is allowed by EXACT path only (Q506 T2: the cap check is in base units):
+// big.Int arithmetic only; signing/crypto/hash packages stay forbidden. There is no wildcard:
+// math/rand, crypto/*, golang.org/x/crypto/*, signing and key-holding packages are all refused.
+var packageImportAllowList = map[string]bool{"errors": true, "fmt": true, "math/big": true, "sort": true, "sync": true, "time": true}
+
 // Reconciliation is not enforcement (pivot §6.2): checking a ticket's or a
 // receipt's signature belongs to the gateway and the resource. This pins the
 // package's import list so no signing or crypto code can arrive unnoticed.
 func TestPackageImportsNoSigningOrCryptoCode(t *testing.T) {
-	allowed := map[string]bool{"errors": true, "fmt": true, "sort": true, "sync": true, "time": true}
+	allowed := packageImportAllowList
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

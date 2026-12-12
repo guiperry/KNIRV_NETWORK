@@ -17,7 +17,7 @@ const (
 )
 
 func TestKNIRVNEXUSSecurityAuthentication(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for security testing")
 	}
 
@@ -72,7 +72,7 @@ func TestKNIRVNEXUSSecurityAuthentication(t *testing.T) {
 		for _, endpoint := range protectedEndpoints {
 			for _, attempt := range bypassAttempts {
 				t.Run(fmt.Sprintf("%s_%s", endpoint, attempt.name), func(t *testing.T) {
-					resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+endpoint, nil, attempt.headers)
+					resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+endpoint, nil, attempt.headers)
 					if err != nil {
 						t.Skipf("Cannot test endpoint %s: %v", endpoint, err)
 						return
@@ -127,7 +127,7 @@ func TestKNIRVNEXUSSecurityAuthentication(t *testing.T) {
 					"Authorization": test.token,
 				}
 
-				resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/api/system-health", nil, headers)
+				resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/api/system-health", nil, headers)
 				if err != nil {
 					t.Skipf("Cannot test token validation: %v", err)
 					return
@@ -147,7 +147,7 @@ func TestKNIRVNEXUSSecurityAuthentication(t *testing.T) {
 }
 
 func TestKNIRVNEXUSSecurityInputValidation(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for input validation testing")
 	}
 
@@ -165,7 +165,7 @@ func TestKNIRVNEXUSSecurityInputValidation(t *testing.T) {
 		for _, payload := range sqlInjectionPayloads {
 			t.Run(fmt.Sprintf("SQLInjection_%s", strings.ReplaceAll(payload, " ", "_")), func(t *testing.T) {
 				// Test in query parameters
-				url := fmt.Sprintf("%s/api/dve-nodes?id=%s", KNIRVNEXUS_BASE_URL, payload)
+				url := fmt.Sprintf("%s/api/dve-nodes?id=%s", KNIRVSERVER_BASE_URL, payload)
 				resp, err := makePhase6Request("GET", url, nil, nil)
 				if err != nil {
 					t.Skipf("Cannot test SQL injection: %v", err)
@@ -201,7 +201,7 @@ func TestKNIRVNEXUSSecurityInputValidation(t *testing.T) {
 		for _, payload := range xssPayloads {
 			t.Run(fmt.Sprintf("XSS_%s", strings.ReplaceAll(payload, "<", "LT")), func(t *testing.T) {
 				// Test XSS in query parameters
-				url := fmt.Sprintf("%s/api/system-health?message=%s", KNIRVNEXUS_BASE_URL, payload)
+				url := fmt.Sprintf("%s/api/system-health?message=%s", KNIRVSERVER_BASE_URL, payload)
 				resp, err := makePhase6Request("GET", url, nil, nil)
 				if err != nil {
 					t.Skipf("Cannot test XSS prevention: %v", err)
@@ -237,12 +237,12 @@ func TestKNIRVNEXUSSecurityInputValidation(t *testing.T) {
 }
 
 func TestKNIRVNEXUSSecurityHeaders(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for security header testing")
 	}
 
 	t.Run("TestSecurityHeaders", func(t *testing.T) {
-		resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/health", nil, nil)
+		resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/health", nil, nil)
 		if err != nil {
 			t.Skipf("Cannot test security headers: %v", err)
 			return
@@ -295,7 +295,7 @@ func TestKNIRVNEXUSSecurityHeaders(t *testing.T) {
 }
 
 func TestKNIRVNEXUSSecurityRateLimiting(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for rate limiting testing")
 	}
 
@@ -306,7 +306,7 @@ func TestKNIRVNEXUSSecurityRateLimiting(t *testing.T) {
 		rateLimitedCount := 0
 
 		for i := 0; i < rapidRequests; i++ {
-			resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/health", nil, nil)
+			resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/health", nil, nil)
 			if err != nil {
 				t.Logf("Request %d failed: %v", i, err)
 				continue
@@ -346,12 +346,12 @@ func TestKNIRVNEXUSSecurityRateLimiting(t *testing.T) {
 }
 
 func TestKNIRVNEXUSSecurityTEE(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for TEE security testing")
 	}
 
 	t.Run("TestTEESecurityEndpoint", func(t *testing.T) {
-		resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/api/tee-security", nil, nil)
+		resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/api/tee-security", nil, nil)
 		if err != nil {
 			t.Skipf("TEE security endpoint not available: %v", err)
 			return
@@ -388,14 +388,14 @@ func TestKNIRVNEXUSSecurityTEE(t *testing.T) {
 }
 
 func TestKNIRVNEXUSSecurityNetworkCommunication(t *testing.T) {
-	if !waitForService(KNIRVNEXUS_BASE_URL+"/health", 10*time.Second) {
+	if !waitForService(KNIRVSERVER_BASE_URL+"/health", 10*time.Second) {
 		t.Skip("KNIRVSERVER service not available for network security testing")
 	}
 
 	t.Run("TestHTTPSRedirection", func(t *testing.T) {
 		// Test if HTTP requests are redirected to HTTPS
 		// Note: This test assumes the service might support HTTPS
-		httpURL := strings.Replace(KNIRVNEXUS_BASE_URL, "http://", "http://", 1)
+		httpURL := strings.Replace(KNIRVSERVER_BASE_URL, "http://", "http://", 1)
 
 		client := &http.Client{
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -425,7 +425,7 @@ func TestKNIRVNEXUSSecurityNetworkCommunication(t *testing.T) {
 
 	t.Run("TestSecureProtocols", func(t *testing.T) {
 		// Test that only secure protocols are supported
-		resp, err := makePhase6Request("GET", KNIRVNEXUS_BASE_URL+"/health", nil, nil)
+		resp, err := makePhase6Request("GET", KNIRVSERVER_BASE_URL+"/health", nil, nil)
 		if err != nil {
 			t.Skipf("Cannot test secure protocols: %v", err)
 			return

@@ -1,9 +1,9 @@
 package main
 
 import (
-	"KNIRVGRAPH/internal/app"
 	"context"
 	"flag"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/app"
 	"log"
 	"os"
 	"os/user"

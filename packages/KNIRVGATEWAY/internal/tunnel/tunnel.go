@@ -32,6 +32,12 @@ type TunnelManager struct {
 	// fail closed (no unauthenticated relay is admitted).
 	ticketVerifier TicketVerifier
 
+	// resourceGate is the optional resource-ticket gate for the public relay (Q509
+	// Unit A, W1). nil (the default) means no resource ticket is required and the
+	// relay behaves as before; once installed it can only be replaced, never
+	// cleared (SetResourceTicketGate refuses nil). Guarded by mu.
+	resourceGate *resourceGateState
+
 	// usedTickets records the nonces of consumed gateway challenge tickets so
 	// each ticket is accepted exactly once (single-use). Guarded by usedTicketsMu.
 	usedTicketsMu sync.Mutex

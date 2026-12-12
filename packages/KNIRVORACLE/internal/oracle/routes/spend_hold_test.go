@@ -74,7 +74,7 @@ func TestSpendHoldRefusesUnsignedHold(t *testing.T) {
 func TestSpendCaptureAndCloseUnknownHoldNotFound(t *testing.T) {
 	t.Setenv("KNIRV_INTERNAL_AUTH_TOKEN", spendTestToken)
 	mux := spendTestMux(t)
-	capture := `{"hold_id":"spend:nope","call_id":"call-1","cost":"10"}`
+	capture := `{"hold_id":"spend:nope","call_id":"call-1","receipt_id":"rcpt-0001","cost":"10"}`
 	if rec := spendPost(mux, "/oracle/v3/spend/capture", capture, spendTestToken); rec.Code != http.StatusNotFound {
 		t.Fatalf("capture on unknown hold: status %d, want 404", rec.Code)
 	}
@@ -88,7 +88,7 @@ func TestSpendCaptureRejectsBadCost(t *testing.T) {
 	t.Setenv("KNIRV_INTERNAL_AUTH_TOKEN", spendTestToken)
 	mux := spendTestMux(t)
 	for _, cost := range []string{"abc", "-1", "1.5", ""} {
-		body := `{"hold_id":"spend:conn-1","call_id":"call-1","cost":"` + cost + `"}`
+		body := `{"hold_id":"spend:conn-1","call_id":"call-1","receipt_id":"rcpt-0001","cost":"` + cost + `"}`
 		if rec := spendPost(mux, "/oracle/v3/spend/capture", body, spendTestToken); rec.Code != http.StatusBadRequest {
 			t.Fatalf("cost %q: status %d, want 400", cost, rec.Code)
 		}

@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 
-	"KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
+
+	"github.com/knirvcorp/knirvbase/pkg/nrv"
 )
 
 // ErrNotSealed is returned when a suite is not complete and gradable.
@@ -43,4 +45,23 @@ func GradeVerified(enc locator.BracketEncoder, raw json.RawMessage, outputs map[
 		return nil, fmt.Errorf("grading: suite refused: %w", err)
 	}
 	return s.GradeOutputs(outputs)
+}
+
+// NewNRVBracketEncoder returns the production BracketEncoder: one 80-byte NRV
+// bracket per test via KNIRVBASE nrv, the same mapping as the backend sighting
+// path (Input and Position; DomainSig, IntentFlags and SubSecondUS zero).
+// errorNodeID is not part of the bracket.
+func NewNRVBracketEncoder() locator.BracketEncoder { return nrvBracketEncoder{} }
+
+type nrvBracketEncoder struct{}
+
+func (nrvBracketEncoder) EncodeTestBracket(errorNodeID string, position int, tc locator.ErrorTestCase) ([locator.BracketSize]byte, error) {
+	if position < 0 || position >= nrv.ErrorTestSuiteBracketSlots {
+		return [locator.BracketSize]byte{}, nrv.ErrTestCasePosition
+	}
+	b, err := nrv.EncodeTestCaseToNRV(nrv.ErrorTestCase{Input: tc.Input, Position: uint8(position)})
+	if err != nil {
+		return [locator.BracketSize]byte{}, err
+	}
+	return nrv.EncodeBracket(&b), nil
 }

@@ -224,8 +224,8 @@ func TestBindRefusesBadGrants(t *testing.T) {
 			}
 		})
 	}
-	if len(s.byID) != 0 || len(s.byGrant) != 0 || len(s.byPair) != 0 {
-		t.Fatalf("a refused bind left state behind: %d/%d/%d", len(s.byID), len(s.byGrant), len(s.byPair))
+	if n := s.store.(*MemoryStore).sizes(); n != [3]int{} {
+		t.Fatalf("a refused bind left state behind: %d/%d/%d", n[0], n[1], n[2])
 	}
 }
 

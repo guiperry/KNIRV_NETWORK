@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
+	"math"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,6 +36,7 @@ func rgtRecordFor(t *testing.T, priv []byte, now time.Time, id, conn string) sig
 		ConnectionID: conn,
 		Audience:     "gateway",
 		MaxUses:      1,
+		MaxSpendNRN:  1000,
 		RootEpoch:    5,
 	})
 }
@@ -49,6 +53,7 @@ func rgtHolderRecord(t *testing.T, priv []byte, now time.Time, id, holderHex str
 		HolderPubKey: holderHex,
 		Audience:     "gateway",
 		MaxUses:      1,
+		MaxSpendNRN:  1000,
 		RootEpoch:    5,
 	})
 }
@@ -337,5 +342,326 @@ func TestResourceTicketMalformedHolderKeyFailsClosed(t *testing.T) {
 	}
 	if err := g.Admit(rec, "knirv://cortex/c1/stem/s1", "invoke", "gateway", rgtConn, now, &proof); !errors.Is(err, ErrResourceTicketHolderKey) {
 		t.Fatalf("malformed holder key: got %v, want ErrResourceTicketHolderKey", err)
+	}
+}
+
+// rgtUses signs a connection-bound ticket with the given id and max_uses.
+func rgtUses(t *testing.T, priv []byte, now time.Time, id string, maxUses uint32) signing.ResourceTicketRecord {
+	t.Helper()
+	return rgtSign(t, priv, now, signing.ResourceTicket{
+		TicketID:     id,
+		Resource:     "knirv://cortex/c1/stem/s1",
+		Action:       "invoke",
+		ConnectionID: rgtConn,
+		Audience:     "gateway",
+		MaxUses:      maxUses,
+		MaxSpendNRN:  1000,
+		RootEpoch:    5,
+	})
+}
+
+func rgtUsesGate(t *testing.T, priv []byte) *ResourceTicketGate {
+	t.Helper()
+	g, err := NewResourceTicketGate(rgtChain, [][]byte{rgtRootPub(t, priv)}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+func rgtAdmit(g *ResourceTicketGate, rec signing.ResourceTicketRecord, now time.Time) error {
+	return g.Admit(rec, "knirv://cortex/c1/stem/s1", "invoke", "gateway", rgtConn, now, nil)
+}
+
+func TestResourceTicketMaxUsesAdmitsNThenRefuses(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	priv := rgtKey(0x44)
+	g := rgtUsesGate(t, priv)
+	rec := rgtUses(t, priv, now, "tkt-uses-3", 3)
+	for i := 1; i <= 3; i++ { // boundary: the 3rd admit (== max_uses) is accepted
+		if err := rgtAdmit(g, rec, now); err != nil {
+			t.Fatalf("admit %d of 3: %v", i, err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := rgtAdmit(g, rec, now); !errors.Is(err, ErrResourceTicketReused) {
+			t.Fatalf("admit past limit: got %v, want ErrResourceTicketReused", err)
+		}
+	}
+}
+
+func TestResourceTicketMaxUsesOneKeepsSingleUse(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	priv := rgtKey(0x44)
+	g := rgtUsesGate(t, priv)
+	rec := rgtUses(t, priv, now, "tkt-uses-1", 1)
+	if err := rgtAdmit(g, rec, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := rgtAdmit(g, rec, now); !errors.Is(err, ErrResourceTicketReused) {
+		t.Fatalf("replay: got %v", err)
+	}
+}
+
+func TestResourceTicketMaxUsesZeroFailsClosed(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	priv := rgtKey(0x44)
+	g := rgtUsesGate(t, priv)
+	rec := rgtUses(t, priv, now, "tkt-uses-0", 0)
+	err := rgtAdmit(g, rec, now)
+	if !errors.Is(err, ErrResourceTicketUses) {
+		t.Fatalf("max_uses 0: got %v, want ErrResourceTicketUses", err)
+	}
+	if strings.Contains(err.Error(), "tkt-uses-0") || strings.Contains(err.Error(), rgtConn) {
+		t.Fatalf("error leaks ticket data: %v", err)
+	}
+}
+
+// A refused attempt (wrong scope, wrong connection) must not consume a use.
+func TestResourceTicketMaxUsesRefusedAttemptsDoNotBurn(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	priv := rgtKey(0x44)
+	g := rgtUsesGate(t, priv)
+	rec := rgtUses(t, priv, now, "tkt-uses-2", 2)
+	for i := 0; i < 5; i++ {
+		if err := g.Admit(rec, "knirv://cortex/other", "invoke", "gateway", rgtConn, now, nil); !errors.Is(err, ErrResourceTicketScope) {
+			t.Fatalf("scope: %v", err)
+		}
+		if err := g.Admit(rec, "knirv://cortex/c1/stem/s1", "invoke", "gateway", "conn-2", now, nil); !errors.Is(err, ErrResourceTicketConnection) {
+			t.Fatalf("conn: %v", err)
+		}
+	}
+	for i := 1; i <= 2; i++ {
+		if err := rgtAdmit(g, rec, now); err != nil {
+			t.Fatalf("admit %d: %v", i, err)
+		}
+	}
+	if err := rgtAdmit(g, rec, now); !errors.Is(err, ErrResourceTicketReused) {
+		t.Fatalf("third: %v", err)
+	}
+}
+
+// Counts are per ticket id: another ticket is unaffected.
+func TestResourceTicketMaxUsesCountsPerTicketID(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	priv := rgtKey(0x44)
+	g := rgtUsesGate(t, priv)
+	a := rgtUses(t, priv, now, "tkt-a", 1)
+	b := rgtUses(t, priv, now, "tkt-b", 1)
+	if err := rgtAdmit(g, a, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := rgtAdmit(g, b, now); err != nil {
+		t.Fatalf("other ticket: %v", err)
+	}
+}
+
+func TestResourceTicketMaxUsesConcurrentAdmitsExactlyLimit(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	priv := rgtKey(0x44)
+	g := rgtUsesGate(t, priv)
+	const limit, workers = 5, 64
+	rec := rgtUses(t, priv, now, "tkt-race", limit)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	admitted, reused := 0, 0
+	start := make(chan struct{})
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			err := rgtAdmit(g, rec, now)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				admitted++
+			case errors.Is(err, ErrResourceTicketReused):
+				reused++
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if admitted != limit || reused != workers-limit {
+		t.Fatalf("admitted %d reused %d, want %d and %d", admitted, reused, limit, workers-limit)
+	}
+}
+
+// rgtSpend signs a connection-bound ticket with the given id, max_uses and
+// max_spend_nrn.
+func rgtSpend(t *testing.T, priv []byte, now time.Time, id string, maxUses uint32, maxSpend uint64) signing.ResourceTicketRecord {
+	t.Helper()
+	return rgtSign(t, priv, now, signing.ResourceTicket{
+		TicketID:     id,
+		Resource:     "knirv://cortex/c1/stem/s1",
+		Action:       "invoke",
+		ConnectionID: rgtConn,
+		Audience:     "gateway",
+		MaxUses:      maxUses,
+		MaxSpendNRN:  maxSpend,
+		RootEpoch:    5,
+	})
+}
+
+func rgtAdmitSpend(g *ResourceTicketGate, rec signing.ResourceTicketRecord, now time.Time, cost uint64) error {
+	return g.AdmitSpend(rec, "knirv://cortex/c1/stem/s1", "invoke", "gateway", rgtConn, now, nil, cost)
+}
+
+func TestResourceTicketSpendExactlyAtCapAccepted(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	priv := rgtKey(0x45)
+	g := rgtUsesGate(t, priv)
+	rec := rgtSpend(t, priv, now, "tkt-cap", 5, 100)
+	if err := rgtAdmitSpend(g, rec, now, 60); err != nil {
+		t.Fatalf("60 of 100: %v", err)
+	}
+	if err := rgtAdmitSpend(g, rec, now, 40); err != nil {
+		t.Fatalf("spend exactly equal to the cap must be accepted: %v", err)
+	}
+	if err := rgtAdmitSpend(g, rec, now, 0); err != nil {
+		t.Fatalf("cost 0 at the cap is within budget: %v", err)
+	}
+	if err := rgtAdmitSpend(g, rec, now, 1); !errors.Is(err, ErrResourceTicketOverspend) {
+		t.Fatalf("cap+1: got %v, want ErrResourceTicketOverspend", err)
+	}
+}
+
+func TestResourceTicketSpendCapPlusOneRefused(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	priv := rgtKey(0x46)
+	g := rgtUsesGate(t, priv)
+	rec := rgtSpend(t, priv, now, "tkt-over", 5, 100)
+	if err := rgtAdmitSpend(g, rec, now, 101); !errors.Is(err, ErrResourceTicketOverspend) {
+		t.Fatalf("101 of 100: got %v, want ErrResourceTicketOverspend", err)
+	}
+}
+
+func TestResourceTicketSpendOverflowRefused(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	priv := rgtKey(0x47)
+	g := rgtUsesGate(t, priv)
+	rec := rgtSpend(t, priv, now, "tkt-ovf", 5, math.MaxUint64)
+	if err := rgtAdmitSpend(g, rec, now, 1); err != nil {
+		t.Fatal(err)
+	}
+	// spent is 1; 1 + MaxUint64 wraps to 0, which a naive sum would accept.
+	if err := rgtAdmitSpend(g, rec, now, math.MaxUint64); !errors.Is(err, ErrResourceTicketOverspend) {
+		t.Fatalf("overflow: got %v, want ErrResourceTicketOverspend", err)
+	}
+	// The refusal recorded nothing: exactly the remaining budget is still accepted.
+	if err := rgtAdmitSpend(g, rec, now, math.MaxUint64-1); err != nil {
+		t.Fatalf("remaining budget after a refused overflow: %v", err)
+	}
+	if err := rgtAdmitSpend(g, rec, now, 1); !errors.Is(err, ErrResourceTicketOverspend) {
+		t.Fatalf("budget exhausted: got %v, want ErrResourceTicketOverspend", err)
+	}
+}
+
+func TestResourceTicketSpendZeroBudgetFailsClosed(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	priv := rgtKey(0x48)
+	g := rgtUsesGate(t, priv)
+	rec := rgtSpend(t, priv, now, "tkt-nobudget", 5, 0)
+	for _, err := range []error{rgtAdmitSpend(g, rec, now, 0), rgtAdmitSpend(g, rec, now, 1), rgtAdmit(g, rec, now)} {
+		if !errors.Is(err, ErrResourceTicketBudget) {
+			t.Fatalf("max_spend_nrn 0: got %v, want ErrResourceTicketBudget", err)
+		}
+		if strings.Contains(err.Error(), "tkt-nobudget") || strings.Contains(err.Error(), rgtConn) {
+			t.Fatalf("error leaks ticket or connection id: %v", err)
+		}
+	}
+}
+
+func TestResourceTicketAdmitIsCostZeroWrapper(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	priv := rgtKey(0x49)
+	g := rgtUsesGate(t, priv)
+	rec := rgtSpend(t, priv, now, "tkt-wrap", 2, 10)
+	if err := rgtAdmit(g, rec, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := rgtAdmitSpend(g, rec, now, 0); err != nil {
+		t.Fatal(err)
+	}
+	// Both cost-0 admits counted a use: the (a) max_uses semantics are unchanged.
+	if err := rgtAdmit(g, rec, now); !errors.Is(err, ErrResourceTicketReused) {
+		t.Fatalf("third admit of max_uses 2: got %v, want ErrResourceTicketReused", err)
+	}
+}
+
+func TestResourceTicketSpendRefusedAdmitLeavesStateUnchanged(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	priv := rgtKey(0x4a)
+	g := rgtUsesGate(t, priv)
+	rec := rgtSpend(t, priv, now, "tkt-state", 2, 10)
+	if err := rgtAdmitSpend(g, rec, now, 4); err != nil {
+		t.Fatal(err)
+	}
+	if err := rgtAdmitSpend(g, rec, now, 7); !errors.Is(err, ErrResourceTicketOverspend) {
+		t.Fatalf("4+7 of 10: got %v, want ErrResourceTicketOverspend", err)
+	}
+	// If the refusal had burned a use or recorded spend, this second use (cost 6,
+	// total exactly 10) would be refused.
+	if err := rgtAdmitSpend(g, rec, now, 6); err != nil {
+		t.Fatalf("refused admit changed state: %v", err)
+	}
+	if err := rgtAdmitSpend(g, rec, now, 0); !errors.Is(err, ErrResourceTicketReused) {
+		t.Fatalf("max_uses 2 exhausted: got %v, want ErrResourceTicketReused", err)
+	}
+	// An exhausted-uses refusal must not record spend either: still at 10 of 10.
+	if err := rgtAdmitSpend(g, rec, now, 1); !errors.Is(err, ErrResourceTicketReused) {
+		t.Fatalf("uses are checked before spend: got %v, want ErrResourceTicketReused", err)
+	}
+}
+
+func TestResourceTicketSpendConcurrentAdmitsNeverExceedBudget(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	priv := rgtKey(0x4b)
+	g := rgtUsesGate(t, priv)
+	const workers, cost, budget = 64, 10, 100
+	rec := rgtSpend(t, priv, now, "tkt-race-spend", 1000, budget)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	admitted, over := 0, 0
+	start := make(chan struct{})
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			err := rgtAdmitSpend(g, rec, now, cost)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				admitted++
+			case errors.Is(err, ErrResourceTicketOverspend):
+				over++
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if admitted != budget/cost || over != workers-budget/cost {
+		t.Fatalf("admitted %d over %d, want %d and %d", admitted, over, budget/cost, workers-budget/cost)
+	}
+	g.mu.Lock()
+	spent := g.used["tkt-race-spend"].spent
+	g.mu.Unlock()
+	if spent != budget {
+		t.Fatalf("recorded spend %d, want exactly %d", spent, budget)
+	}
+}
+
+func TestResourceTicketSpendErrorsLeakNoSecrets(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	priv := rgtKey(0x4c)
+	g := rgtUsesGate(t, priv)
+	rec := rgtSpend(t, priv, now, "tkt-secret-id", 5, 10)
+	err := rgtAdmitSpend(g, rec, now, 11)
+	if err == nil || strings.Contains(err.Error(), "tkt-secret-id") || strings.Contains(err.Error(), rgtConn) {
+		t.Fatalf("overspend error: %v", err)
 	}
 }

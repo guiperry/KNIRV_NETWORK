@@ -70,7 +70,10 @@ type SpendState struct {
 	EscrowAddr     string            `json:"escrow_addr"`
 	Status         string            `json:"status"`
 	Captures       map[string]string `json:"captures,omitempty"`
-	RefundAddr     string            `json:"refund_addr,omitempty"`
+	// Receipts binds each accepted delivery receipt id to the one call id it
+	// captured, so a replayed or promoted root refuses a reused receipt too.
+	Receipts   map[string]string `json:"receipts,omitempty"`
+	RefundAddr string            `json:"refund_addr,omitempty"`
 }
 
 // NewState returns an empty state with every map allocated.
@@ -132,6 +135,13 @@ func (s *State) Clone() *State {
 		}
 		vv := v
 		vv.Captures = cs
+		if v.Receipts != nil {
+			rs := make(map[string]string, len(v.Receipts))
+			for rk, rv := range v.Receipts {
+				rs[rk] = rv
+			}
+			vv.Receipts = rs
+		}
 		out.SpendHolds[k] = vv
 	}
 	out.Starters = make(map[string]StarterState, len(s.Starters))

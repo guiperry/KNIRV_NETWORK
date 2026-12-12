@@ -213,7 +213,7 @@ func TestKNIRVNEXUSAgentManagement(t *testing.T) {
 			},
 		}
 
-		resp, err := suite.makeRequest("POST", suite.knirvnexusAPIGatewayURL+"/api/v1/agents", agentData)
+		resp, err := suite.makeRequest("POST", suite.knirvserverAPIGatewayURL+"/api/v1/agents", agentData)
 		require.NoError(t, err)
 
 		var response map[string]interface{}
@@ -230,7 +230,7 @@ func TestKNIRVNEXUSAgentManagement(t *testing.T) {
 
 	// Test 2: List Agents
 	t.Run("ListAgents", func(t *testing.T) {
-		resp, err := suite.makeRequest("GET", suite.knirvnexusAPIGatewayURL+"/api/v1/agents?owner_id=1", nil)
+		resp, err := suite.makeRequest("GET", suite.knirvserverAPIGatewayURL+"/api/v1/agents?owner_id=1", nil)
 		require.NoError(t, err)
 
 		var response map[string]interface{}
@@ -245,7 +245,7 @@ func TestKNIRVNEXUSAgentManagement(t *testing.T) {
 	// Test 3: Agent Execution
 	t.Run("ExecuteAgent", func(t *testing.T) {
 		// First get an agent ID
-		resp, err := suite.makeRequest("GET", suite.knirvnexusAPIGatewayURL+"/api/v1/agents?owner_id=1", nil)
+		resp, err := suite.makeRequest("GET", suite.knirvserverAPIGatewayURL+"/api/v1/agents?owner_id=1", nil)
 		require.NoError(t, err)
 
 		var response map[string]interface{}
@@ -266,7 +266,7 @@ func TestKNIRVNEXUSAgentManagement(t *testing.T) {
 			},
 		}
 
-		resp, err = suite.makeRequest("POST", suite.knirvnexusAPIGatewayURL+"/api/v1/agents/"+agentID+"/execute", execData)
+		resp, err = suite.makeRequest("POST", suite.knirvserverAPIGatewayURL+"/api/v1/agents/"+agentID+"/execute", execData)
 		require.NoError(t, err)
 
 		var result map[string]interface{}

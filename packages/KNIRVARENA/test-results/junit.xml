@@ -1,53 +1,57 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuites name="jest tests" tests="24" failures="0" errors="0" time="24.657">
-  <testsuite name="arenaStore: personal graphs" errors="0" failures="0" skipped="0" timestamp="2026-12-08T13:21:56" time="10.442" tests="24">
-    <testcase classname="arenaStore: personal graphs saves a graph under its userId and reads it back" name="arenaStore: personal graphs saves a graph under its userId and reads it back" time="0.019">
+<testsuites name="jest tests" tests="26" failures="0" errors="0" time="2.497">
+  <testsuite name="KNIRVSERVERClient" errors="0" failures="0" skipped="0" timestamp="2026-12-12T03:23:46" time="1.631" tests="26">
+    <testcase classname="KNIRVSERVERClient Initialization should create a KNIRVSERVERClient instance" name="KNIRVSERVERClient Initialization should create a KNIRVSERVERClient instance" time="0.015">
     </testcase>
-    <testcase classname="arenaStore: personal graphs keeps graphs for different users separate" name="arenaStore: personal graphs keeps graphs for different users separate" time="0.014">
+    <testcase classname="KNIRVSERVERClient Initialization should set default config" name="KNIRVSERVERClient Initialization should set default config" time="0.008">
     </testcase>
-    <testcase classname="arenaStore: personal graphs files a graph without a userId under current_user" name="arenaStore: personal graphs files a graph without a userId under current_user" time="0.007">
+    <testcase classname="KNIRVSERVERClient Initialization should accept custom config" name="KNIRVSERVERClient Initialization should accept custom config" time="0.01">
     </testcase>
-    <testcase classname="arenaStore: personal graphs overwrites the graph for the same userId" name="arenaStore: personal graphs overwrites the graph for the same userId" time="0.007">
+    <testcase classname="KNIRVSERVERClient Health Check should return true when health check succeeds" name="KNIRVSERVERClient Health Check should return true when health check succeeds" time="0.01">
     </testcase>
-    <testcase classname="arenaStore: cortex models returns an empty list when nothing is stored" name="arenaStore: cortex models returns an empty list when nothing is stored" time="0.006">
+    <testcase classname="KNIRVSERVERClient Health Check should return false when health check fails" name="KNIRVSERVERClient Health Check should return false when health check fails" time="0.016">
     </testcase>
-    <testcase classname="arenaStore: cortex models stores models and returns them all" name="arenaStore: cortex models stores models and returns them all" time="0.006">
+    <testcase classname="KNIRVSERVERClient DVE Methods should validate with DVE" name="KNIRVSERVERClient DVE Methods should validate with DVE" time="0.007">
     </testcase>
-    <testcase classname="arenaStore: cortex models replaces a model that has the same id, keeping one record" name="arenaStore: cortex models replaces a model that has the same id, keeping one record" time="0.01">
+    <testcase classname="KNIRVSERVERClient DVE Methods should throw on DVE validation error" name="KNIRVSERVERClient DVE Methods should throw on DVE validation error" time="0.036">
     </testcase>
-    <testcase classname="arenaStore: cortex models dedups by modelId when a model has no id" name="arenaStore: cortex models dedups by modelId when a model has no id" time="0.016">
+    <testcase classname="KNIRVSERVERClient DVE Methods should get DVE tasks" name="KNIRVSERVERClient DVE Methods should get DVE tasks" time="0.01">
     </testcase>
-    <testcase classname="arenaStore: cortex models treats an id and a modelId with the same value as one model" name="arenaStore: cortex models treats an id and a modelId with the same value as one model" time="0.007">
+    <testcase classname="KNIRVSERVERClient DVE Methods should filter DVE tasks by status" name="KNIRVSERVERClient DVE Methods should filter DVE tasks by status" time="0.008">
     </testcase>
-    <testcase classname="arenaStore: cortex models appends models that carry neither id nor modelId (no dedup key)" name="arenaStore: cortex models appends models that carry neither id nor modelId (no dedup key)" time="0.006">
+    <testcase classname="KNIRVSERVERClient DVE Methods should get DVE nodes" name="KNIRVSERVERClient DVE Methods should get DVE nodes" time="0.007">
     </testcase>
-    <testcase classname="arenaStore: agents createAgent assigns an agentId when none is given and stores the agent" name="arenaStore: agents createAgent assigns an agentId when none is given and stores the agent" time="0.007">
+    <testcase classname="KNIRVSERVERClient DVE Methods should submit validation result" name="KNIRVSERVERClient DVE Methods should submit validation result" time="0.014">
     </testcase>
-    <testcase classname="arenaStore: agents createAgent keeps a caller-supplied agentId" name="arenaStore: agents createAgent keeps a caller-supplied agentId" time="0.005">
+    <testcase classname="KNIRVSERVERClient CDE Methods should create CDE environment" name="KNIRVSERVERClient CDE Methods should create CDE environment" time="0.008">
     </testcase>
-    <testcase classname="arenaStore: agents getAgent returns null for an unknown id" name="arenaStore: agents getAgent returns null for an unknown id" time="0.006">
+    <testcase classname="KNIRVSERVERClient CDE Methods should get CDE environments" name="KNIRVSERVERClient CDE Methods should get CDE environments" time="0.009">
     </testcase>
-    <testcase classname="arenaStore: agents updateAgent merges the update and keeps the agentId" name="arenaStore: agents updateAgent merges the update and keeps the agentId" time="0.014">
+    <testcase classname="KNIRVSERVERClient CDE Methods should get CDE environment by ID" name="KNIRVSERVERClient CDE Methods should get CDE environment by ID" time="0.007">
     </testcase>
-    <testcase classname="arenaStore: agents updateAgent returns null for an unknown id and stores nothing" name="arenaStore: agents updateAgent returns null for an unknown id and stores nothing" time="0.006">
+    <testcase classname="KNIRVSERVERClient CDE Methods should delete CDE environment" name="KNIRVSERVERClient CDE Methods should delete CDE environment" time="0.005">
     </testcase>
-    <testcase classname="arenaStore: agents listAgents and getAllAgents return the same agents" name="arenaStore: agents listAgents and getAllAgents return the same agents" time="0.006">
+    <testcase classname="KNIRVSERVERClient CDE Methods should start CDE environment" name="KNIRVSERVERClient CDE Methods should start CDE environment" time="0.012">
     </testcase>
-    <testcase classname="arenaStore: agents deleteAgent removes the agent and reports whether it existed" name="arenaStore: agents deleteAgent removes the agent and reports whether it existed" time="0.007">
+    <testcase classname="KNIRVSERVERClient CDE Methods should stop CDE environment" name="KNIRVSERVERClient CDE Methods should stop CDE environment" time="0.007">
     </testcase>
-    <testcase classname="arenaStore: preferences getPref returns the fallback when no value is stored" name="arenaStore: preferences getPref returns the fallback when no value is stored" time="0.004">
+    <testcase classname="KNIRVSERVERClient CDE Methods should create CDE session" name="KNIRVSERVERClient CDE Methods should create CDE session" time="0.007">
     </testcase>
-    <testcase classname="arenaStore: preferences setPref then getPref round-trips a JSON value" name="arenaStore: preferences setPref then getPref round-trips a JSON value" time="0.004">
+    <testcase classname="KNIRVSERVERClient CDE Methods should get CDE sessions" name="KNIRVSERVERClient CDE Methods should get CDE sessions" time="0.005">
     </testcase>
-    <testcase classname="arenaStore: preferences removePref makes getPref fall back again" name="arenaStore: preferences removePref makes getPref fall back again" time="0.011">
+    <testcase classname="KNIRVSERVERClient CDE Methods should validate with CDE" name="KNIRVSERVERClient CDE Methods should validate with CDE" time="0.005">
     </testcase>
-    <testcase classname="arenaStore: storage contract writes every value under the knirv.arena. prefix" name="arenaStore: storage contract writes every value under the knirv.arena. prefix" time="0.005">
+    <testcase classname="KNIRVSERVERClient CDE Methods should throw on CDE validation error" name="KNIRVSERVERClient CDE Methods should throw on CDE validation error" time="0.005">
     </testcase>
-    <testcase classname="arenaStore: storage contract reads a value that another module instance wrote (persists across loads)" name="arenaStore: storage contract reads a value that another module instance wrote (persists across loads)" time="0.005">
+    <testcase classname="KNIRVSERVERClient Cognitive Integration should report cognitive metrics" name="KNIRVSERVERClient Cognitive Integration should report cognitive metrics" time="0.005">
     </testcase>
-    <testcase classname="arenaStore: storage contract treats a corrupt stored value as empty instead of throwing" name="arenaStore: storage contract treats a corrupt stored value as empty instead of throwing" time="0.004">
+    <testcase classname="KNIRVSERVERClient Cognitive Integration should get cognitive state" name="KNIRVSERVERClient Cognitive Integration should get cognitive state" time="0.008">
     </testcase>
-    <testcase classname="arenaStore: storage contract initialize resolves and marks the store initialized" name="arenaStore: storage contract initialize resolves and marks the store initialized" time="0.005">
+    <testcase classname="KNIRVSERVERClient Cognitive Integration should submit guardrail violation" name="KNIRVSERVERClient Cognitive Integration should submit guardrail violation" time="0.005">
+    </testcase>
+    <testcase classname="KNIRVSERVERClient Config Updates should update config" name="KNIRVSERVERClient Config Updates should update config" time="0.005">
+    </testcase>
+    <testcase classname="KNIRVSERVERClient Connection Status should report initial connection status" name="KNIRVSERVERClient Connection Status should report initial connection status" time="0.004">
     </testcase>
   </testsuite>
 </testsuites>

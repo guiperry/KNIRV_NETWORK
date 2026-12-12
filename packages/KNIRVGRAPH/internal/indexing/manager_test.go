@@ -1,10 +1,10 @@
 package indexing
 
 import (
-	"KNIRVGRAPH/internal/processing"
-	"KNIRVGRAPH/internal/storage"
-	"KNIRVGRAPH/internal/types"
 	"context"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/processing"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"testing"
 
 	"go.uber.org/zap"

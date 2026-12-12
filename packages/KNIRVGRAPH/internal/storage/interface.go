@@ -2,12 +2,14 @@ package storage
 
 import (
 	"context"
-	"errors"
 	"io"
+
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage/storageerr"
 )
 
 var (
-	ErrNotFound = errors.New("key not found")
+	// ErrNotFound is the same value as storageerr.ErrNotFound.
+	ErrNotFound = storageerr.ErrNotFound
 )
 
 type Storage interface {

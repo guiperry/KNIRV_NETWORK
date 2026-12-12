@@ -26,6 +26,10 @@ type RegistryManager struct {
 	now    func() time.Time
 	mu     sync.RWMutex
 	logger *zap.Logger
+
+	// directory publishes and resolves signed resource records across gateways
+	// (M5-2a). Nil until SetResourceDirectory is called; see resource_directory.go.
+	directory ResourceDirectory
 }
 
 // NewRegistryManager creates a new registry manager

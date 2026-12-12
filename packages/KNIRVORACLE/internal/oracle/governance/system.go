@@ -48,6 +48,14 @@ type GovernanceSystem struct {
 	// per changed state, installed by Oracle.initLedger.
 	recorder        func(kind string, payload any) error
 	lastFingerprint string
+
+	// minStakeConfigured is the base-unit minimum set by SetMinValidatorStakeNRN
+	// (nil when never set). Hydrate uses it to replace a persisted legacy 1e9.
+	minStakeConfigured *big.Int
+
+	// depositConfigured is the base-unit proposal deposit set by
+	// SetProposalDepositNRN (nil when never set); Hydrate uses it the same way.
+	depositConfigured *big.Int
 }
 
 // NewGovernanceSystem creates a new governance system
@@ -417,10 +425,10 @@ func (gs *GovernanceSystem) validateNetworkParameters(params *NetworkParameters)
 	if params.SlashingPercentage < 0 || params.SlashingPercentage > 1 {
 		return fmt.Errorf("slashing percentage must be between 0 and 1")
 	}
-	if params.ProposalDeposit.Cmp(big.NewInt(0)) <= 0 {
+	if params.ProposalDeposit == nil || params.ProposalDeposit.Sign() <= 0 {
 		return fmt.Errorf("proposal deposit must be positive")
 	}
-	if params.MinValidatorStake.Cmp(big.NewInt(0)) <= 0 {
+	if params.MinValidatorStake == nil || params.MinValidatorStake.Sign() <= 0 {
 		return fmt.Errorf("minimum validator stake must be positive")
 	}
 

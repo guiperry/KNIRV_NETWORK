@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "source_digest": "9b493132324830b24676ce99fdaa39850c4657e40ad8021f5069cffdd48d09f6",
+  "source_digest": "8cc5026c6793095048006cb64983732a8620a371dea4db5e6279a6e3192b0715",
   "modules": [
     {
       "id": "controller-relay",

@@ -113,8 +113,16 @@ func (gs *GovernanceSystem) UpdateValidatorStake(address types.Address, newStake
 		return ErrValidatorNotFound
 	}
 
-	// Check minimum stake
-	if newStake.Cmp(gs.params.MinValidatorStake) < 0 {
+	// A stake is never negative.
+	if newStake.Sign() < 0 {
+		return ErrInsufficientStake
+	}
+	// The minimum applies to a stake that RISES (a top-up) and lands below it.
+	// A decrease or an exit (down to zero) is never blocked, whatever the minimum
+	// is, so an existing validator that staked under an older, lower minimum can
+	// always reduce or leave (Q506 F2 kept unstake/remainder below the minimum
+	// allowed for the same reason).
+	if newStake.Cmp(validator.StakedAmount) > 0 && newStake.Cmp(gs.params.MinValidatorStake) < 0 {
 		return ErrInsufficientStake
 	}
 

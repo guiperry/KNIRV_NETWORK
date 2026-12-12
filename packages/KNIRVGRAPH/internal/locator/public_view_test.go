@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
 
 	"google.golang.org/protobuf/types/known/structpb"
 )

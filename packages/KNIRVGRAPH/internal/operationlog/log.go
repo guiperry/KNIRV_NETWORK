@@ -6,8 +6,8 @@ import (
 	"math/big"
 	"sync"
 
-	"KNIRVGRAPH/internal/storage"
-	"KNIRVGRAPH/internal/types"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 )
 
 // OperationLog manages persistent audit trail of operations

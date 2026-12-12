@@ -23,6 +23,8 @@ type Authorizer func(r *http.Request, cortexID string) error
 //	GET RoutePath?cortex_id=<id>&after=<seq>&limit=<n>      one page, JSON
 //	GET ExportRoutePath?cortex_id=<id>&format=csv|json      whole feed of one Cortex
 //
+// No read signs anything: the JSON export carries the lines' own signatures only.
+//
 // Every request is passed to authorize first. A nil authorize refuses every request,
 // so the feed cannot be mounted open by mistake. A refused request gets the same
 // 404 whether or not the Cortex has any lines.
@@ -88,7 +90,7 @@ func Handler(store *Store, authorize Authorizer) http.Handler {
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			_, _ = w.Write(data)
 		case "json":
-			export, err := store.ExportSigned(cortexID)
+			export, err := store.ExportJSON(cortexID)
 			if err != nil {
 				writeListError(w, err)
 				return

@@ -1,9 +1,9 @@
 package graphchain
 
 import (
-	"KNIRVGRAPH/internal/storage"
-	"KNIRVGRAPH/internal/types"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"testing"
 	"time"
 )

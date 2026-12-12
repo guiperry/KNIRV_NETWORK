@@ -1,16 +1,40 @@
 /**
- * Baseline contract for src/storage/arenaStore.ts (round-7 unit A2).
+ * Contract for src/storage/arenaStore.ts.
  *
- * Pins the localStorage-backed behaviour that A1 must keep when the store moves to
- * IndexedDB: personal graphs by user id, cortex models with id/modelId dedup, agent
- * CRUD, preferences, the `knirv.arena.` key prefix, and tolerance of corrupt values.
- * Test-only: no production code is changed here.
+ * Originally the round-7 A2 baseline against the localStorage backend (ARENA_STORE_TESTS).
+ * Round-7 A1 (ARENA_STORE_IDB, r2) moves the backend to IndexedDB (Dexie, database
+ * `knirv-arena`). The method-level cases are unchanged except createAgent, which keeps
+ * the old append behaviour for a repeated agentId. The storage-internal cases are
+ * rewritten, and the one-time migration from `knirv.arena.*` is covered, including a
+ * partial failure followed by a retry. fake-indexeddb supplies IndexedDB under jsdom.
  */
-import { arenaStore } from '../../../src/storage/arenaStore';
+import 'fake-indexeddb/auto';
+import Dexie from 'dexie';
+import { arenaStore, ARENA_DB_NAME } from '../../../src/storage/arenaStore';
+import { deserialize, serialize } from 'v8';
+
+// jest-environment-jsdom does not expose Node's structuredClone, and fake-indexeddb
+// calls it on every put/add. Without it each write rejects with a ReferenceError that
+// the store's tolerate() swallows, so every write-then-read test saw an empty store.
+// Real browsers provide structuredClone; this is a test-environment shim only.
+if (typeof (globalThis as { structuredClone?: unknown }).structuredClone !== 'function') {
+  (globalThis as { structuredClone?: unknown }).structuredClone = (value: unknown) =>
+    deserialize(serialize(value));
+}
 
 const PREFIX = 'knirv.arena.';
 
-const rawKey = (key: string): string | null => localStorage.getItem(PREFIX + key);
+// Uses length/key(i) (not Object.keys), so it works with the in-memory Storage below.
+const readLegacyKeys = (): string[] => {
+  const keys: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key !== null && key.startsWith(PREFIX)) {
+      keys.push(key);
+    }
+  }
+  return keys;
+};
 
 // jest/polyfills.ts replaces localStorage with a mock whose getItem always returns null,
 // so the store would read nothing. This file installs a real in-memory Storage instead.
@@ -31,8 +55,22 @@ beforeAll(() => {
   installMemoryStorage();
 });
 
-beforeEach(() => {
+/** A module instance with its own migration state, over the same IndexedDB database. */
+const loadFreshStore = (): typeof arenaStore => {
+  let fresh: typeof arenaStore | undefined;
+  jest.isolateModules(() => {
+    fresh = require('../../../src/storage/arenaStore').arenaStore as typeof arenaStore;
+  });
+  return fresh as typeof arenaStore;
+};
+
+beforeEach(async () => {
   localStorage.clear();
+  await Dexie.delete(ARENA_DB_NAME);
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
 });
 
 describe('arenaStore: personal graphs', () => {
@@ -58,7 +96,6 @@ describe('arenaStore: personal graphs', () => {
     await arenaStore.savePersonalGraph({ nodes: [] });
 
     await expect(arenaStore.getPersonalGraph('current_user')).resolves.toEqual({ nodes: [] });
-    expect(rawKey('personalGraph:current_user')).not.toBeNull();
   });
 
   it('overwrites the graph for the same userId', async () => {
@@ -162,6 +199,16 @@ describe('arenaStore: agents', () => {
     expect(all).toEqual(listed);
   });
 
+  it('createAgent with an existing agentId appends a second record, as before', async () => {
+    await arenaStore.createAgent({ agentId: 'a-6', name: 'first' });
+    await arenaStore.createAgent({ agentId: 'a-7', name: 'second' });
+    await arenaStore.createAgent({ agentId: 'a-6', name: 'first-again' });
+
+    const listed = await arenaStore.listAgents();
+    expect(listed.map(a => a.agentId)).toEqual(['a-6', 'a-7', 'a-6']);
+    await expect(arenaStore.getAgent('a-6')).resolves.toMatchObject({ name: 'first' });
+  });
+
   it('deleteAgent removes the agent and reports whether it existed', async () => {
     await arenaStore.createAgent({ agentId: 'a-5', name: 'gone' });
 
@@ -191,41 +238,121 @@ describe('arenaStore: preferences', () => {
 });
 
 describe('arenaStore: storage contract', () => {
-  it('writes every value under the knirv.arena. prefix', async () => {
+  it('does not write the legacy localStorage keys', async () => {
     await arenaStore.savePersonalGraph({ userId: 'u9' });
     await arenaStore.saveCortexModel({ id: 'm9' });
     await arenaStore.createAgent({ agentId: 'a9' });
     arenaStore.setPref('p9', 1);
 
-    expect(rawKey('personalGraph:u9')).not.toBeNull();
-    expect(rawKey('cortexModels')).not.toBeNull();
-    expect(rawKey('agents')).not.toBeNull();
-    expect(rawKey('pref:p9')).not.toBeNull();
-    // Nothing is written without the prefix.
-    expect(localStorage.getItem('personalGraph:u9')).toBeNull();
+    expect(readLegacyKeys()).toEqual([]);
   });
 
   it('reads a value that another module instance wrote (persists across loads)', async () => {
     await arenaStore.saveCortexModel({ id: 'persisted' });
 
-    let reloaded: typeof arenaStore | undefined;
-    jest.isolateModules(() => {
-      reloaded = require('../../../src/storage/arenaStore').arenaStore as typeof arenaStore;
-    });
+    const reloaded = loadFreshStore();
 
-    await expect(reloaded?.getAllArenaModels()).resolves.toEqual([{ id: 'persisted' }]);
-  });
-
-  it('treats a corrupt stored value as empty instead of throwing', async () => {
-    localStorage.setItem(PREFIX + 'cortexModels', '{not json');
-    localStorage.setItem(PREFIX + 'agents', '{not json');
-
-    await expect(arenaStore.getAllArenaModels()).resolves.toEqual([]);
-    await expect(arenaStore.listAgents()).resolves.toEqual([]);
+    await expect(reloaded.getAllArenaModels()).resolves.toEqual([{ id: 'persisted' }]);
   });
 
   it('initialize resolves and marks the store initialized', async () => {
     await expect(arenaStore.initialize()).resolves.toBeUndefined();
     expect(arenaStore.isInitialized()).toBe(true);
+  });
+});
+
+describe('arenaStore: legacy localStorage migration', () => {
+  it('copies owned legacy values into IndexedDB and removes only the copied keys', async () => {
+    localStorage.setItem(PREFIX + 'personalGraph:u1', JSON.stringify({ userId: 'u1', nodes: ['x'] }));
+    localStorage.setItem(PREFIX + 'cortexModels', JSON.stringify([{ id: 'm1' }, { modelId: 'm2' }]));
+    localStorage.setItem(PREFIX + 'agents', JSON.stringify([{ agentId: 'a1', name: 'legacy' }]));
+    localStorage.setItem(PREFIX + 'pref:theme', JSON.stringify('light'));
+    // Owned by other modules (DVE staging, relay CLI key pins): must survive the migration.
+    localStorage.setItem(PREFIX + 'dve.dve-1.err-1', JSON.stringify({ staged: true }));
+    localStorage.setItem(PREFIX + 'relay.cliKey.pair-1', JSON.stringify({ kid: 'k1' }));
+
+    const fresh = loadFreshStore();
+    await fresh.initialize();
+
+    await expect(fresh.getPersonalGraph('u1')).resolves.toEqual({ userId: 'u1', nodes: ['x'] });
+    await expect(fresh.getAllArenaModels()).resolves.toEqual([{ id: 'm1' }, { modelId: 'm2' }]);
+    await expect(fresh.listAgents()).resolves.toEqual([{ agentId: 'a1', name: 'legacy' }]);
+    expect(fresh.getPref('theme', 'dark')).toBe('light');
+    expect(readLegacyKeys().sort()).toEqual([PREFIX + 'dve.dve-1.err-1', PREFIX + 'relay.cliKey.pair-1']);
+    expect(JSON.parse(localStorage.getItem(PREFIX + 'dve.dve-1.err-1') as string)).toEqual({ staged: true });
+  });
+
+  it('skips corrupt legacy values and leaves them in place', async () => {
+    localStorage.setItem(PREFIX + 'cortexModels', '{not json');
+
+    const fresh = loadFreshStore();
+    await fresh.initialize();
+
+    await expect(fresh.getAllArenaModels()).resolves.toEqual([]);
+    expect(readLegacyKeys()).toEqual([PREFIX + 'cortexModels']);
+  });
+
+  it('imports legacy values only once', async () => {
+    const first = loadFreshStore();
+    await first.initialize();
+
+    localStorage.setItem(PREFIX + 'cortexModels', JSON.stringify([{ id: 'late' }]));
+
+    const second = loadFreshStore();
+    await second.initialize();
+
+    await expect(second.getAllArenaModels()).resolves.toEqual([]);
+  });
+
+  it('retries after a partial failure and keeps legacy keys until the copy succeeds', async () => {
+    localStorage.setItem(PREFIX + 'personalGraph:u1', JSON.stringify({ userId: 'u1', nodes: ['x'] }));
+    localStorage.setItem(PREFIX + 'cortexModels', JSON.stringify([{ id: 'm1' }]));
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    // Fail the first personal-graph write only; every later write goes through.
+    let failuresLeft = 1;
+    const realPut = IDBObjectStore.prototype.put;
+    jest
+      .spyOn(IDBObjectStore.prototype, 'put')
+      .mockImplementation(function (this: IDBObjectStore, value: unknown, key?: IDBValidKey) {
+        if (this.name === 'personalGraphs' && failuresLeft > 0) {
+          failuresLeft -= 1;
+          throw new Error('simulated quota failure');
+        }
+        return realPut.call(this, value, key);
+      });
+
+    const fresh = loadFreshStore();
+    await fresh.initialize(); // first migration attempt fails; initialize tolerates it
+
+    expect(failuresLeft).toBe(0);
+    expect(readLegacyKeys().sort()).toEqual([PREFIX + 'cortexModels', PREFIX + 'personalGraph:u1'].sort());
+
+    // The next operation retries the migration and succeeds.
+    await expect(fresh.getPersonalGraph('u1')).resolves.toEqual({ userId: 'u1', nodes: ['x'] });
+    await expect(fresh.getAllArenaModels()).resolves.toEqual([{ id: 'm1' }]);
+    expect(readLegacyKeys()).toEqual([]);
+  });
+
+  it('getPref reads a legacy preference synchronously, before the migration has run', async () => {
+    localStorage.setItem(PREFIX + 'pref:theme', JSON.stringify('light'));
+
+    const fresh = loadFreshStore();
+    expect(fresh.getPref('theme', 'dark')).toBe('light');
+
+    await fresh.initialize();
+    expect(fresh.getPref('theme', 'dark')).toBe('light');
+    expect(readLegacyKeys()).toEqual([]);
+  });
+
+  it('a legacy preference removed before the migration stays removed', async () => {
+    localStorage.setItem(PREFIX + 'pref:theme', JSON.stringify('light'));
+
+    const fresh = loadFreshStore();
+    fresh.removePref('theme');
+    expect(fresh.getPref('theme', 'dark')).toBe('dark');
+
+    await fresh.initialize();
+    expect(fresh.getPref('theme', 'dark')).toBe('dark');
   });
 });

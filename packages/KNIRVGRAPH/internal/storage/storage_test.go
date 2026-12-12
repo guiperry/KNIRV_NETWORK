@@ -1,7 +1,7 @@
 package storage
 
 import (
-	"KNIRVGRAPH/internal/types"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"os"
 	"testing"
 	"time"

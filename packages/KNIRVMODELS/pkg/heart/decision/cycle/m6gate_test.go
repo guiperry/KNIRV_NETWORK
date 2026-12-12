@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"knirvmodels/pkg/hashing/schema"
+	"knirvmodels/pkg/hashing/supervision/admission"
 )
 
 // m6Bronze writes one Bronze event per outcome flag set. Empty flags are unverified.
@@ -28,11 +29,13 @@ func m6Bronze(t *testing.T, dir string, outcomes []string) {
 }
 
 var m6Outcomes = []string{
-	`{"verified":true}`,       // admitted: verified
-	`{"tests_passed":true}`,   // admitted: tests passed
-	`{"human_override":true}`, // admitted: human confirmed
-	`{}`,                      // rejected: unverified
-	`{"verified":false}`,      // rejected: explicitly not verified
+	`{"verified":true,"tests_passed":true}`,                       // admitted: verified and tests passed
+	`{"verified":true}`,                                           // rejected: tests did not pass
+	`{"tests_passed":true}`,                                       // rejected: not verified
+	`{"human_override":true}`,                                     // rejected: a human overrode the supervisor
+	`{"verified":true,"tests_passed":true,"human_override":true}`, // rejected: overridden
+	`{}`,                 // rejected: unverified
+	`{"verified":false}`, // rejected: explicitly not verified
 }
 
 func m6GoldEpisodes(t *testing.T, path string) []schema.SupervisionEpisode {
@@ -54,19 +57,18 @@ func m6GoldEpisodes(t *testing.T, path string) []schema.SupervisionEpisode {
 	return eps
 }
 
-// Rule 1: only verified / tests-passed / human-override outcomes reach gold.
+// Rule 1: only outcomes the admission rule accepts reach gold (T-236 G1).
 func TestM6GateAdmitsOnlyVerifiedOutcomes(t *testing.T) {
 	bronze, work := t.TempDir(), t.TempDir()
 	m6Bronze(t, bronze, m6Outcomes)
 	gold := filepath.Join(work, "gold.jsonl")
 	n, err := materialize(bronze, gold)
-	if err != nil || n != 3 {
-		t.Fatalf("materialize: n=%d err=%v want 3", n, err)
+	if err != nil || n != 1 {
+		t.Fatalf("materialize: n=%d err=%v want 1", n, err)
 	}
 	for _, ep := range m6GoldEpisodes(t, gold) {
-		o := ep.Outcome
-		if !(o.Verified || o.TestsPassed || o.HumanOverride) {
-			t.Fatalf("unverified episode admitted to gold: %+v", o)
+		if !admission.Admissible(ep.Outcome) {
+			t.Fatalf("unverified episode admitted to gold: %+v", ep.Outcome)
 		}
 	}
 }
@@ -93,15 +95,16 @@ func TestM6GateRecordsEachAdmission(t *testing.T) {
 		ids[ep.EpisodeID] = true
 	}
 	for _, l := range lines {
-		var rec admissionRecord
+		var rec AdmissionRecord
 		if err := json.Unmarshal([]byte(l), &rec); err != nil {
 			t.Fatal(err)
 		}
 		if !ids[rec.EpisodeID] || rec.Gate != admissionGate || rec.AdmittedAt.IsZero() {
 			t.Fatalf("bad admission record: %+v", rec)
 		}
-		if !(rec.Verified || rec.TestsPassed || rec.HumanOverride) {
-			t.Fatalf("admission without a verified flag: %+v", rec)
+		o := schema.OutcomeLabel{Verified: rec.Verified, TestsPassed: rec.TestsPassed, HumanOverride: rec.HumanOverride}
+		if !admission.Admissible(o) || rec.Reason != string(admission.ReasonTestPassed) {
+			t.Fatalf("admission without a verified outcome or reason: %+v", rec)
 		}
 	}
 }
@@ -123,7 +126,8 @@ func TestM6GateNoVerifiedSkipsWithoutGold(t *testing.T) {
 	}
 }
 
-// Rule 4: the admission log is append-only across cycles.
+// Rule 4: the admission log is append-only and idempotent across cycles (G2, D3):
+// a second cycle over the same Bronze writes no new admission line.
 func TestM6GateAdmissionLogAppendsAcrossCycles(t *testing.T) {
 	bronze, work := t.TempDir(), t.TempDir()
 	m6Bronze(t, bronze, m6Outcomes)
@@ -134,7 +138,7 @@ func TestM6GateAdmissionLogAppendsAcrossCycles(t *testing.T) {
 		}
 	}
 	raw, _ := os.ReadFile(filepath.Join(work, "gold_admissions.jsonl"))
-	if n := strings.Count(strings.TrimSpace(string(raw)), "\n") + 1; n != 6 {
-		t.Fatalf("admission lines after two cycles = %d want 6", n)
+	if n := strings.Count(strings.TrimSpace(string(raw)), "\n") + 1; n != 1 {
+		t.Fatalf("admission lines after two cycles = %d want 1", n)
 	}
 }

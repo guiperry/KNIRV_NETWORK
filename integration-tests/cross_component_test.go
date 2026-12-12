@@ -391,7 +391,7 @@ func (suite *CrossComponentTestSuite) TestCompleteDataFlowIntegration() {
 // Test 2: Service Communication Validation
 func (suite *CrossComponentTestSuite) TestServiceCommunication() {
 	suite.Run("ServiceCommunicationTest", func() {
-		services := []string{"knirvchain", "knirvgraph", "knirvserverr-frontend", knirvserverer-api-gateway", "knirvoracle", "knirvrouter"}
+		services := []string{"knirvchain", "knirvgraph", "knirvserverr-frontend", "knirvserverer-api-gateway", "knirvoracle", "knirvrouter"}
 
 		// Test health endpoints for all services
 		for _, service := range services {
@@ -467,7 +467,7 @@ func (suite *CrossComponentTestSuite) TestDataConsistency() {
 func (suite *CrossComponentTestSuite) TestKNIRVGATEWAYIntegration() {
 	suite.Run("KNIRVGATEWAYIntegrationTest", func() {
 		// Test gateway routing capabilities
-		services := []string{"knirvchain", "knirvgraph", "knirvserverr-frontend", knirvserverer-api-gateway", "knirvoracle", "knirvrouter"}
+		services := []string{"knirvchain", "knirvgraph", "knirvserverr-frontend", "knirvserverer-api-gateway", "knirvoracle", "knirvrouter"}
 
 		for _, service := range services {
 			suite.T().Logf("Testing KNIRVGATEWAY routing to %s...", service)

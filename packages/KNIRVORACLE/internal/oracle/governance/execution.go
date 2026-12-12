@@ -3,7 +3,9 @@ package governance
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
+	"strconv"
 	"time"
 
 	"github.com/knirvcorp/knirvoracle/internal/oracle/types"
@@ -112,8 +114,13 @@ func (gs *GovernanceSystem) executeNetworkParameterProposal(proposal *Proposal) 
 		return fmt.Errorf("parameters not found in proposal content")
 	}
 
-	// Marshal to JSON and unmarshal to NetworkParameters
-	paramsJSON, err := json.Marshal(paramsData)
+	// Marshal to JSON and unmarshal to NetworkParameters. Content numbers are
+	// json.Number when they came through the API or Hydrate (exact digits); a
+	// float64 (an in-process caller) that is a whole number >= 2^53 is rewritten
+	// to its exact integer text first, because encoding/json would print 1e21 and
+	// up as "1e+21", which *big.Int cannot read. A non-integer or garbled value
+	// for an integer field is refused by the decode below.
+	paramsJSON, err := json.Marshal(exactNumbers(paramsData))
 	if err != nil {
 		return fmt.Errorf("failed to marshal parameters: %w", err)
 	}
@@ -152,7 +159,7 @@ func (gs *GovernanceSystem) executeValidatorSetProposal(proposal *Proposal) erro
 	switch action {
 	case "add":
 		// Add new validator
-		validatorJSON, err := json.Marshal(validatorData)
+		validatorJSON, err := json.Marshal(exactNumbers(validatorData))
 		if err != nil {
 			return fmt.Errorf("failed to marshal validator: %w", err)
 		}
@@ -223,32 +230,23 @@ func (gs *GovernanceSystem) executeTokenEconomicsProposal(proposal *Proposal) er
 
 	switch action {
 	case "update_fee_rate":
-		feeRate, ok := proposal.Content["fee_rate"].(float64)
-		if !ok {
-			return fmt.Errorf("fee_rate not found or invalid")
-		}
-		if feeRate < 0 || feeRate > 1 {
-			return fmt.Errorf("fee_rate must be between 0 and 1")
+		feeRate, err := contentRate(proposal.Content, "fee_rate")
+		if err != nil {
+			return err
 		}
 		gs.params.BaseFeeRate = feeRate
 
 	case "update_burn_rate":
-		burnRate, ok := proposal.Content["burn_rate"].(float64)
-		if !ok {
-			return fmt.Errorf("burn_rate not found or invalid")
-		}
-		if burnRate < 0 || burnRate > 1 {
-			return fmt.Errorf("burn_rate must be between 0 and 1")
+		burnRate, err := contentRate(proposal.Content, "burn_rate")
+		if err != nil {
+			return err
 		}
 		gs.params.BurnRate = burnRate
 
 	case "update_reward_rate":
-		rewardRate, ok := proposal.Content["reward_rate"].(float64)
-		if !ok {
-			return fmt.Errorf("reward_rate not found or invalid")
-		}
-		if rewardRate < 0 || rewardRate > 1 {
-			return fmt.Errorf("reward_rate must be between 0 and 1")
+		rewardRate, err := contentRate(proposal.Content, "reward_rate")
+		if err != nil {
+			return err
 		}
 		gs.params.RewardRate = rewardRate
 
@@ -273,14 +271,11 @@ func (gs *GovernanceSystem) executeCrossChainConfigProposal(proposal *Proposal) 
 
 	switch action {
 	case "update_timeout":
-		timeoutBlocks, ok := proposal.Content["timeout_blocks"].(float64)
-		if !ok {
-			return fmt.Errorf("timeout_blocks not found or invalid")
+		timeoutBlocks, err := contentPositiveUint(proposal.Content, "timeout_blocks")
+		if err != nil {
+			return err
 		}
-		if timeoutBlocks <= 0 {
-			return fmt.Errorf("timeout_blocks must be positive")
-		}
-		gs.params.IBCTimeoutBlocks = uint64(timeoutBlocks)
+		gs.params.IBCTimeoutBlocks = timeoutBlocks
 
 	case "update_transfer_limits":
 		minTransferStr, ok := proposal.Content["min_transfer"].(string)
@@ -335,4 +330,111 @@ func (gs *GovernanceSystem) executeEmergencyActionProposal(proposal *Proposal) e
 	// Emergency actions would be handled by external systems
 	// This is just logging for now
 	return nil
+}
+
+// maxExactContentInteger is 2^53: every whole number up to it is exact in a
+// float64, the type proposal Content numbers carry.
+const maxExactContentInteger = 1 << 53
+
+// contentNumber reads a numeric proposal Content field. Content is a
+// map[string]interface{}: numbers arrive as json.Number (the API and Hydrate
+// decode with UseNumber, T-195) or as float64 (an in-process caller). Anything
+// else, and a number float64 cannot hold (NaN, an infinity, out of range such as
+// 1e999999), is refused.
+func contentNumber(content map[string]interface{}, key string) (float64, error) {
+	var f float64
+	switch v := content[key].(type) {
+	case float64:
+		f = v
+	case json.Number:
+		parsed, err := strconv.ParseFloat(string(v), 64)
+		if err != nil {
+			return 0, fmt.Errorf("%s not found or invalid: %w", key, err)
+		}
+		f = parsed
+	default:
+		return 0, fmt.Errorf("%s not found or invalid", key)
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, fmt.Errorf("%s not found or invalid", key)
+	}
+	return f, nil
+}
+
+// contentPositiveUint reads a whole-number Content field (1 .. 2^64-1). A
+// json.Number (the API and Hydrate) is parsed EXACTLY from its text with
+// strconv.ParseUint: no float path, so 2^53+1 stays 2^53+1, and a fraction,
+// exponent text ("1e3"), sign or out-of-range value is refused, never rounded.
+// A float64 (an in-process caller) must be a whole number no larger than 2^53,
+// the range in which every whole float64 is exact.
+func contentPositiveUint(content map[string]interface{}, key string) (uint64, error) {
+	switch v := content[key].(type) {
+	case json.Number:
+		u, err := strconv.ParseUint(string(v), 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("%s must be a whole number in 1..2^64-1: %w", key, err)
+		}
+		if u == 0 {
+			return 0, fmt.Errorf("%s must be positive", key)
+		}
+		return u, nil
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, fmt.Errorf("%s not found or invalid", key)
+		}
+		if v <= 0 {
+			return 0, fmt.Errorf("%s must be positive", key)
+		}
+		if v != math.Trunc(v) {
+			return 0, fmt.Errorf("%s must be a whole number", key)
+		}
+		if v > maxExactContentInteger {
+			return 0, fmt.Errorf("%s must be at most 2^53", key)
+		}
+		return uint64(v), nil
+	default:
+		return 0, fmt.Errorf("%s not found or invalid", key)
+	}
+}
+
+// contentRate reads a Content rate that must lie in [0, 1].
+func contentRate(content map[string]interface{}, key string) (float64, error) {
+	rate, err := contentNumber(content, key)
+	if err != nil {
+		return 0, err
+	}
+	if rate < 0 || rate > 1 {
+		return 0, fmt.Errorf("%s must be between 0 and 1", key)
+	}
+	return rate, nil
+}
+
+// exactNumbers returns v with every float64 that is a whole number of
+// magnitude 2^53 or more replaced by a json.Number holding its exact integer
+// text (a float that large is always a whole number). encoding/json prints such
+// a float in shortest or exponent form ("1e+21"), which a *big.Int field cannot
+// read or reads as a different integer. Smaller floats, json.Number and all
+// other values are returned unchanged; maps and lists are copied, not mutated.
+func exactNumbers(v interface{}) interface{} {
+	switch x := v.(type) {
+	case float64:
+		if math.Abs(x) >= maxExactContentInteger && !math.IsInf(x, 0) {
+			return json.Number(new(big.Float).SetFloat64(x).Text('f', 0))
+		}
+		return x
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(x))
+		for k, inner := range x {
+			out[k] = exactNumbers(inner)
+		}
+		return out
+	case []interface{}:
+		out := make([]interface{}, len(x))
+		for i, inner := range x {
+			out[i] = exactNumbers(inner)
+		}
+		return out
+	default:
+		return v
+	}
 }

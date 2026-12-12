@@ -115,48 +115,67 @@ func NewFeeCollector(nrnToken *token.NRN, rewardPool types.Address, logger *zap.
 	return fc
 }
 
+// feeTableUnitsPerNRN is the unit the default fee table below is written in:
+// millionths of one NRN (so 100 reads as the 0.0001 NRN its comment states).
+// feeAmount turns such a value into the token's base units from Decimals(), so
+// the table keeps its whole-NRN values at whatever scale the token uses (Q506 F1;
+// the old table held these as literal base units at 6 decimals, which at the
+// token's 18 decimals made 100 mean 10^-16 NRN and let the MaxFee clamps cut
+// every real amount).
+const feeTableUnitsPerNRN = 1_000_000
+
+// feeAmount returns micro/10^6 NRN in base units: micro x 10^decimals / 10^6,
+// computed with math/big. It is exact for decimals >= 6 (the token uses 18).
+func feeAmount(decimals uint8, micro int64) *big.Int {
+	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(decimals)), nil)
+	v := new(big.Int).Mul(big.NewInt(micro), scale)
+	return v.Div(v, big.NewInt(feeTableUnitsPerNRN))
+}
+
 // setDefaultFeeConfigs sets default fee configurations
 func (fc *FeeCollector) setDefaultFeeConfigs() {
+	d := fc.nrnToken.Decimals()
+
 	fc.feeConfigs[FeeTypeTransfer] = &FeeConfig{
-		BaseFee:       big.NewInt(100), // 0.0001 NRN
-		FeePercentage: 0.001,           // 0.1%
-		MinFee:        big.NewInt(10),
-		MaxFee:        big.NewInt(1000000),
+		BaseFee:       feeAmount(d, 100),     // 0.0001 NRN
+		FeePercentage: 0.001,                 // 0.1%
+		MinFee:        feeAmount(d, 10),      // 0.00001 NRN
+		MaxFee:        feeAmount(d, 1000000), // 1 NRN
 	}
 
 	fc.feeConfigs[FeeTypeCrossChain] = &FeeConfig{
-		BaseFee:       big.NewInt(1000), // 0.001 NRN
-		FeePercentage: 0.0025,           // 0.25%
-		MinFee:        big.NewInt(100),
-		MaxFee:        big.NewInt(10000000),
+		BaseFee:       feeAmount(d, 1000),     // 0.001 NRN
+		FeePercentage: 0.0025,                 // 0.25%
+		MinFee:        feeAmount(d, 100),      // 0.0001 NRN
+		MaxFee:        feeAmount(d, 10000000), // 10 NRN
 	}
 
 	fc.feeConfigs[FeeTypeProposal] = &FeeConfig{
-		BaseFee:       big.NewInt(100000000), // 100 NRN
+		BaseFee:       feeAmount(d, 100000000), // 100 NRN
 		FeePercentage: 0,
-		MinFee:        big.NewInt(100000000),
-		MaxFee:        big.NewInt(100000000),
+		MinFee:        feeAmount(d, 100000000), // 100 NRN
+		MaxFee:        feeAmount(d, 100000000), // 100 NRN
 	}
 
 	fc.feeConfigs[FeeTypeSkillInvoke] = &FeeConfig{
-		BaseFee:       big.NewInt(1000000), // 1 NRN
+		BaseFee:       feeAmount(d, 1000000), // 1 NRN
 		FeePercentage: 0,
-		MinFee:        big.NewInt(100000),
-		MaxFee:        big.NewInt(10000000),
+		MinFee:        feeAmount(d, 100000),   // 0.1 NRN
+		MaxFee:        feeAmount(d, 10000000), // 10 NRN
 	}
 
 	fc.feeConfigs[FeeTypeModelTransition] = &FeeConfig{
-		BaseFee:       big.NewInt(5000000), // 5 NRN
+		BaseFee:       feeAmount(d, 5000000), // 5 NRN
 		FeePercentage: 0,
-		MinFee:        big.NewInt(1000000),
-		MaxFee:        big.NewInt(50000000),
+		MinFee:        feeAmount(d, 1000000),  // 1 NRN
+		MaxFee:        feeAmount(d, 50000000), // 50 NRN
 	}
 
 	fc.feeConfigs[FeeTypeValidatorReward] = &FeeConfig{
-		BaseFee:       big.NewInt(0),
+		BaseFee:       feeAmount(d, 0),
 		FeePercentage: 0.05, // 5% commission
-		MinFee:        big.NewInt(0),
-		MaxFee:        big.NewInt(1000000000),
+		MinFee:        feeAmount(d, 0),
+		MaxFee:        feeAmount(d, 1000000000), // 1000 NRN
 	}
 }
 

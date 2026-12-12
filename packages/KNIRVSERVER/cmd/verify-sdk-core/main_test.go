@@ -380,15 +380,17 @@ func TestMakeDryRunOrdersSDKAndGenerationBeforeBackend(t *testing.T) {
 		t.Fatalf("make dry run: %v\n%s", err, output)
 	}
 	text := string(output)
+	// MAKE=echo turns the recursive stamp invocation into this marker.
+	sdkStamp := strings.Index(text, "echo sdk-core-stamp")
 	stamp := strings.Index(text, "go run ./cmd/verify-sdk-core -warn")
 	proto := strings.Index(text, "internal/proto && go generate")
 	ebpf := strings.Index(text, "internal/ebpf && go generate")
 	backend := strings.Index(text, "-o backend_server ./cmd/backend_server")
-	if stamp < 0 || proto < 0 || ebpf < 0 || backend < 0 {
-		t.Fatalf("missing dry-run recipe: stamp=%d proto=%d ebpf=%d backend=%d\n%s", stamp, proto, ebpf, backend, text)
+	if sdkStamp < 0 || stamp < 0 || proto < 0 || ebpf < 0 || backend < 0 {
+		t.Fatalf("missing dry-run recipe: sdkStamp=%d stamp=%d proto=%d ebpf=%d backend=%d\n%s", sdkStamp, stamp, proto, ebpf, backend, text)
 	}
-	if stamp > proto || stamp > ebpf || stamp > backend || proto > backend || ebpf > backend {
-		t.Fatalf("unexpected dry-run order: stamp=%d proto=%d ebpf=%d backend=%d", stamp, proto, ebpf, backend)
+	if sdkStamp > stamp || stamp > proto || stamp > ebpf || stamp > backend || proto > backend || ebpf > backend {
+		t.Fatalf("unexpected dry-run order: sdkStamp=%d stamp=%d proto=%d ebpf=%d backend=%d", sdkStamp, stamp, proto, ebpf, backend)
 	}
 }
 

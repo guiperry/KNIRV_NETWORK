@@ -101,7 +101,7 @@ func PublicSourceRef(s *SourceRef) *SourceRef {
 // source is cut to its digests, and the context and metadata lose code_context,
 // project_path and any absolute path (see PublicStruct), and the description,
 // failure_context and the top-level text fields (error_type, error_signature,
-// domain, model_origin, resolved_by, cluster_id) lose any path (see redactText),
+// domain, model_origin, resolved_by, resolved_by_skill, cluster_id) lose any path (see redactText),
 // and each resolution step's action, skill_id and parameters are reduced the
 // same way. The input is not modified; the owner and validators keep the full stored
 // record.
@@ -119,6 +119,7 @@ func PublicErrorNode(node *ErrorNode) *ErrorNode {
 	pub.Domain = redactText(node.Domain)
 	pub.ModelOrigin = redactText(node.ModelOrigin)
 	pub.ResolvedBy = redactText(node.ResolvedBy)
+	pub.ResolvedBySkill = redactText(node.ResolvedBySkill)
 	pub.ClusterId = redactText(node.ClusterId)
 	if redacted := redactText(string(node.FailureContext)); redacted != string(node.FailureContext) {
 		pub.FailureContext = []byte(redacted)

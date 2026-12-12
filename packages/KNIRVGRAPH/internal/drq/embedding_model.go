@@ -1,9 +1,9 @@
 package drq
 
 import (
-	"KNIRVGRAPH/internal/embeddings"
-	"KNIRVGRAPH/internal/types"
 	"context"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/embeddings"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"hash/fnv"
 	"math"
 	"sync"

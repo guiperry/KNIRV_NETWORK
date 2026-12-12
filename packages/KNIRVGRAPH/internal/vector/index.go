@@ -1,9 +1,9 @@
 package vector
 
 import (
-	"KNIRVGRAPH/internal/storage"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage"
 	"hash/fnv"
 	"math"
 	"sort"

@@ -273,6 +273,8 @@ func bondedAuthorityRegistrationWithHold(t *testing.T, o *oracle.Oracle, kp *cry
 	if _, err := tok.Mint(opAddr, big.NewInt(2_000_000_000)); err != nil {
 		t.Fatalf("mint: %v", err)
 	}
+	// Q506 F2: this fixture works at the old tiny scale; the real minimum is 1000 NRN at 18 decimals.
+	_ = o.GetEconomicsEngine().GetStakingManager().SetMinStake(big.NewInt(1_000_000_000))
 	if _, err := o.GetEconomicsEngine().GetStakingManager().Stake(opAddr, big.NewInt(1_000_000_000)); err != nil {
 		t.Fatalf("stake: %v", err)
 	}

@@ -62,7 +62,8 @@ func openStore(t *testing.T, path string) *Store {
 func release(cortex string, i int) Release {
 	return Release{
 		CortexID: cortex, GrantID: "grant-1", StemID: "stem-ci", Kind: KindSkillCall,
-		ResourceID: fmt.Sprintf("skill/canon-%d", i), AmountNRN: fmt.Sprint(10 + i),
+		ResourceID: fmt.Sprintf("skill/canon-%d", i), RefID: fmt.Sprintf("req-%d", i),
+		AmountNRN: fmt.Sprint(10 + i),
 	}
 }
 
@@ -124,6 +125,10 @@ func TestEditedEntryFailsSignatureCheck(t *testing.T) {
 		"time":     func(e *Entry) { e.TimeUnix++ },
 		"seq":      func(e *Entry) { e.Seq = 9 },
 		"prev":     func(e *Entry) { e.PrevHash = "00" },
+		"cseq":     func(e *Entry) { e.CortexSeq = 7 },
+		"cprev":    func(e *Entry) { e.CortexPrevHash = "00" },
+		"conn":     func(e *Entry) { e.ConnectionID = "conn-x" },
+		"ref":      func(e *Entry) { e.RefID = "req-other" },
 		"sig": func(e *Entry) {
 			sig := append([]byte(nil), e.Signed.Signature...)
 			sig[5] ^= 0x01
@@ -262,8 +267,8 @@ func TestPaginationIsStableAndCursorConsistent(t *testing.T) {
 	}
 }
 
-// TestExportCSVAndSignedJSONCarryTheSameSignatures.
-func TestExportCSVAndSignedJSONCarryTheSameSignatures(t *testing.T) {
+// TestExportCSVAndJSONCarryTheSameSignatures.
+func TestExportCSVAndJSONCarryTheSameSignatures(t *testing.T) {
 	s := openStore(t, "")
 	for i := 0; i < 5; i++ {
 		if _, err := s.Append(release("cortex-a", i)); err != nil {
@@ -274,15 +279,15 @@ func TestExportCSVAndSignedJSONCarryTheSameSignatures(t *testing.T) {
 		}
 	}
 	signer := s.opts.SignerAddress
-	export, err := s.ExportSigned("cortex-a")
+	export, err := s.ExportJSON("cortex-a")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := VerifyExport(export, testChainID, signer); err != nil {
 		t.Fatalf("export must verify: %v", err)
 	}
-	if export.Manifest.Count != 5 || len(export.Entries) != 5 {
-		t.Fatalf("export holds %d lines, manifest says %d", len(export.Entries), export.Manifest.Count)
+	if export.Count != 5 || len(export.Entries) != 5 || export.FirstCortexSeq != 1 || export.LastCortexSeq != 5 {
+		t.Fatalf("export holds %d lines, says %d (%d-%d)", len(export.Entries), export.Count, export.FirstCortexSeq, export.LastCortexSeq)
 	}
 	// The export survives a JSON round trip.
 	raw, err := json.Marshal(export)
@@ -338,11 +343,16 @@ func TestExportCSVAndSignedJSONCarryTheSameSignatures(t *testing.T) {
 		t.Errorf("edited line: want ErrVerify, got %v", err)
 	}
 	recount := export
-	recount.Manifest.Count = 4
+	recount.Count = 4
 	if err := VerifyExport(recount, testChainID, signer); !errors.Is(err, ErrVerify) {
-		t.Errorf("edited manifest: want ErrVerify, got %v", err)
+		t.Errorf("edited count: want ErrVerify, got %v", err)
 	}
-	foreign, err := s.ExportSigned("cortex-b")
+	relast := export
+	relast.LastCortexSeq = 9
+	if err := VerifyExport(relast, testChainID, signer); !errors.Is(err, ErrVerify) {
+		t.Errorf("edited range: want ErrVerify, got %v", err)
+	}
+	foreign, err := s.ExportJSON("cortex-b")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,12 +434,14 @@ func TestAppendRefusesBadInputAndReadOnlyStore(t *testing.T) {
 	s := openStore(t, "")
 	bad := []Release{
 		{},
-		{CortexID: "c", GrantID: "g", StemID: "s", Kind: "other", ResourceID: "r"},
-		{CortexID: "c", GrantID: "g", StemID: "s", Kind: KindRecord, ResourceID: "=cmd()"},
-		{CortexID: "c", GrantID: "g", StemID: "s", Kind: KindRecord, ResourceID: "a b"},
-		{CortexID: "c", GrantID: "g", StemID: "s", Kind: KindRecord, ResourceID: "r", AmountNRN: "-1"},
-		{CortexID: "c", GrantID: "g", StemID: "s", Kind: KindRecord, ResourceID: "r", AmountNRN: "007"},
-		{CortexID: "c", GrantID: "g", StemID: "s", Kind: KindRecord, ResourceID: "r", AmountNRN: "1.5"},
+		{CortexID: "c", GrantID: "g", StemID: "s", Kind: "other", ResourceID: "r", RefID: "q"},
+		{CortexID: "c", GrantID: "g", StemID: "s", Kind: KindRecord, ResourceID: "=cmd()", RefID: "q"},
+		{CortexID: "c", GrantID: "g", StemID: "s", Kind: KindRecord, ResourceID: "a b", RefID: "q"},
+		{CortexID: "c", GrantID: "g", StemID: "s", Kind: KindRecord, ResourceID: "r"},
+		{CortexID: "c", GrantID: "g", StemID: "s", Kind: KindRecord, ResourceID: "r", RefID: "q", ConnectionID: " x"},
+		{CortexID: "c", GrantID: "g", StemID: "s", Kind: KindSkillCall, ResourceID: "r", RefID: "q", AmountNRN: "-1"},
+		{CortexID: "c", GrantID: "g", StemID: "s", Kind: KindSkillCall, ResourceID: "r", RefID: "q", AmountNRN: "007"},
+		{CortexID: "c", GrantID: "g", StemID: "s", Kind: KindSkillCall, ResourceID: "r", RefID: "q", AmountNRN: "1.5"},
 	}
 	for i, r := range bad {
 		if _, err := s.Append(r); !errors.Is(err, ErrInvalid) {
@@ -455,6 +467,9 @@ func TestHandlerAuthorizesEveryRead(t *testing.T) {
 	s := openStore(t, "")
 	for i := 0; i < 3; i++ {
 		if _, err := s.Append(release("cortex-a", i)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Append(release("cortex-b", i)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -490,8 +505,12 @@ func TestHandlerAuthorizesEveryRead(t *testing.T) {
 		withLines.Body.String() != without.Body.String() {
 		t.Fatalf("nil authorizer: %d %q vs %d %q", withLines.Code, withLines.Body, without.Code, without.Body)
 	}
-	if rec := get(h, http.MethodGet, RoutePath+"?cortex_id=cortex-b"); rec.Code != http.StatusNotFound {
-		t.Errorf("other Cortex: %d", rec.Code)
+	refusedLines := get(h, http.MethodGet, RoutePath+"?cortex_id=cortex-b")
+	refusedNone := get(h, http.MethodGet, RoutePath+"?cortex_id=cortex-none")
+	if refusedLines.Code != http.StatusNotFound || refusedNone.Code != http.StatusNotFound ||
+		refusedLines.Body.String() != refusedNone.Body.String() {
+		t.Errorf("refused caller can tell a Cortex with lines (%d %q) from one without (%d %q)",
+			refusedLines.Code, refusedLines.Body, refusedNone.Code, refusedNone.Body)
 	}
 	if rec := get(h, http.MethodGet, ExportRoutePath+"?cortex_id=cortex-b&format=csv"); rec.Code != http.StatusNotFound {
 		t.Errorf("other Cortex export: %d", rec.Code)

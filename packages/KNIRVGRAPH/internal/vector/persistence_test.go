@@ -1,7 +1,7 @@
 package vector
 
 import (
-	"KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage"
 	"testing"
 )
 

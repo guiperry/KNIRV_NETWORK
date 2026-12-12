@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"KNIRVGRAPH/internal/drq"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/drq"
 )
 
 // TestDVEBundleValidatorAgainstRealBackend drives the production bundle gate

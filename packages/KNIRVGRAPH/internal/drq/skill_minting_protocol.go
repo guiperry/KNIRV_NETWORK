@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"KNIRVGRAPH/internal/dht"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/dht"
 )
 
 // SkillTowerStore is KNIRVGRAPH's own skill record store — the "tower" the

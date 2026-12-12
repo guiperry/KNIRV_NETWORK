@@ -230,7 +230,7 @@ func mustStruct(t *testing.T, m map[string]interface{}) *structpb.Struct {
 	return s
 }
 
-// fullErrorNode sets all 27 fields of ErrorNode to non-zero values.
+// fullErrorNode sets all 28 fields of ErrorNode to non-zero values.
 func fullErrorNode(t *testing.T) *pb.ErrorNode {
 	t.Helper()
 	return &pb.ErrorNode{
@@ -244,6 +244,7 @@ func fullErrorNode(t *testing.T) *pb.ErrorNode {
 		Severity:        7,
 		ModelOrigin:     "llama-3-8b",
 		ResolvedBy:      "miner-1",
+		ResolvedBySkill: "skill-1",
 		ClusterId:       "cl-9",
 		Embedding:       []float64{0.25, -1.5},
 		Priority:        0.75,

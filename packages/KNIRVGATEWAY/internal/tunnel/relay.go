@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"time"
 
 	"go.uber.org/zap"
 )
@@ -124,8 +125,10 @@ func (prl *PublicRelayListener) handleConnection(externalClientConn net.Conn) {
 		var bindMessage RelayBindMessage
 		if err := json.Unmarshal([]byte(dataStr), &bindMessage); err == nil && bindMessage.RelaySessionToken != "" {
 			if !prl.tunnelManager.BindRelayDataConn(bindMessage.RelaySessionToken, wrapped) {
+				// The request-supplied session token is NOT logged (Q509 V: it is
+				// a bearer value); only its length is.
 				prl.logger.Warn("Unknown or expired relay session token",
-					zap.String("token", bindMessage.RelaySessionToken))
+					zap.Int("length", len(bindMessage.RelaySessionToken)))
 				externalClientConn.Write([]byte("ERROR: Unknown or expired relay session token.\n"))
 				return
 			}
@@ -142,8 +145,10 @@ func (prl *PublicRelayListener) handleConnection(externalClientConn net.Conn) {
 		// internal dev topology by trial, so we now fail closed (Q382).
 		var relayMessage RelayMessage
 		if err := json.Unmarshal([]byte(dataStr), &relayMessage); err != nil || relayMessage.TargetPeerID == "" {
+			// The raw line is NOT logged: a malformed message may still carry a
+			// ticket, proof or signature (Q509: never log ticket/proof/token).
 			prl.logger.Warn("Invalid initial message from external client",
-				zap.String("message", dataStr))
+				zap.Int("length", len(dataStr)))
 			externalClientConn.Write([]byte("ERROR: Invalid initial message. Expecting a signed gateway challenge ticket.\n"))
 			return
 		}
@@ -161,6 +166,21 @@ func (prl *PublicRelayListener) handleConnection(externalClientConn net.Conn) {
 			prl.logger.Warn("Relay refused: invalid gateway challenge ticket",
 				zap.Error(err))
 			externalClientConn.Write([]byte("ERROR: Invalid or reused gateway challenge ticket.\n"))
+			return
+		}
+
+		// Resource ticket gate (Q509 Unit A, W2): when a gate is installed, the
+		// message must also carry a valid signed resource ticket. This runs after the
+		// legacy ticket check and BEFORE any resource is touched (Relay). A refusal
+		// records nothing in the gate and logs the ticket id and the error class only,
+		// never the ticket, the proof or any signature. NOTE: the legacy ticket's
+		// single-use nonce was already consumed above; a refused resource ticket does
+		// not give it back (a retry needs a fresh legacy ticket).
+		if err := prl.tunnelManager.AdmitRelayResource(&relayMessage, time.Now()); err != nil {
+			prl.logger.Warn("Relay refused: resource ticket",
+				zap.String("ticketId", relayTicketIDForLog(&relayMessage)),
+				zap.String("class", resourceRefusalClass(err)))
+			externalClientConn.Write([]byte("ERROR: Resource ticket refused.\n"))
 			return
 		}
 

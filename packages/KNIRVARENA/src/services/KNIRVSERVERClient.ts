@@ -128,6 +128,30 @@ export interface CDETestResult {
   executionTime: number;
 }
 
+export type NetworkIdeaType = 'asset' | 'characteristic' | 'attribute' | 'innovation' | 'improvement' | 'feature';
+
+/**
+ * One idea capture for `POST /api/idea-nodes` (T-244 I5, design §3.1).
+ * The Connection fields are the authorisation; the server derives the owner
+ * Cortex and the capturing Stem from the Connection row, never from here.
+ */
+export interface NetworkIdeaInput {
+  idea_type: NetworkIdeaType;
+  description: string;
+  feasibility_data?: unknown;
+  /** T-231 Connection id. */
+  connection_id?: string;
+  /** The Connection's Stem (I1 checks it against the row). */
+  stem_id?: string;
+  /** Base64 grant bound to the Connection, when the caller presents one. */
+  grant?: string;
+  repo_path?: string;
+  repo_id?: string;
+  symbols?: string[];
+  /** Display and audit only; `arena` from this client. */
+  source?: 'phone' | 'cli' | 'arena';
+}
+
 export interface KNIRVSERVERConfig {
   baseUrl: string;
   apiKey?: string;
@@ -492,15 +516,35 @@ export class KNIRVSERVERClient {
     return response.data.data.context_node_id;
   }
 
-  /** Idea node on the network KNIRVGRAPH (§3.6). */
-  public async registerNetworkIdeaNode(idea: {
-    idea_type: 'asset' | 'characteristic' | 'attribute' | 'innovation' | 'improvement' | 'feature';
-    description: string;
-    feasibility_data?: unknown;
-  }): Promise<string> {
+  /**
+   * Idea node on the network KNIRVGRAPH (§3.6, T-244 I5).
+   *
+   * The Connection is the authorisation: `connection_id` and the Connection's
+   * `stem_id` (plus the bound `grant`, base64, when presented) go in the body,
+   * and the server derives the owner Cortex and the capturing Stem from the
+   * Connection row (design §3.1). The client never sends an owner.
+   *
+   * `repo_path`, `repo_id` and `symbols` tie the idea to a project;
+   * `source` is display/audit only (`phone`, `cli`, `arena`).
+   */
+  public async registerNetworkIdeaNode(idea: NetworkIdeaInput): Promise<string> {
+    // An allow-list, not a spread: an owner or any other extra field on the
+    // input object is never sent.
+    const body: Record<string, unknown> = {
+      idea_type: idea.idea_type,
+      description: idea.description,
+      ...(idea.feasibility_data !== undefined ? { feasibility_data: idea.feasibility_data } : {}),
+      ...(idea.connection_id ? { connection_id: idea.connection_id } : {}),
+      ...(idea.stem_id ? { stem_id: idea.stem_id } : {}),
+      ...(idea.grant ? { grant: idea.grant } : {}),
+      ...(idea.repo_path ? { repo_path: idea.repo_path } : {}),
+      ...(idea.repo_id ? { repo_id: idea.repo_id } : {}),
+      ...(idea.symbols && idea.symbols.length > 0 ? { symbols: idea.symbols } : {}),
+      ...(idea.source ? { source: idea.source } : {}),
+    };
     const response = await this.client.post<{ success: boolean; data: { idea_node_id: string } }>(
       '/api/idea-nodes',
-      idea
+      body
     );
     return response.data.data.idea_node_id;
   }

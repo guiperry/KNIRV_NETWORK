@@ -129,6 +129,7 @@ func TestBaoAbsentSealCurrentBehaviour(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv(secretsBackendEnv, mode)
 			app, mgr := degradedBaoApp(t, true, "production", degradedSealSource{})
+			useFakeRecoveryEnv(t) // startOpenBao loads the launcher token from <KNIRV_CONFIG_DIR>/openbao.env after Start
 			if err := app.startOpenBao(context.Background()); err != nil {
 				t.Fatalf("mode=%s: absent seal returned error %v (behaviour change: update the open item)", mode, err)
 			}

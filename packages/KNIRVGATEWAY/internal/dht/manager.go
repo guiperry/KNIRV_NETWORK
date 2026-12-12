@@ -152,6 +152,11 @@ type DHTManager struct {
 	// Resource cache for broadcast system
 	resourceCache ResourceCacheInterface
 
+	// directory is this node's DHT directory view (M5-2a). It registers its stream
+	// handler on host at construction and is unregistered by Stop. Nothing in the
+	// gateway publishes to it yet.
+	directory *Directory
+
 	// Announcement worker
 	announceInterval time.Duration
 	workerCtx        context.Context
@@ -192,8 +197,9 @@ func NewDHTManager(cfg *Config) (*DHTManager, error) {
 	}
 	chainID := cfg.ChainID
 
-	// Use KNIRVCHAIN-compatible protocol prefix
-	dhtProtocolPrefix := protocol.ID(fmt.Sprintf("/KNIRVCHAIN-dht/%s/%s", chainID, h.ID().String()[:8]))
+	// Chain-wide KNIRVCHAIN-compatible protocol prefix, shared by every node of the
+	// chain (M5-2a(b)): no per-peer part, so the gateways form one DHT network.
+	dhtProtocolPrefix := ChainDHTProtocolPrefix(chainID)
 
 	kadDHT, err := dht.New(ctx, h,
 		dht.Mode(dht.ModeServer),
@@ -269,6 +275,7 @@ func NewDHTManager(cfg *Config) (*DHTManager, error) {
 		resourceCache:       NewResourceCache(),
 		announceInterval:    announceInterval,
 	}
+	dm.directory = NewDirectory(h, kadDHT, chainID)
 
 	if cfg.ChainCallbackSocket != "" {
 		dm.chainCallbackClient = &http.Client{
@@ -855,10 +862,25 @@ func (dm *DHTManager) Stop() {
 		dm.workerCancel()
 	}
 	dm.cancel()
+	dm.closeDirectory()
 	if err := dm.host.Close(); err != nil {
 		log.Printf("Error closing libp2p host: %v", err)
 	}
 	log.Println("KNIRVGATEWAY DHT manager stopped")
+}
+
+// Directory returns this manager's DHT directory view. It is never nil for a manager
+// built by NewDHTManager.
+func (dm *DHTManager) Directory() *Directory {
+	return dm.directory
+}
+
+// closeDirectory unregisters the directory stream handler from the host, so a stopped
+// manager no longer answers directory requests. It is safe to call more than once.
+func (dm *DHTManager) closeDirectory() {
+	if dm.directory != nil {
+		dm.host.RemoveStreamHandler(DirectoryProtocolID)
+	}
 }
 
 // IsNetworkPaused returns whether the network is currently paused.

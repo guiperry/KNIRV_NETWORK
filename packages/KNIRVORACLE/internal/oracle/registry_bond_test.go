@@ -41,7 +41,7 @@ func signBondHoldForTest(t *testing.T, key *crypto.KeyPair, chainID string, hold
 // available so token operations work.
 func newBondOracle(t *testing.T) (*Oracle, *crypto.KeyPair) {
 	t.Helper()
-	t.Setenv("KNIRV_SDK_DATA_DIR", "/tmp/knirvseed")
+	seedSDKCore(t)
 	dir := t.TempDir()
 	o, err := NewOracle(newStartupTestConfig(t, dir), zap.NewNop())
 	if err != nil {
@@ -70,6 +70,8 @@ func TestOracleRegisterChainConsumesBondHold(t *testing.T) {
 	if _, err := tok.Mint(operator, big.NewInt(2_000_000_000)); err != nil {
 		t.Fatalf("mint: %v", err)
 	}
+	// Q506 F2: this fixture works at the old tiny scale; the real minimum is 1000 NRN at 18 decimals.
+	_ = o.economicsEngine.GetStakingManager().SetMinStake(big.NewInt(1_000_000_000))
 	if _, err := o.economicsEngine.GetStakingManager().Stake(operator, big.NewInt(1_000_000_000)); err != nil {
 		t.Fatalf("stake: %v", err)
 	}
@@ -170,6 +172,8 @@ func TestOracleRegisterChainConsumeFailureLeavesPendingHold(t *testing.T) {
 	if _, err := tok.Mint(operator, big.NewInt(2_000_000_000)); err != nil {
 		t.Fatalf("mint: %v", err)
 	}
+	// Q506 F2: this fixture works at the old tiny scale; the real minimum is 1000 NRN at 18 decimals.
+	_ = o.economicsEngine.GetStakingManager().SetMinStake(big.NewInt(1_000_000_000))
 	if _, err := o.economicsEngine.GetStakingManager().Stake(operator, big.NewInt(1_000_000_000)); err != nil {
 		t.Fatalf("stake: %v", err)
 	}
@@ -216,6 +220,8 @@ func TestOracleRegisterChainIdempotentRetry(t *testing.T) {
 	if _, err := tok.Mint(operator, big.NewInt(2_000_000_000)); err != nil {
 		t.Fatalf("mint: %v", err)
 	}
+	// Q506 F2: this fixture works at the old tiny scale; the real minimum is 1000 NRN at 18 decimals.
+	_ = o.economicsEngine.GetStakingManager().SetMinStake(big.NewInt(1_000_000_000))
 	if _, err := o.economicsEngine.GetStakingManager().Stake(operator, big.NewInt(1_000_000_000)); err != nil {
 		t.Fatalf("stake: %v", err)
 	}
@@ -254,6 +260,8 @@ func TestOracleRegisterChainRedirectAfterConsumeRejected(t *testing.T) {
 	if _, err := tok.Mint(operator, big.NewInt(2_000_000_000)); err != nil {
 		t.Fatalf("mint: %v", err)
 	}
+	// Q506 F2: this fixture works at the old tiny scale; the real minimum is 1000 NRN at 18 decimals.
+	_ = o.economicsEngine.GetStakingManager().SetMinStake(big.NewInt(1_000_000_000))
 	if _, err := o.economicsEngine.GetStakingManager().Stake(operator, big.NewInt(1_000_000_000)); err != nil {
 		t.Fatalf("stake: %v", err)
 	}

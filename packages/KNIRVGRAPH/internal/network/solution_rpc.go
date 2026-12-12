@@ -1,14 +1,14 @@
 package network
 
 import (
-	"KNIRVGRAPH/internal/drq"
-	"KNIRVGRAPH/internal/economics"
-	"KNIRVGRAPH/internal/locator"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/drq"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/economics"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
 	"math/big"
 	"net/http"
 	"strings"

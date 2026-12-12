@@ -196,3 +196,4 @@ packages/KNIRVSERVER/pkg/embedded/knirvbao/plugin/assets/knirv_core.wasm
 /.ua/tmp
 packages/KNIRVSERVER/pkg/embedded/validationchain/bin/validationchain.prebuilt.bak
 packages/KNIRVSERVER/vlm-provision
+/.ua/.trash-1796798832

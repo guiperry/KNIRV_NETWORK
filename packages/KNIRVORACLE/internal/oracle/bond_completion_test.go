@@ -32,6 +32,8 @@ func fundOperator(t *testing.T, o *Oracle, opKey *crypto.KeyPair) types.Address 
 	if _, err := tok.Mint(operator, big.NewInt(2_000_000_000)); err != nil {
 		t.Fatalf("mint: %v", err)
 	}
+	// Q506 F2: this fixture works at the old tiny scale; the real minimum is 1000 NRN at 18 decimals.
+	_ = o.economicsEngine.GetStakingManager().SetMinStake(big.NewInt(1_000_000_000))
 	if _, err := o.economicsEngine.GetStakingManager().Stake(operator, big.NewInt(1_000_000_000)); err != nil {
 		t.Fatalf("stake: %v", err)
 	}
@@ -374,7 +376,7 @@ func newBondOracleInDir(t *testing.T, dir string) (*Oracle, *crypto.KeyPair) {
 // key, so a restarted Oracle reuses the same owner the ledger was sealed with.
 func newBondOracleInDirWithOwner(t *testing.T, dir, ownerHex string) (*Oracle, *crypto.KeyPair) {
 	t.Helper()
-	t.Setenv("KNIRV_SDK_DATA_DIR", "/tmp/knirvseed")
+	seedSDKCore(t)
 	cfg := newStartupTestConfig(t, dir)
 	if ownerHex != "" {
 		cfg.OwnerPrivateKey = ownerHex

@@ -1,8 +1,8 @@
 package embeddings
 
 import (
-	"KNIRVGRAPH/internal/types"
 	"context"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"io"
 	"net/http"
 	"strings"

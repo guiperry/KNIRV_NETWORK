@@ -50,6 +50,12 @@ type Manager struct {
 	// key yet, so enforcement is opt-in).
 	ExpectedCortexID string
 
+	// RequireCortex makes the owner check mandatory at Restore (fail closed): with
+	// it set, an empty ExpectedCortexID refuses every stored adapter. Without it
+	// Restore enforces the check exactly when ExpectedCortexID is set, as Register
+	// does, so callers that set neither behave as before.
+	RequireCortex bool
+
 	mu     sync.RWMutex
 	loaded []Entry // what llama-server actually has; index = adapter id
 	reload sync.Mutex
@@ -171,7 +177,35 @@ func (m *Manager) Remove(ctx context.Context, name string) error {
 	return m.apply(ctx, next)
 }
 
-// Restore starts llama-server with the stored set; call once at startup.
+// checkCortex enforces the Cortex binding on the load path. Both the stored
+// entry and the Cortex recorded in the adapter file itself (knirv.cortex_id) must
+// equal ExpectedCortexID exactly; an empty id on either side is a refusal.
+func (m *Manager) checkCortex(e Entry) error {
+	if m.ExpectedCortexID == "" {
+		if m.RequireCortex {
+			return fmt.Errorf("%w: no expected Cortex is configured", ErrCortexMismatch)
+		}
+		return nil
+	}
+	if e.CortexID == "" {
+		return fmt.Errorf("%w: stored entry records no cortex id; this registry serves Cortex %s", ErrCortexMismatch, m.ExpectedCortexID)
+	}
+	if e.CortexID != m.ExpectedCortexID {
+		return fmt.Errorf("%w: stored entry is bound to Cortex %s, not %s", ErrCortexMismatch, e.CortexID, m.ExpectedCortexID)
+	}
+	info, err := ReadInfo(e.Path)
+	if err != nil {
+		return fmt.Errorf("%w: cannot read adapter metadata: %v", ErrCortexMismatch, err)
+	}
+	if info.CortexID != m.ExpectedCortexID {
+		return fmt.Errorf("%w: adapter file records Cortex %q, not %s", ErrCortexMismatch, info.CortexID, m.ExpectedCortexID)
+	}
+	return nil
+}
+
+// Restore starts llama-server with the stored set; call once at startup. An
+// adapter that fails the Cortex check is skipped (never loaded), like a missing
+// file, so the base model still serves.
 func (m *Manager) Restore(ctx context.Context) error {
 	if m.restart == nil {
 		return nil
@@ -180,6 +214,10 @@ func (m *Manager) Restore(ctx context.Context) error {
 	for _, e := range m.store.List() {
 		if _, err := os.Stat(e.Path); err != nil {
 			log.Printf("[KNIRVLLAMA] adapter %q is registered but %s is gone; not loading it", e.Name, e.Path)
+			continue
+		}
+		if err := m.checkCortex(e); err != nil {
+			log.Printf("[KNIRVLLAMA] adapter %q refused at restore: %v", e.Name, err)
 			continue
 		}
 		set = append(set, e)

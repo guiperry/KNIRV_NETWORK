@@ -9,6 +9,19 @@ import (
 	"time"
 )
 
+// starterAllowanceWholeNRN is the developer starter allowance in whole NRN (P-14).
+const starterAllowanceWholeNRN = 5
+
+// nrnDecimals is the NRN token's decimals. It MUST equal token.NRN.Decimals() (nrn.go
+// sets 18); starter_scale_test.go pins that, so a change on either side fails a test.
+const nrnDecimals = 18
+
+// nrnBaseUnits converts whole NRN to base units: whole x 10^nrnDecimals.
+func nrnBaseUnits(whole int64) *big.Int {
+	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(nrnDecimals), nil)
+	return new(big.Int).Mul(big.NewInt(whole), scale)
+}
+
 // isProductionNetworkMode mirrors KNIRVGATEWAY's mode resolution: an explicit
 // KNIRV_NETWORK_MODE wins; otherwise the legacy KNIRV_TESTNET=true|1|yes
 // selects testnet; and an unset mode selects production. The Oracle's ChainID
@@ -27,8 +40,10 @@ func isProductionNetworkMode() bool {
 // Falls back to defaults if variables are not set
 func LoadConfigFromEnv() (*OracleConfig, error) {
 	config := DefaultOracleConfig()
-	// Q458 opt b: default 5000000 base units (the fee table scale; unless the env overrides it).
-	config.StarterAllowanceBaseUnits = big.NewInt(5000000)
+	// P-14: developers get 5 NRN. The default is 5 x 10^decimals base units, computed
+	// from the token's decimals (Q505: nrn.go's 18 decimals are the scale every
+	// settlement path uses), unless the env overrides it.
+	config.StarterAllowanceBaseUnits = nrnBaseUnits(starterAllowanceWholeNRN)
 	if isProductionNetworkMode() {
 		config.NetworkID = "knirv-mainnet"
 	}
@@ -238,6 +253,27 @@ func LoadConfigFromEnv() (*OracleConfig, error) {
 			return nil, fmt.Errorf("invalid ORACLE_STARTER_ALLOWANCE_BASE_UNITS: want a positive integer in base units")
 		}
 		config.StarterAllowanceBaseUnits = amount
+	}
+	if v := os.Getenv("ORACLE_MIN_STAKE_NRN"); v != "" {
+		whole, err := strconv.ParseUint(v, 10, 64)
+		if err != nil || whole == 0 {
+			return nil, fmt.Errorf("invalid ORACLE_MIN_STAKE_NRN: want a positive whole number of NRN")
+		}
+		config.MinStakeNRN = whole
+	}
+	if v := os.Getenv("ORACLE_MIN_VALIDATOR_STAKE_NRN"); v != "" {
+		whole, err := strconv.ParseUint(v, 10, 64)
+		if err != nil || whole == 0 {
+			return nil, fmt.Errorf("invalid ORACLE_MIN_VALIDATOR_STAKE_NRN: want a positive whole number of NRN")
+		}
+		config.MinValidatorStakeNRN = whole
+	}
+	if v := os.Getenv("ORACLE_PROPOSAL_DEPOSIT_NRN"); v != "" {
+		whole, err := strconv.ParseUint(v, 10, 64)
+		if err != nil || whole == 0 {
+			return nil, fmt.Errorf("invalid ORACLE_PROPOSAL_DEPOSIT_NRN: want a positive whole number of NRN")
+		}
+		config.ProposalDepositNRN = whole
 	}
 	if v := os.Getenv("ORACLE_PAYMENT_USD_PER_TOKEN"); v != "" {
 		f, err := strconv.ParseFloat(v, 64)

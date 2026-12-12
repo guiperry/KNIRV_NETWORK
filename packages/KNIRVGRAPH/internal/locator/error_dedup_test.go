@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"KNIRVGRAPH/internal/storage"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/storage"
 )
 
 // dedupKV is an in-memory ErrorNodeKV. Like the real stores, a missing key

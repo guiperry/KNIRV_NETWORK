@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 
-	"KNIRVGRAPH/internal/locator"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/locator"
 
 	"go.uber.org/zap"
 )
@@ -31,6 +31,9 @@ type dveErrorSubmitResponse struct {
 	OriginatorDVEID  string             `json:"originator_dve_id"`
 	FailureCount     uint64             `json:"failure_count"`
 	CountIncremented bool               `json:"count_incremented"`
+	// DistinctDVECount is how many distinct DVEs have a sighting on the node,
+	// including this one (E1b). It is in the reply to the submitter only.
+	DistinctDVECount uint64 `json:"distinct_dve_count"`
 }
 
 // submitDVEError serves POST /graph/errors/dve. It is internal-only and is
@@ -95,5 +98,6 @@ func (rpc *RPCServer) submitDVEError(w http.ResponseWriter, r *http.Request) {
 		OriginatorDVEID:  res.OriginatorDVEID,
 		FailureCount:     res.Node.FailureCount,
 		CountIncremented: res.CountIncremented,
+		DistinctDVECount: res.DistinctDVECount,
 	})
 }

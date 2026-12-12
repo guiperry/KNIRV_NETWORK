@@ -1,13 +1,13 @@
 package query
 
 import (
-	"KNIRVGRAPH/internal/embeddings"
-	"KNIRVGRAPH/internal/indexing"
-	"KNIRVGRAPH/internal/retrieval"
-	"KNIRVGRAPH/internal/synthesis"
-	"KNIRVGRAPH/internal/types"
 	"context"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/embeddings"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/indexing"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/retrieval"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/synthesis"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"time"
 
 	"go.uber.org/zap"

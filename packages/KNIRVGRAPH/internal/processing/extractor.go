@@ -1,12 +1,12 @@
 package processing
 
 import (
-	"KNIRVGRAPH/internal/types"
 	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/types"
 	"net/http"
 	"regexp"
 	"strings"

@@ -1,10 +1,36 @@
 package ledger
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/big"
 )
+
+// decodeUseNumber decodes one JSON value from payload into v with
+// json.Decoder.UseNumber, so every number that lands in an `any` field becomes a
+// json.Number holding the original digits (no float64 rounding above 2^53, no
+// "1e+21" form from 1e21 up), and then requires the payload to end there: data
+// after the value is an error, exactly as json.Unmarshal reported it. A token
+// that is not a valid JSON number (12a, 1.2.3, 0x10, --1, NaN) is a syntax error;
+// 1e999999 is a valid JSON number and is kept as text (it is never parsed here).
+//
+// T-183: KindProposalUpsert, KindVoteCast, KindParamsSet and (U2a)
+// KindValidatorUpsert (its any-typed Metadata) decode through it, so a big.Int
+// amount (1e21 and up, or above 2^53) inside their any-typed payload is stored
+// with its digits instead of the float64 form ("1e+21", rounded digits).
+func decodeUseNumber(payload []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.UseNumber()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("unexpected data after the JSON value")
+	}
+	return nil
+}
 
 // Apply is the one deterministic state-transition function. The live path and
 // replay both call it, so a bug can never make a restart produce different
@@ -13,6 +39,7 @@ import (
 // It has no wall clock, no randomness and no map-iteration dependence: adding a
 // record can only touch the keys named in its payload.
 func Apply(s *State, r Record) error {
+	ensureOptionalMaps(s)
 	switch r.Kind {
 	case KindGenesis:
 		var g Genesis
@@ -82,7 +109,7 @@ func Apply(s *State, r Record) error {
 
 	case KindValidatorUpsert:
 		var v ValidatorUpsert
-		if err := json.Unmarshal(r.Payload, &v); err != nil {
+		if err := decodeUseNumber(r.Payload, &v); err != nil {
 			return fmt.Errorf("validator_upsert: %w", err)
 		}
 		meta, err := json.Marshal(v.Metadata)
@@ -102,7 +129,7 @@ func Apply(s *State, r Record) error {
 
 	case KindProposalUpsert:
 		var p ProposalUpsert
-		if err := json.Unmarshal(r.Payload, &p); err != nil {
+		if err := decodeUseNumber(r.Payload, &p); err != nil {
 			return fmt.Errorf("proposal_upsert: %w", err)
 		}
 		raw, err := json.Marshal(p.Proposal)
@@ -113,7 +140,7 @@ func Apply(s *State, r Record) error {
 
 	case KindVoteCast:
 		var v VoteCast
-		if err := json.Unmarshal(r.Payload, &v); err != nil {
+		if err := decodeUseNumber(r.Payload, &v); err != nil {
 			return fmt.Errorf("vote_cast: %w", err)
 		}
 		raw, err := json.Marshal(v.Vote)
@@ -127,7 +154,7 @@ func Apply(s *State, r Record) error {
 
 	case KindParamsSet:
 		var p ParamsSet
-		if err := json.Unmarshal(r.Payload, &p); err != nil {
+		if err := decodeUseNumber(r.Payload, &p); err != nil {
 			return fmt.Errorf("params_set: %w", err)
 		}
 		raw, err := json.Marshal(p.Params)
@@ -138,8 +165,18 @@ func Apply(s *State, r Record) error {
 
 	case KindGovernanceState:
 		var g GovernanceState
-		if err := json.Unmarshal(r.Payload, &g); err != nil {
+		// UseNumber: the snapshot carries big.Int amounts as JSON numbers. Decoding
+		// them into the any fields as float64 would round anything above 2^53 and
+		// print 1e21 and up as "1e+21", which big.Int cannot read back (a restart
+		// then fails to hydrate governance). json.Number keeps the digits verbatim.
+		dec := json.NewDecoder(bytes.NewReader(r.Payload))
+		dec.UseNumber()
+		if err := dec.Decode(&g); err != nil {
 			return fmt.Errorf("governance_state: %w", err)
+		}
+		// json.Unmarshal rejected trailing data after the value; keep that.
+		if _, err := dec.Token(); err != io.EOF {
+			return fmt.Errorf("governance_state: unexpected data after the JSON value")
 		}
 		raw, err := json.Marshal(g)
 		if err != nil {
@@ -243,6 +280,12 @@ func Apply(s *State, r Record) error {
 			sh.Captures = map[string]string{}
 		}
 		sh.Captures[c.CallID] = c.Cost
+		if c.ReceiptID != "" {
+			if sh.Receipts == nil {
+				sh.Receipts = map[string]string{}
+			}
+			sh.Receipts[c.ReceiptID] = c.CallID
+		}
 		if sh.Spent == sh.Cap {
 			sh.Status = SpendStatusCapturedFull
 		} else {
@@ -349,4 +392,20 @@ func zeroIfEmpty(v string) string {
 		return "0"
 	}
 	return v
+}
+
+// ensureOptionalMaps gives the omitempty maps (Bonds, SpendHolds, Starters) an
+// empty value when a decoded state left them nil, so the first record that
+// writes one never panics. The state root is unchanged: omitempty encodes a nil
+// map and an empty map the same way (both are left out).
+func ensureOptionalMaps(s *State) {
+	if s.Bonds == nil {
+		s.Bonds = map[string]BondState{}
+	}
+	if s.SpendHolds == nil {
+		s.SpendHolds = map[string]SpendState{}
+	}
+	if s.Starters == nil {
+		s.Starters = map[string]StarterState{}
+	}
 }

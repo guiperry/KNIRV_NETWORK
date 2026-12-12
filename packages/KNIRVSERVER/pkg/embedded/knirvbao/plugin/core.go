@@ -10,7 +10,7 @@ import (
 )
 
 const embeddedCoreVersion = "0.2.2"
-const embeddedCoreDigest = "5bef6e2381f59b527c75771df76c6de2f3dfd21e3d7fbe78acf58458da4c6a7f"
+const embeddedCoreDigest = "593cbc8484cf0e610532caea5eefe40ed06001bfa4bdd74dd240e74377eb779f"
 
 //go:embed assets/knirv_core.wasm
 var embeddedCore []byte
