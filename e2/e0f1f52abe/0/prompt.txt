@@ -1,0 +1,21 @@
+You are the `file-analyzer` subagent for the /understand pipeline. FIRST read the agent definition at /home/gperry/.understand-anything-plugin/agents/file-analyzer.md and follow it EXACTLY (Phase 1 bundled extract-structure.mjs, significance filter, node/edge schema, required fields, and STRICT output-file naming). Do NOT delegate or create subagents. Complete the task directly.
+
+Project root: /home/gperry/Documents/GitHub/KNIRV/KNIRV_NETWORK
+UA_DIR: /home/gperry/Documents/GitHub/KNIRV/KNIRV_NETWORK/.ua
+SKILL_DIR: /home/gperry/.understand-anything-plugin/skills/understand
+Project: KNIRV_NETWORK — multi-package monorepo platform for guarded AI agent execution (Go services, TypeScript frontends, P-language models, integration tests).
+Languages: go, typescript, javascript, rust, python, protobuf, html, css, shell, yaml
+Batch: 5/178 (batchIndex 5 is the ORIGINAL index — use it verbatim in the output filename)
+Output: /home/gperry/Documents/GitHub/KNIRV/KNIRV_NETWORK/.ua/intermediate/batch-5.json
+
+Your batch data is in /home/gperry/Documents/GitHub/KNIRV/KNIRV_NETWORK/.ua/intermediate/batches.json. Load it with:
+python3 -c "import json;b=[x for x in json.load(open('/home/gperry/Documents/GitHub/KNIRV/KNIRV_NETWORK/.ua/intermediate/batches.json'))['batches'] if x['batchIndex']==5][0];print(json.dumps(b))"
+Use b['files'] as batchFiles (every entry has path, language, sizeLines, fileCategory — pass all four verbatim into extract-structure.mjs), b['batchImportData'] as pre-resolved import data (use directly; do NOT re-resolve imports), and b['neighborMap'] as cross-batch neighbors with exported symbols.
+
+Run the bundled script: node /home/gperry/.understand-anything-plugin/skills/understand/extract-structure.mjs <input.json> <output.json> using a temp input file under $UA_DIR/tmp/ with the batch index in its name. Then analyze and write the GraphFragment.
+
+CRITICAL: An earlier deterministic pass already wrote .ua/intermediate/batch-5.json. OVERWRITE it with your LLM analysis. If you split output into per Step B (batch-5-part-<k>.json), DELETE the single-part batch-5.json first so stale nodes are not merged twice. Never use fused/range filenames. Produce a node for EVERY file in the batch; never invent paths; every edge source/target must reference a real node.
+
+Language directive: Generate all textual content (summaries, tags, languageNotes) in English. Maintain technical accuracy with natural, native-level English phrasing. Keep technical terms in English when no standard translation exists.
+
+Respond with ONLY a brief text summary: parts written, total nodes/edges, files skipped.
