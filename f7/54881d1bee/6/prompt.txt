@@ -1,0 +1,5 @@
+scope to a subdirectory (e.g. /understand packages/KNIRVSERVER) for a much faster run.
+
+---
+
+Please scope to a subdirectory (e.g. /understand packages/KNIRVSERVER) for a much faster run.
