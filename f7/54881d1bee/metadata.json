@@ -1,0 +1,33 @@
+{
+  "cli_version": "0.5.5",
+  "checkpoint_id": "f754881d1bee",
+  "strategy": "manual-commit",
+  "branch": "main",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "packages/KNIRVGATEWAY/internal/tunnel/gate_config_test.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay_admit.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay_admit_test.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay_m0relay_test.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay_race_test.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/resource_ticket.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/tunnel.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/types.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/f7/54881d1bee/0/metadata.json",
+      "transcript": "/f7/54881d1bee/0/full.jsonl",
+      "content_hash": "/f7/54881d1bee/0/content_hash.txt",
+      "prompt": "/f7/54881d1bee/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 65115,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1367552,
+    "output_tokens": 14765,
+    "api_call_count": 18
+  }
+}
