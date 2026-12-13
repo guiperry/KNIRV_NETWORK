@@ -1,0 +1,58 @@
+{
+  "cli_version": "0.5.5",
+  "checkpoint_id": "f754881d1bee",
+  "session_id": "ses_d96def85fffeYcnlgoKmgcAOl7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-13T00:28:49.575700398Z",
+  "branch": "main",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "packages/KNIRVGATEWAY/internal/tunnel/gate_config_test.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay_admit.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay_admit_test.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay_m0relay_test.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay_race_test.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/resource_ticket.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/tunnel.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/types.go"
+  ],
+  "agent": "OpenCode",
+  "model": "",
+  "turn_id": "d5f5aec2b4d0",
+  "token_usage": {
+    "input_tokens": 94783,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3218304,
+    "output_tokens": 23330,
+    "api_call_count": 35
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-13T00:28:49.512217128Z",
+    "agent_lines": 0,
+    "agent_removed": 0,
+    "human_added": 0,
+    "human_modified": 356,
+    "human_removed": 114,
+    "total_committed": 0,
+    "total_lines_changed": 470,
+    "agent_percentage": 0,
+    "metric_version": 2
+  },
+  "prompt_attributions": [
+    {
+      "checkpoint_number": 1,
+      "user_lines_added": 159,
+      "user_lines_removed": 0,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".claude/settings.local.json": 96,
+        "packages/KNIRVARENA/.claude/settings.local.json": 16,
+        "packages/KNIRVCHAIN/.claude/settings.local.json": 15,
+        "packages/KNIRVGATEWAY/.claude/settings.local.json": 23,
+        "packages/KNIRVGRAPH/.claude/settings.local.json": 9
+      }
+    }
+  ]
+}
