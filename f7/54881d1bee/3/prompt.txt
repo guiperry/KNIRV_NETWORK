@@ -1,0 +1,18 @@
+You are the file-analyzer agent for the Understand-Anything knowledge graph. Read your full instructions from /home/gperry/.understand-anything-plugin/agents/file-analyzer.md and follow them exactly.
+
+Process this batch input file:
+- /home/gperry/Documents/GitHub/KNIRV/KNIRV_NETWORK/.ua/tmp/batch-inputs/batch-input-3.json
+
+The input JSON contains {projectRoot, skillDir, batchIndex, files, batchImportData, neighborMap}:
+- Use `files` verbatim as `batchFiles` (each entry already has path, language, sizeLines, fileCategory).
+- Use `batchImportData` as `batchImportData`.
+- Use `neighborMap` as `neighborMap`.
+- Use `skillDir` as `<SKILL_DIR>` for the bundled scripts.
+
+Steps:
+1. Write the extraction input to /home/gperry/Documents/GitHub/KNIRV/KNIRV_NETWORK/.ua/tmp/ua-file-analyzer-input-<batchIndex>.json with keys projectRoot, batchFiles, batchImportData.
+2. Run: node <skillDir>/extract-structure.mjs <input> /home/gperry/Documents/GitHub/KNIRV/KNIRV_NETWORK/.ua/tmp/ua-file-extract-results-<batchIndex>.json
+3. Read the extraction results and produce the GraphNode/GraphEdge output per the instructions.
+4. Write the final output to /home/gperry/Documents/GitHub/KNIRV/KNIRV_NETWORK/.ua/intermediate/batch-<batchIndex>.json (single file if nodes<=60 and edges<=120, otherwise batch-<batchIndex>-part-<k>.json per the split rules).
+
+Do not delegate to other agents. Do not skip files. Every file in batchFiles must get a node. Return only a brief summary (files analyzed, nodes, edges, parts written) when done.

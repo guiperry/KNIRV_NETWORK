@@ -33,13 +33,19 @@
       "transcript": "/f7/54881d1bee/2/full.jsonl",
       "content_hash": "/f7/54881d1bee/2/content_hash.txt",
       "prompt": "/f7/54881d1bee/2/prompt.txt"
+    },
+    {
+      "metadata": "/f7/54881d1bee/3/metadata.json",
+      "transcript": "/f7/54881d1bee/3/full.jsonl",
+      "content_hash": "/f7/54881d1bee/3/content_hash.txt",
+      "prompt": "/f7/54881d1bee/3/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 131945,
+    "input_tokens": 195691,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 4886144,
-    "output_tokens": 46975,
-    "api_call_count": 63
+    "cache_read_tokens": 8401280,
+    "output_tokens": 65391,
+    "api_call_count": 104
   }
 }
