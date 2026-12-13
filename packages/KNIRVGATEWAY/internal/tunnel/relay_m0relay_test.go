@@ -3,76 +3,34 @@ package tunnel
 import (
 	"bufio"
 	"bytes"
-	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
-// ---- shared M0 helpers (also used by the overlayed relay_race_test.go) ----
+// Public relay admission after T-232 W3 (owner OQ-37): the legacy ed25519 gateway
+// challenge ticket is removed; the signed resource ticket (relay_admit.go) is the
+// only admission, and with no gate installed every relay is refused. The relay
+// harness helpers below are shared with relay_admit_test.go and
+// relay_race_test.go.
 
-func newTestVerifier(rootPub, bootPub ed25519.PublicKey) StaticKeyVerifier {
-	return StaticKeyVerifier{Keys: []ed25519.PublicKey{rootPub, bootPub}, MaxAge: 5 * time.Minute}
-}
-
-func setupTunnelManagerWithVerifier(t *testing.T) (*TunnelManager, ed25519.PrivateKey, ed25519.PrivateKey) {
+// newTestTunnelManager returns a manager with no gate installed (the relay refuses
+// everything until a test installs one with raNewGate).
+func newTestTunnelManager(t *testing.T) *TunnelManager {
 	t.Helper()
-	rootPub, rootPriv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("root key: %v", err)
-	}
-	bootPub, bootPriv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("boot key: %v", err)
-	}
-	tm := NewTunnelManager(zap.NewNop())
-	tm.SetTicketVerifier(newTestVerifier(rootPub, bootPub))
-	return tm, rootPriv, bootPriv
-}
-
-// relayLineWithTicket builds the first line an external client sends to the
-// public relay port: a RelayMessage carrying a valid, root-or-bootnode signed
-// single-use gateway challenge ticket for target.
-func relayLineWithTicket(t *testing.T, target string, priv ed25519.PrivateKey) []byte {
-	t.Helper()
-	tk := GatewayChallengeTicket{
-		Nonce:        fmt.Sprintf("n-%s-%d", target, time.Now().UnixNano()),
-		TargetPeerID: target,
-		Issuer:       "root",
-		IssuedAt:     time.Now().Unix(),
-		ExpiresAt:    time.Now().Add(2 * time.Minute).Unix(),
-	}
-	tk.Sign(priv)
-	b, err := json.Marshal(RelayMessage{TargetPeerID: target, GatewayChallengeTicket: tk})
-	if err != nil {
-		t.Fatalf("marshal relay message: %v", err)
-	}
-	return append(b, '\n')
-}
-
-func relayLineWithTicketCustom(t *testing.T, target string, priv ed25519.PrivateKey, mutate func(*GatewayChallengeTicket)) []byte {
-	t.Helper()
-	tk := GatewayChallengeTicket{
-		Nonce:        fmt.Sprintf("n-%s-%d", target, time.Now().UnixNano()),
-		TargetPeerID: target,
-		Issuer:       "root",
-		IssuedAt:     time.Now().Unix(),
-		ExpiresAt:    time.Now().Add(2 * time.Minute).Unix(),
-	}
-	if mutate != nil {
-		mutate(&tk)
-	}
-	tk.Sign(priv)
-	b, err := json.Marshal(RelayMessage{TargetPeerID: target, GatewayChallengeTicket: tk})
-	if err != nil {
-		t.Fatalf("marshal relay message: %v", err)
-	}
-	return append(b, '\n')
+	return NewTunnelManager(zap.NewNop())
 }
 
 func startPublicRelay(t *testing.T, tm *TunnelManager) string {
@@ -192,208 +150,308 @@ func readLine(t *testing.T, conn net.Conn) string {
 	return line
 }
 
-// ---- Q382/Q384 positive: valid root-signed ticket relays end-to-end ----
+// ---- admission: positive controls ----
 
-func TestRelayM0_ValidRootTicketRelays(t *testing.T) {
-	tm, rootPriv, _ := setupTunnelManagerWithVerifier(t)
-	const devID = "dev-m0-root"
-	relayAddr := newRelayHarness(t, tm, devID)
-
-	ext, err := net.Dial("tcp", relayAddr)
+// A ticket signed by the trusted root relays end to end, byte for byte.
+func TestRelayAdmitsValidRootTicket(t *testing.T) {
+	tm := newTestTunnelManager(t)
+	g := raNewGate(t, tm)
+	const devID = "dev-w3-root"
+	addr := newRelayHarness(t, tm, devID)
+	ext, err := net.Dial("tcp", addr)
 	if err != nil {
-		t.Fatalf("external dial: %v", err)
+		t.Fatal(err)
 	}
 	defer ext.Close()
-
 	payload := bytes.Repeat([]byte("abcdefgh"), 512) // 4KB
-	line := relayLineWithTicket(t, devID, rootPriv)
-	if _, err := ext.Write(append(line, payload...)); err != nil {
-		t.Fatalf("external write: %v", err)
+	if _, err := ext.Write(append(raLine(t, devID, raValid(t, "tkt-w3-root")), payload...)); err != nil {
+		t.Fatal(err)
 	}
-	got := readN(t, ext, len(payload))
-	if !bytes.Equal(got, payload) {
+	if got := readN(t, ext, len(payload)); !bytes.Equal(got, payload) {
 		t.Fatalf("relayed payload corrupted: got %d bytes, want %d", len(got), len(payload))
+	}
+	if u := raUsed(g, "tkt-w3-root"); u.uses != 1 {
+		t.Fatalf("uses = %d, want 1", u.uses)
 	}
 }
 
-// Q384: a ticket signed by a promoted bootnode key (not the root) is also accepted.
-func TestRelayM0_ValidBootnodeTicketRelays(t *testing.T) {
-	tm, _, bootPriv := setupTunnelManagerWithVerifier(t)
-	const devID = "dev-m0-boot"
-	relayAddr := newRelayHarness(t, tm, devID)
-
-	ext, err := net.Dial("tcp", relayAddr)
+// The gate keeps a LIST of trusted roots (root + promoted bootnodes, Q384): a
+// ticket signed by the second trusted key relays too.
+func TestRelayAdmitsSecondTrustedRootKey(t *testing.T) {
+	tm := newTestTunnelManager(t)
+	second := rgtKey(0x46)
+	g, err := NewResourceTicketGate(rgtChain, [][]byte{rgtRootPub(t, raRootPriv()), rgtRootPub(t, second)}, 0)
 	if err != nil {
-		t.Fatalf("external dial: %v", err)
+		t.Fatal(err)
+	}
+	if err := tm.SetResourceTicketGate(g, raAdm); err != nil {
+		t.Fatal(err)
+	}
+	const devID = "dev-w3-second"
+	addr := newRelayHarness(t, tm, devID)
+	ext, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer ext.Close()
-
+	auth := &RelayResourceAuth{Ticket: rgtRecordFor(t, second, time.Now(), "tkt-w3-second", rgtConn), ConnectionID: rgtConn}
 	payload := bytes.Repeat([]byte("01234567"), 512)
-	line := relayLineWithTicketCustom(t, devID, bootPriv, func(tk *GatewayChallengeTicket) {
-		tk.Issuer = "bootnode"
-	})
-	if _, err := ext.Write(append(line, payload...)); err != nil {
-		t.Fatalf("external write: %v", err)
+	if _, err := ext.Write(append(raLine(t, devID, auth), payload...)); err != nil {
+		t.Fatal(err)
 	}
-	got := readN(t, ext, len(payload))
-	if !bytes.Equal(got, payload) {
-		t.Fatalf("relayed payload corrupted: got %d bytes, want %d", len(got), len(payload))
+	if got := readN(t, ext, len(payload)); !bytes.Equal(got, payload) {
+		t.Fatal("a ticket by the second trusted root must relay")
 	}
 }
 
-// Q382 fail-closed: the legacy bare-peer-ID line ("Qm...") is rejected.
-func TestRelayM0_BarePeerIDRejected(t *testing.T) {
-	tm, _, _ := setupTunnelManagerWithVerifier(t)
-	relayAddr := startPublicRelay(t, tm)
+// ---- admission: refusals ----
 
+// The legacy bare-peer-ID line ("Qm...") stays refused (Q382), gate or no gate.
+func TestRelayM0_BarePeerIDRejected(t *testing.T) {
+	tm := newTestTunnelManager(t)
+	raNewGate(t, tm)
+	relayAddr := startPublicRelay(t, tm)
 	ext, err := net.Dial("tcp", relayAddr)
 	if err != nil {
 		t.Fatalf("external dial: %v", err)
 	}
 	defer ext.Close()
-
 	if _, err := ext.Write([]byte("QmYwAPJzv5CZsnA625s3Xf2nemtYg1Fe9YDg7xgJXN2Zx\n")); err != nil {
 		t.Fatalf("write: %v", err)
 	}
 	line := readLine(t, ext)
-	if !bytes.HasPrefix([]byte(line), []byte("ERROR")) {
+	if !strings.HasPrefix(line, "ERROR: Invalid initial message") {
 		t.Fatalf("bare peer ID not rejected, got: %q", line)
 	}
 }
 
-// Q382 fail-closed: a JSON RelayMessage with NO ticket is rejected.
-func TestRelayM0_MissingTicketRejected(t *testing.T) {
-	tm, _, _ := setupTunnelManagerWithVerifier(t)
-	relayAddr := startPublicRelay(t, tm)
+// A ticket signed by a key the gate does not trust is refused, never relayed, and
+// records nothing. Kills a relay that skips the gate when one is installed.
+func TestRelayRefusesForeignSignedTicket(t *testing.T) {
+	tm := newTestTunnelManager(t)
+	g := raNewGate(t, tm)
+	addr := newRelayHarness(t, tm, raTarget) // a registered, echoing dev
+	auth := &RelayResourceAuth{Ticket: rgtRecordFor(t, rgtKey(0x57), time.Now(), "tkt-w3-foreign", rgtConn), ConnectionID: rgtConn}
+	got := raSendStrict(t, addr, raLine(t, raTarget, auth), raPayload)
+	raWantRefusedNotRelayed(t, tm, g, "foreign-signed ticket admitted", got)
+}
 
-	ext, err := net.Dial("tcp", relayAddr)
-	if err != nil {
-		t.Fatalf("external dial: %v", err)
-	}
-	defer ext.Close()
-
-	msg, _ := json.Marshal(RelayMessage{TargetPeerID: "dev-x"})
-	if _, err := ext.Write(append(msg, '\n')); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	line := readLine(t, ext)
-	if !bytes.HasPrefix([]byte(line), []byte("ERROR")) {
-		t.Fatalf("missing ticket not rejected, got: %q", line)
+// No gate installed (no root key known on this node): every relay is refused with
+// the one unavailable line, a validly signed ticket included, and nothing reaches
+// Relay. The refusal is final: no second line follows it.
+func TestRelayNoGateRefusesUnavailable(t *testing.T) {
+	for name, line := range map[string][]byte{
+		"valid resource ticket": raLine(t, raTarget, raValid(t, "tkt-w3-nogate")),
+		"no resource ticket":    raLine(t, raTarget, nil),
+	} {
+		tm := newTestTunnelManager(t)
+		addr := newRelayHarness(t, tm, raTarget)
+		got := raSendStrict(t, addr, line, raPayload)
+		if got != raUnavailable+"\n" {
+			t.Fatalf("%s: no gate: client read %q, want exactly the unavailable line", name, got)
+		}
+		tm.pendingRelaysMu.Lock()
+		p := len(tm.pendingRelays)
+		tm.pendingRelaysMu.Unlock()
+		if p != 0 {
+			t.Fatalf("%s: no gate: Relay was reached (%d pending)", name, p)
+		}
 	}
 }
 
-// Q384: a ticket whose signature does not verify (signed by an untrusted key)
-// is rejected.
-func TestRelayM0_InvalidSignatureRejected(t *testing.T) {
-	tm, _, _ := setupTunnelManagerWithVerifier(t)
-	relayAddr := startPublicRelay(t, tm)
-
-	_, badPriv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("bad key: %v", err)
+// AdmitRelayResource itself fails closed with no gate (defence in depth: a caller
+// that forgot the relay.go check still cannot admit).
+func TestAdmitRelayResourceNoGateFailsClosed(t *testing.T) {
+	tm := newTestTunnelManager(t)
+	now := time.Now()
+	msg := &RelayMessage{TargetPeerID: raTarget, ResourceAuth: raValid(t, "tkt-w3-admit")}
+	if err := tm.AdmitRelayResource(msg, now); !errors.Is(err, ErrRelayGateMissing) {
+		t.Fatalf("no gate: got %v, want ErrRelayGateMissing", err)
 	}
-
-	ext, err := net.Dial("tcp", relayAddr)
-	if err != nil {
-		t.Fatalf("external dial: %v", err)
+	if err := tm.AdmitRelayResource(nil, now); !errors.Is(err, ErrRelayGateMissing) {
+		t.Fatalf("no gate, nil message: got %v, want ErrRelayGateMissing", err)
 	}
-	defer ext.Close()
-
-	// Signed by a key that is NOT in the trusted set (root/bootnode).
-	line := relayLineWithTicketCustom(t, "dev-x", badPriv, nil)
-	if _, err := ext.Write(line); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	got := readLine(t, ext)
-	if !bytes.HasPrefix([]byte(got), []byte("ERROR")) {
-		t.Fatalf("invalid signature not rejected, got: %q", got)
+	if c := resourceRefusalClass(ErrRelayGateMissing); c != "no_gate" {
+		t.Fatalf("class = %q, want no_gate", c)
 	}
 }
 
-// Q382 single-use: a ticket nonce cannot be replayed. The first connection
-// relays successfully (a dev is present), proving the ticket is consumed; a
-// second connection presenting the SAME ticket is rejected.
-func TestRelayM0_ReusedTicketRejected(t *testing.T) {
-	tm, rootPriv, _ := setupTunnelManagerWithVerifier(t)
-	const devID = "dev-m0-replay"
-	relayAddr := newRelayHarness(t, tm, devID)
+// ---- the removed legacy field ----
 
-	mk := func() []byte {
-		return relayLineWithTicketCustom(t, devID, rootPriv, func(tk *GatewayChallengeTicket) {
-			tk.Nonce = "replay-fixed-nonce"
-		})
+const (
+	legacySentinelNonce = "LEGACY-SENTINEL-NONCE-7f3a"
+	legacySentinelSig   = "LEGACY-SENTINEL-SIG-91c2"
+)
+
+// legacyLine builds a first line that still carries the removed
+// "gatewayChallengeTicket" object (the old wire shape, sentinel values), plus an
+// optional resource auth.
+func legacyLine(t *testing.T, target string, auth *RelayResourceAuth) []byte {
+	t.Helper()
+	msg := struct {
+		TargetPeerID string             `json:"targetPeerId"`
+		Legacy       map[string]any     `json:"gatewayChallengeTicket"`
+		ResourceAuth *RelayResourceAuth `json:"resourceAuth,omitempty"`
+	}{
+		TargetPeerID: target,
+		Legacy: map[string]any{
+			"nonce": legacySentinelNonce, "targetPeerId": target, "issuer": "root",
+			"issuedAt": time.Now().Unix(), "expiresAt": time.Now().Add(2 * time.Minute).Unix(),
+			"signature": base64.StdEncoding.EncodeToString([]byte(legacySentinelSig)),
+		},
+		ResourceAuth: auth,
 	}
-
-	// First use: relay should succeed (dev echoes the payload back).
-	ext1, err := net.Dial("tcp", relayAddr)
+	b, err := json.Marshal(msg)
 	if err != nil {
-		t.Fatalf("external dial1: %v", err)
+		t.Fatal(err)
 	}
-	defer ext1.Close()
-	payload := bytes.Repeat([]byte("z"), 1024)
-	if _, err := ext1.Write(append(mk(), payload...)); err != nil {
-		t.Fatalf("write1: %v", err)
-	}
-	got1 := readN(t, ext1, len(payload))
-	if !bytes.Equal(got1, payload) {
-		t.Fatalf("first relay corrupted: got %d bytes, want %d", len(got1), len(payload))
+	return append(b, '\n')
+}
+
+// The legacy field is ignored as an unknown field and confers nothing: alone it is
+// refused (gate: resource ticket refused; no gate: unavailable), and next to a
+// valid resource ticket it changes nothing (the relay is admitted on the resource
+// ticket alone).
+func TestLegacyTicketFieldConfersNothing(t *testing.T) {
+	// Gate installed, legacy field only.
+	tm := newTestTunnelManager(t)
+	g := raNewGate(t, tm)
+	addr := newRelayHarness(t, tm, raTarget)
+	got := raSendStrict(t, addr, legacyLine(t, raTarget, nil), raPayload)
+	raWantRefusedNotRelayed(t, tm, g, "legacy field admitted a relay", got)
+
+	// No gate, legacy field only.
+	tm2 := newTestTunnelManager(t)
+	addr2 := newRelayHarness(t, tm2, raTarget)
+	if got := raSendStrict(t, addr2, legacyLine(t, raTarget, nil), raPayload); got != raUnavailable+"\n" {
+		t.Fatalf("legacy field with no gate: client read %q, want exactly the unavailable line", got)
 	}
 
-	// Second use: same ticket nonce -> rejected at the ticket gate.
-	ext2, err := net.Dial("tcp", relayAddr)
+	// Gate installed, legacy field next to a valid resource ticket: admitted on the
+	// resource ticket (the extra field neither helps nor hurts).
+	tm3 := newTestTunnelManager(t)
+	g3 := raNewGate(t, tm3)
+	const devID = "dev-w3-legacy-ok"
+	addr3 := newRelayHarness(t, tm3, devID)
+	ext, err := net.Dial("tcp", addr3)
 	if err != nil {
-		t.Fatalf("external dial2: %v", err)
+		t.Fatal(err)
 	}
-	defer ext2.Close()
-	if _, err := ext2.Write(mk()); err != nil {
-		t.Fatalf("write2: %v", err)
+	defer ext.Close()
+	payload := bytes.Repeat([]byte("legacy-ok-"), 64)
+	if _, err := ext.Write(append(legacyLine(t, devID, raValid(t, "tkt-w3-legacy-ok")), payload...)); err != nil {
+		t.Fatal(err)
 	}
-	got := readLine(t, ext2)
-	if !bytes.HasPrefix([]byte(got), []byte("ERROR")) {
-		t.Fatalf("reused ticket not rejected, got: %q", got)
+	if got := readN(t, ext, len(payload)); !bytes.Equal(got, payload) {
+		t.Fatal("a valid resource ticket next to a legacy field must relay")
+	}
+	if u := raUsed(g3, "tkt-w3-legacy-ok"); u.uses != 1 {
+		t.Fatalf("uses = %d, want 1", u.uses)
 	}
 }
 
-// Q384: an expired ticket is rejected.
-func TestRelayM0_ExpiredTicketRejected(t *testing.T) {
-	tm, rootPriv, _ := setupTunnelManagerWithVerifier(t)
-	relayAddr := startPublicRelay(t, tm)
-
-	ext, err := net.Dial("tcp", relayAddr)
-	if err != nil {
-		t.Fatalf("external dial: %v", err)
+// The ignored legacy field is never logged, on any refusal path (gate refused, no
+// gate). Real log capture with a negative control.
+func TestLegacyTicketFieldNotLogged(t *testing.T) {
+	secrets := []string{legacySentinelNonce, legacySentinelSig, base64.StdEncoding.EncodeToString([]byte(legacySentinelSig))}
+	run := func(install bool) []observer.LoggedEntry {
+		core, logs := observer.New(zap.DebugLevel)
+		tm := newTestTunnelManager(t)
+		if install {
+			raNewGate(t, tm)
+		}
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		prl := &PublicRelayListener{port: ln.Addr().(*net.TCPAddr).Port, server: ln, tunnelManager: tm, logger: zap.New(core), config: &Config{}}
+		go prl.acceptConnections()
+		got := raSend(t, ln.Addr().String(), legacyLine(t, raTarget, nil))
+		if !strings.HasPrefix(got, "ERROR") {
+			t.Fatalf("install=%v: got %q, want a refusal", install, got)
+		}
+		return logs.All()
 	}
-	defer ext.Close()
-
-	line := relayLineWithTicketCustom(t, "dev-x", rootPriv, func(tk *GatewayChallengeTicket) {
-		tk.ExpiresAt = time.Now().Add(-10 * time.Second).Unix()
-	})
-	if _, err := ext.Write(line); err != nil {
-		t.Fatalf("write: %v", err)
+	for _, install := range []bool{true, false} {
+		entries := run(install)
+		var sawRefusal bool
+		for _, e := range entries {
+			if strings.HasPrefix(e.Message, "Relay refused") {
+				sawRefusal = true
+			}
+		}
+		if !sawRefusal {
+			t.Fatalf("install=%v: the refusal was not logged: the scan would be vacuous", install)
+		}
+		if hit := scanLogsForSecrets(entries, secrets); hit != "" {
+			t.Fatalf("install=%v: legacy field value %q reached a log line", install, hit)
+		}
 	}
-	got := readLine(t, ext)
-	if !bytes.HasPrefix([]byte(got), []byte("ERROR")) {
-		t.Fatalf("expired ticket not rejected, got: %q", got)
+	// Negative control: the scanner finds a sentinel that IS logged.
+	ctlCore, ctlLogs := observer.New(zap.InfoLevel)
+	zap.New(ctlCore).Info("control", zap.String("line", "x "+legacySentinelNonce))
+	if scanLogsForSecrets(ctlLogs.All(), secrets) == "" {
+		t.Fatal("negative control: the scanner missed a logged sentinel")
 	}
 }
 
-// Q382 fail-closed: with no ticket verifier configured, all relays are refused.
-func TestRelayM0_NoVerifierFailClosed(t *testing.T) {
-	tm := NewTunnelManager(zap.NewNop()) // no SetTicketVerifier
-	relayAddr := startPublicRelay(t, tm)
+// ---- no legacy code remains ----
 
-	ext, err := net.Dial("tcp", relayAddr)
+var legacySymbols = regexp.MustCompile(`\b(GatewayChallengeTicket|StaticKeyVerifier|SetTicketVerifier|getTicketVerifier|TicketVerifier|VerifyAndConsumeTicket|usedTickets)\b`)
+
+// scanLegacySymbols returns "file: line" hits of the removed legacy identifiers in
+// the non-test Go files of dir. Comments count too: a doc that still names the old
+// ticket would mislead.
+func scanLegacySymbols(t *testing.T, dir string) (hits []string, scanned int) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("external dial: %v", err)
+		t.Fatalf("read %s: %v", dir, err)
 	}
-	defer ext.Close()
+	for _, e := range entries {
+		n := e.Name()
+		if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		scanned++
+		for i, l := range strings.Split(string(b), "\n") {
+			if legacySymbols.MatchString(l) {
+				hits = append(hits, filepath.Join(dir, n)+":"+strconv.Itoa(i+1)+": "+strings.TrimSpace(l))
+			}
+		}
+	}
+	return hits, scanned
+}
 
-	msg, _ := json.Marshal(RelayMessage{TargetPeerID: "dev-x"})
-	if _, err := ext.Write(append(msg, '\n')); err != nil {
-		t.Fatalf("write: %v", err)
+// No non-test Go file in this package, the server package or the gateway command
+// defines or uses a removed legacy identifier.
+func TestNoLegacyTicketSymbolsInNonTestCode(t *testing.T) {
+	total := 0
+	for _, dir := range []string{".", "../server", "../../cmd/gateway"} {
+		if _, err := os.Stat(dir); err != nil {
+			continue
+		}
+		hits, n := scanLegacySymbols(t, dir)
+		total += n
+		for _, h := range hits {
+			t.Errorf("legacy ticket symbol remains: %s", h)
+		}
 	}
-	got := readLine(t, ext)
-	if !bytes.HasPrefix([]byte(got), []byte("ERROR")) {
-		t.Fatalf("no-verifier not fail-closed, got: %q", got)
+	if total == 0 {
+		t.Fatal("no source file was scanned")
+	}
+	// Negative control: the pattern sees each removed name.
+	for _, s := range []string{"type GatewayChallengeTicket struct", "tm.SetTicketVerifier(v)", "StaticKeyVerifier{}", "usedTickets map"} {
+		if !legacySymbols.MatchString(s) {
+			t.Fatalf("negative control: pattern missed %q", s)
+		}
+	}
+	if legacySymbols.MatchString(`json:"gatewayChallengeTicket"`) {
+		t.Fatal("the lower-case wire name is not a code symbol; the pattern must be case-sensitive")
 	}
 }

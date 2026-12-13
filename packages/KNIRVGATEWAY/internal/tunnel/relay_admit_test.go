@@ -2,7 +2,6 @@ package tunnel
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,11 +25,10 @@ import (
 // anything or touches server.go.
 
 const (
-	raRefused = "ERROR: Resource ticket refused."
-	raTarget  = "dev-ra"
+	raRefused     = "ERROR: Resource ticket refused."
+	raUnavailable = "ERROR: Relay unavailable: no root key on this node."
+	raTarget      = "dev-ra"
 )
-
-var raNonce atomic.Int64
 
 // raRootPriv is the secp256k1 root key the test gate trusts (synthetic).
 func raRootPriv() []byte { return rgtKey(0x44) }
@@ -51,19 +48,11 @@ func raNewGate(t *testing.T, tm *TunnelManager) *ResourceTicketGate {
 	return g
 }
 
-// raLine builds the first line: a valid legacy gateway challenge ticket (unique nonce)
-// plus the given resource auth (nil = none).
-func raLine(t *testing.T, target string, legacyPriv ed25519.PrivateKey, auth *RelayResourceAuth) []byte {
+// raLine builds the first line: the relay message with the given resource auth
+// (nil = none). The resource ticket is the only admission (T-232 W3).
+func raLine(t *testing.T, target string, auth *RelayResourceAuth) []byte {
 	t.Helper()
-	tk := GatewayChallengeTicket{
-		Nonce:        fmt.Sprintf("ra-n-%d", raNonce.Add(1)),
-		TargetPeerID: target,
-		Issuer:       "root",
-		IssuedAt:     time.Now().Unix(),
-		ExpiresAt:    time.Now().Add(2 * time.Minute).Unix(),
-	}
-	tk.Sign(legacyPriv)
-	b, err := json.Marshal(RelayMessage{TargetPeerID: target, GatewayChallengeTicket: tk, ResourceAuth: auth})
+	b, err := json.Marshal(RelayMessage{TargetPeerID: target, ResourceAuth: auth})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,30 +150,21 @@ func raNothingRecorded(t *testing.T, tm *TunnelManager, g *ResourceTicketGate, w
 }
 
 // W1: a nil gate is refused and changes nothing; an installed gate cannot be cleared.
-// With no gate the relay behaves as before and ignores the resource auth field.
-func TestRelayResourceNilGateRefusedAndNoGateKeepsLegacyBehaviour(t *testing.T) {
-	tm, rootPriv, _ := setupTunnelManagerWithVerifier(t)
+// With no gate the relay refuses every request, even one with a valid ticket
+// (T-232 W3: no root key on this node means nothing can be admitted).
+func TestRelayResourceNilGateRefusedAndNoGateRefusesRelay(t *testing.T) {
+	tm := newTestTunnelManager(t)
 	if err := tm.SetResourceTicketGate(nil, RelayAdmission{}); !errors.Is(err, ErrResourceTicketGateNil) {
 		t.Fatalf("nil gate: got %v, want ErrResourceTicketGateNil", err)
 	}
 	if tm.getResourceGate() != nil {
 		t.Fatal("a refused nil gate must install nothing")
 	}
-	// No gate: a garbage resource auth is ignored and the legacy ticket relays end to end.
-	const devID = "dev-ra-nogate"
-	addr := newRelayHarness(t, tm, devID)
-	ext, err := net.Dial("tcp", addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ext.Close()
-	payload := bytes.Repeat([]byte("abcdefgh"), 64)
-	line := raLine(t, devID, rootPriv, &RelayResourceAuth{ConnectionID: "ignored"})
-	if _, err := ext.Write(append(line, payload...)); err != nil {
-		t.Fatal(err)
-	}
-	if got := readN(t, ext, len(payload)); !bytes.Equal(got, payload) {
-		t.Fatal("legacy relay with no gate must relay unchanged")
+	// No gate: a validly signed resource ticket is still refused, nothing relayed.
+	addr := newRelayHarness(t, tm, raTarget) // a registered, echoing dev
+	got := raSendStrict(t, addr, raLine(t, raTarget, raValid(t, "tkt-ra-nogate")), raPayload)
+	if got != raUnavailable+"\n" {
+		t.Fatalf("no gate: client read %q, want exactly the unavailable line", got)
 	}
 
 	// Once installed, the gate cannot be cleared by a nil.
@@ -198,7 +178,7 @@ func TestRelayResourceNilGateRefusedAndNoGateKeepsLegacyBehaviour(t *testing.T) 
 }
 
 func TestRelayResourceAdmissionDefaultsAndBounds(t *testing.T) {
-	tm, _, _ := setupTunnelManagerWithVerifier(t)
+	tm := newTestTunnelManager(t)
 	g, err := NewResourceTicketGate(rgtChain, [][]byte{rgtRootPub(t, raRootPriv())}, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -221,18 +201,18 @@ func TestRelayResourceAdmissionDefaultsAndBounds(t *testing.T) {
 	}
 }
 
-// W2: with a gate installed the legacy ticket alone is not enough.
+// W2: with a gate installed a relay message without a resource ticket is refused.
 func TestRelayResourceGateRequiresAResourceTicket(t *testing.T) {
-	tm, rootPriv, _ := setupTunnelManagerWithVerifier(t)
+	tm := newTestTunnelManager(t)
 	g := raNewGate(t, tm)
 	addr := newRelayHarness(t, tm, raTarget) // a registered, echoing dev
-	got := raSendStrict(t, addr, raLine(t, raTarget, rootPriv, nil), raPayload)
+	got := raSendStrict(t, addr, raLine(t, raTarget, nil), raPayload)
 	raWantRefusedNotRelayed(t, tm, g, "missing resource ticket", got)
 }
 
 // Positive control: a valid ticket opens, consumes exactly one use and spends nothing.
 func TestRelayResourceValidTicketRelaysConsumesOneUseCostZero(t *testing.T) {
-	tm, rootPriv, _ := setupTunnelManagerWithVerifier(t)
+	tm := newTestTunnelManager(t)
 	g := raNewGate(t, tm)
 	const devID = "dev-ra-ok"
 	addr := newRelayHarness(t, tm, devID)
@@ -242,7 +222,7 @@ func TestRelayResourceValidTicketRelaysConsumesOneUseCostZero(t *testing.T) {
 	}
 	defer ext.Close()
 	payload := bytes.Repeat([]byte("01234567"), 64)
-	line := raLine(t, devID, rootPriv, raValid(t, "tkt-ra-ok"))
+	line := raLine(t, devID, raValid(t, "tkt-ra-ok"))
 	if _, err := ext.Write(append(line, payload...)); err != nil {
 		t.Fatal(err)
 	}
@@ -301,14 +281,14 @@ func TestRelayResourceRefusalsReachNoRelayAndRecordNothing(t *testing.T) {
 	sort.Strings(names)
 	for _, name := range names {
 		auth := cases[name]
-		tm, rootPriv, _ := setupTunnelManagerWithVerifier(t)
+		tm := newTestTunnelManager(t)
 		g := raNewGate(t, tm)
 		addr := newRelayHarness(t, tm, raTarget) // a registered, echoing dev
-		got := raSendStrict(t, addr, raLine(t, raTarget, rootPriv, auth), raPayload)
+		got := raSendStrict(t, addr, raLine(t, raTarget, auth), raPayload)
 		raWantRefusedNotRelayed(t, tm, g, name, got)
 	}
 	// Control for the holder cases: the SAME holder ticket with a correct proof is admitted.
-	tm, rootPriv, _ := setupTunnelManagerWithVerifier(t)
+	tm := newTestTunnelManager(t)
 	g := raNewGate(t, tm)
 	addr := newRelayHarness(t, tm, raTarget)
 	ext, err := net.Dial("tcp", addr)
@@ -316,7 +296,7 @@ func TestRelayResourceRefusalsReachNoRelayAndRecordNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ext.Close()
-	if _, err := ext.Write(append(raLine(t, raTarget, rootPriv, holderTicket("tkt-h4", proofFor(holderPriv, "tkt-h4", rgtConn))), raPayload...)); err != nil {
+	if _, err := ext.Write(append(raLine(t, raTarget, holderTicket("tkt-h4", proofFor(holderPriv, "tkt-h4", rgtConn))), raPayload...)); err != nil {
 		t.Fatal(err)
 	}
 	if got := readN(t, ext, len(raPayload)); !bytes.Equal(got, raPayload) {
@@ -330,7 +310,7 @@ func TestRelayResourceRefusalsReachNoRelayAndRecordNothing(t *testing.T) {
 // An expired ticket is refused (admission time is a parameter, so the test moves the
 // clock instead of signing a ticket in the past) and the gate records nothing.
 func TestRelayResourceExpiredTicketRefusedAndRecordsNothing(t *testing.T) {
-	tm, _, _ := setupTunnelManagerWithVerifier(t)
+	tm := newTestTunnelManager(t)
 	g := raNewGate(t, tm)
 	now := time.Now()
 	msg := &RelayMessage{ResourceAuth: &RelayResourceAuth{Ticket: rgtRecordFor(t, raRootPriv(), now, "tkt-ra-exp", rgtConn), ConnectionID: rgtConn}}
@@ -349,7 +329,7 @@ func TestRelayResourceExpiredTicketRefusedAndRecordsNothing(t *testing.T) {
 
 // A ticket signed for another chain id is refused by a gate built for this chain.
 func TestRelayResourceWrongChainRefused(t *testing.T) {
-	tm, rootPriv, _ := setupTunnelManagerWithVerifier(t)
+	tm := newTestTunnelManager(t)
 	g, err := NewResourceTicketGate("knirv-other-chain", [][]byte{rgtRootPub(t, raRootPriv())}, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -357,26 +337,26 @@ func TestRelayResourceWrongChainRefused(t *testing.T) {
 	if err := tm.SetResourceTicketGate(g, raAdm); err != nil {
 		t.Fatal(err)
 	}
-	addr := newRelayHarness(t, tm, raTarget)                                                        // a registered, echoing dev
-	got := raSendStrict(t, addr, raLine(t, raTarget, rootPriv, raValid(t, "tkt-chain")), raPayload) // signed under rgtChain
+	addr := newRelayHarness(t, tm, raTarget)                                              // a registered, echoing dev
+	got := raSendStrict(t, addr, raLine(t, raTarget, raValid(t, "tkt-chain")), raPayload) // signed under rgtChain
 	raWantRefusedNotRelayed(t, tm, g, "wrong chain id", got)
 }
 
 // A13: a relay that fails after admission has consumed the use (documented), and the
 // same ticket is then refused as reused (max_uses 1).
 func TestRelayResourceFailedRelayStillConsumedAUseThenReplayRefused(t *testing.T) {
-	tm, rootPriv, _ := setupTunnelManagerWithVerifier(t)
+	tm := newTestTunnelManager(t)
 	g := raNewGate(t, tm)
 	addr := startPublicRelay(t, tm) // no dev registered: Relay fails after admission
 	auth := raValid(t, "tkt-ra-replay")
-	first := raSend(t, addr, raLine(t, raTarget, rootPriv, auth))
+	first := raSend(t, addr, raLine(t, raTarget, auth))
 	if strings.Contains(first, raRefused) {
 		t.Fatalf("first open must be admitted (the relay then fails), got %q", first)
 	}
 	if u := raUsed(g, "tkt-ra-replay"); u.uses != 1 || u.spent != 0 {
 		t.Fatalf("a failed relay still consumed a use: uses=%d spent=%d, want 1 and 0", u.uses, u.spent)
 	}
-	second := raSend(t, addr, raLine(t, raTarget, rootPriv, auth)) // fresh legacy ticket, same resource ticket
+	second := raSend(t, addr, raLine(t, raTarget, auth)) // same resource ticket again
 	if !strings.Contains(second, raRefused) {
 		t.Fatalf("replay: got %q, want the refusal", second)
 	}
@@ -387,14 +367,14 @@ func TestRelayResourceFailedRelayStillConsumedAUseThenReplayRefused(t *testing.T
 
 // Two or more concurrent opens on a max_uses 1 ticket: exactly one is admitted (-race).
 func TestRelayResourceConcurrentOpensOnOneUseTicketAdmitExactlyOne(t *testing.T) {
-	tm, rootPriv, _ := setupTunnelManagerWithVerifier(t)
+	tm := newTestTunnelManager(t)
 	g := raNewGate(t, tm)
 	addr := startPublicRelay(t, tm)
 	auth := raValid(t, "tkt-ra-race")
 	const n = 8
 	lines := make([][]byte, n)
 	for i := range lines {
-		lines[i] = raLine(t, raTarget, rootPriv, auth)
+		lines[i] = raLine(t, raTarget, auth)
 	}
 	got := make([]string, n)
 	var wg sync.WaitGroup
@@ -454,7 +434,7 @@ func TestRelayResourceRefusalsLogNoTicketProofOrRawLine(t *testing.T) {
 		base64.StdEncoding.EncodeToString([]byte("SECRET-ENV-def"))}
 
 	core, logs := observer.New(zap.InfoLevel)
-	tm, rootPriv, _ := setupTunnelManagerWithVerifier(t)
+	tm := newTestTunnelManager(t)
 	raNewGate(t, tm)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -470,7 +450,7 @@ func TestRelayResourceRefusalsLogNoTicketProofOrRawLine(t *testing.T) {
 	auth.Ticket.Ticket.MaxSpendNRN = 7 // tampered: refused
 	auth.HolderProof = &RelayHolderProof{Nonce: "SECRET-NONCE-xyz", Signed: signing.SignedMessage{
 		Signature: []byte("SECRET-SIG-abc"), Envelope: []byte("SECRET-ENV-def"), Address: "SECRET-ADDR-ghi"}}
-	if got := raSend(t, addr, raLine(t, raTarget, rootPriv, auth)); !strings.Contains(got, raRefused) {
+	if got := raSend(t, addr, raLine(t, raTarget, auth)); !strings.Contains(got, raRefused) {
 		t.Fatalf("got %q", got)
 	}
 	// 2. A malformed first line (truncated JSON) that still holds a secret.
@@ -523,6 +503,7 @@ func TestRelayResourceRefusalsLogNoTicketProofOrRawLine(t *testing.T) {
 // The error classes in logs never carry error text.
 func TestResourceRefusalClassNames(t *testing.T) {
 	for err, want := range map[error]string{
+		ErrRelayGateMissing:                          "no_gate",
 		ErrRelayResourceMissing:                      "missing",
 		ErrResourceTicketScope:                       "scope",
 		ErrResourceTicketConnection:                  "connection",

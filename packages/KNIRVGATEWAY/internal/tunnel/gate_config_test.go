@@ -47,7 +47,7 @@ func TestGateConfigBuildsAGateThatTrustsOnlyTheConfiguredRoots(t *testing.T) {
 		t.Fatalf("a ticket by an unconfigured root: got %v, want ErrTicketWrongSigner", err)
 	}
 	// And it installs on a manager.
-	tm, _, _ := setupTunnelManagerWithVerifier(t)
+	tm := newTestTunnelManager(t)
 	if err := tm.SetResourceTicketGate(g, adm); err != nil {
 		t.Fatal(err)
 	}

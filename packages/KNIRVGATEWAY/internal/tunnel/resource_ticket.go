@@ -4,8 +4,9 @@ package tunnel
 // (or promoted bootnode) signature locally against its trusted root keys. It makes
 // no Proctor lookup. The ticket is bound to one connection: the signed
 // connection_id must equal the connection the request arrives on. Single use is
-// enforced here, keyed by ticket id until the ticket expires. This gate is separate from the M0 relay GatewayChallengeTicket
-// (ed25519, relay admission only) and does not replace it.
+// enforced here, keyed by ticket id until the ticket expires. Since T-232 W3 (owner
+// OQ-37) this gate is the only relay admission: the old ed25519 M0 relay challenge
+// ticket is removed.
 //
 // Holder proof of possession (M3_TICKET_POP, Q382: gateway challenge, single use).
 // A ticket that names a holder key (holder_pubkey, hex compressed secp256k1) is

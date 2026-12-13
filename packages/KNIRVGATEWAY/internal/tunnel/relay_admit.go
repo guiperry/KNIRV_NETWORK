@@ -1,9 +1,11 @@
 package tunnel
 
-// Resource ticket admission on the public relay path (Q509 Unit A, W1-W2). This
-// file is DORMANT: nothing in production installs a gate (server.go is held, Q454),
-// so until a later unit calls SetResourceTicketGate the relay behaves exactly as
-// before and RelayMessage.ResourceAuth is ignored.
+// Resource ticket admission on the public relay path (Q509 Unit A, W1-W2; T-232
+// W3). The resource ticket is the ONLY relay admission: the legacy gateway
+// challenge ticket is removed (owner OQ-37). With no gate installed (no root key
+// known on this node) every relay is refused, here and in relay.go. Nothing in
+// production installs a gate yet (T-232 W2/W5 do), so until then the public relay
+// refuses every request, as it already did with no legacy verifier installed.
 //
 // Hard lines:
 //   - The gate, its trusted roots and the chain id come from gateway configuration
@@ -38,14 +40,18 @@ var (
 	// ErrRelayResourceMissing is returned when a gate is installed and the relay
 	// message carries no resource ticket.
 	ErrRelayResourceMissing = errors.New("relay request carries no resource ticket (a gate is installed)")
+	// ErrRelayGateMissing is returned by AdmitRelayResource when no gate is
+	// installed: with no trusted root key there is nothing a ticket can be checked
+	// against, so the relay fails closed (T-232 W3, v3.4).
+	ErrRelayGateMissing = errors.New("relay unavailable: no resource ticket gate (no root key on this node)")
 )
 
 const (
 	// DefaultRelayResource, DefaultRelayAction and DefaultRelayAudience are the
 	// built-in scope a relay resource ticket must cover when the configuration does
-	// not set one (owner rule: a default plus a config key). The labels are new and
-	// need owner confirmation; the config keys relay_resource, relay_action and
-	// relay_audience override them.
+	// not set one (owner rule: a default plus a config key). They are the defaults
+	// under owner OQ-37 A, and stay configurable: the config keys relay_resource,
+	// relay_action and relay_audience override them.
 	DefaultRelayResource = "knirv://gateway/tunnel/relay"
 	DefaultRelayAction   = "open"
 	DefaultRelayAudience = "gateway"
@@ -104,8 +110,8 @@ type resourceGateState struct {
 // SetResourceTicketGate installs the resource ticket gate for the public relay.
 // A nil gate is refused with ErrResourceTicketGateNil and changes nothing. adm is
 // the scope the relay tickets must cover (empty fields take the defaults). From
-// then on every relay request needs a valid resource ticket in addition to the
-// legacy gateway challenge ticket.
+// then every relay request needs a valid resource ticket; it is the only relay
+// admission (T-232 W3).
 func (tm *TunnelManager) SetResourceTicketGate(g *ResourceTicketGate, adm RelayAdmission) error {
 	if g == nil {
 		return ErrResourceTicketGateNil
@@ -127,14 +133,15 @@ func (tm *TunnelManager) getResourceGate() *resourceGateState {
 }
 
 // AdmitRelayResource decides whether the relay message may proceed. With no gate
-// installed it returns nil (today's behaviour). With a gate it returns nil only
-// when the message carries a resource ticket the gate admits at cost 0; any other
-// outcome is an error and the caller must refuse and close the connection. A
-// refusal records nothing in the gate.
+// installed it returns ErrRelayGateMissing (fail closed; relay.go also refuses
+// before calling it). With a gate it returns nil only when the message carries a
+// resource ticket the gate admits at cost 0; any other outcome is an error and the
+// caller must refuse and close the connection. A refusal records nothing in the
+// gate.
 func (tm *TunnelManager) AdmitRelayResource(msg *RelayMessage, now time.Time) error {
 	st := tm.getResourceGate()
 	if st == nil {
-		return nil
+		return ErrRelayGateMissing
 	}
 	if msg == nil || msg.ResourceAuth == nil {
 		return ErrRelayResourceMissing
@@ -164,6 +171,8 @@ func relayTicketIDForLog(msg *RelayMessage) string {
 // It never includes the error text (which could echo request data).
 func resourceRefusalClass(err error) string {
 	switch {
+	case errors.Is(err, ErrRelayGateMissing):
+		return "no_gate"
 	case errors.Is(err, ErrRelayResourceMissing):
 		return "missing"
 	case errors.Is(err, ErrResourceTicketScope):

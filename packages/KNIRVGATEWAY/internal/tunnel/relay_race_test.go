@@ -3,7 +3,6 @@ package tunnel
 import (
 	"bufio"
 	"bytes"
-	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -30,18 +29,10 @@ func TestRelay_DoesNotRaceControlSocket(t *testing.T) {
 	logger := zap.NewNop()
 	tm := NewTunnelManager(logger)
 
-	// M0: the public relay now requires a signed, single-use gateway challenge
-	// ticket. Wire a synthetic verifier + keys so this regression test (which
-	// drives a real relay end-to-end) still exercises the relay data path.
-	rootPub, rootPriv, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("keygen: %v", err)
-	}
-	bootPub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatalf("keygen: %v", err)
-	}
-	tm.SetTicketVerifier(newTestVerifier(rootPub, bootPub))
+	// The public relay admits only by signed resource ticket (T-232 W3). Install a
+	// synthetic-root gate so this regression test (which drives a real relay end to
+	// end) still exercises the relay data path.
+	raNewGate(t, tm)
 
 	const devID = "dev-under-test"
 	// AddControlSocket hard-asserts socket.RemoteAddr().(*net.TCPAddr), so the
@@ -138,7 +129,7 @@ func TestRelay_DoesNotRaceControlSocket(t *testing.T) {
 	defer externalConn.Close()
 
 	payload := bytes.Repeat([]byte("the-quick-brown-fox-jumps-over-the-lazy-dog-"), 4096) // ~180KB
-	firstLine := relayLineWithTicket(t, devID, rootPriv)
+	firstLine := raLine(t, devID, raValid(t, "tkt-race-ctl"))
 	if _, err := externalConn.Write(append(firstLine, payload...)); err != nil {
 		t.Fatalf("external client write: %v", err)
 	}

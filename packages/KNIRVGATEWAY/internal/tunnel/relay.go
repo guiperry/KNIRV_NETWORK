@@ -139,43 +139,36 @@ func (prl *PublicRelayListener) handleConnection(externalClientConn net.Conn) {
 		}
 
 		// External clients must identify their target as a JSON RelayMessage
-		// carrying a valid, single-use gateway challenge ticket. The legacy
-		// bare-peer-ID fallback (a raw "Qm..." / "12D3Koo..." line) has been
+		// carrying a signed resource ticket (T-232 W3, owner OQ-37). The legacy
+		// bare-peer-ID fallback (a raw "Qm..." / "12D3Koo..." line) stays
 		// removed: accepting an unauthenticated bare peer ID let anyone probe
-		// internal dev topology by trial, so we now fail closed (Q382).
+		// internal dev topology by trial, so we fail closed (Q382). A legacy
+		// "gatewayChallengeTicket" field is an unknown field here: it is not
+		// decoded, confers nothing and is never logged.
 		var relayMessage RelayMessage
 		if err := json.Unmarshal([]byte(dataStr), &relayMessage); err != nil || relayMessage.TargetPeerID == "" {
 			// The raw line is NOT logged: a malformed message may still carry a
 			// ticket, proof or signature (Q509: never log ticket/proof/token).
 			prl.logger.Warn("Invalid initial message from external client",
 				zap.Int("length", len(dataStr)))
-			externalClientConn.Write([]byte("ERROR: Invalid initial message. Expecting a signed gateway challenge ticket.\n"))
+			externalClientConn.Write([]byte("ERROR: Invalid initial message. Expecting a relay message with a signed resource ticket.\n"))
 			return
 		}
 
-		// Fail closed if the gateway has no way to verify tickets (no trusted
-		// keys configured): admitting relays without authentication is worse
-		// than refusing them.
-		if prl.tunnelManager.getTicketVerifier() == nil {
-			prl.logger.Warn("Relay refused: no ticket verifier configured (fail closed)")
-			externalClientConn.Write([]byte("ERROR: Relay service unavailable.\n"))
+		// Fail closed if this node has no resource ticket gate: with no root key
+		// known it cannot tell a genuine ticket from a forged one, and admitting
+		// relays without authentication is worse than refusing them (v3.4).
+		if prl.tunnelManager.getResourceGate() == nil {
+			prl.logger.Warn("Relay refused: no resource ticket gate (no root key on this node)")
+			externalClientConn.Write([]byte("ERROR: Relay unavailable: no root key on this node.\n"))
 			return
 		}
 
-		if err := prl.tunnelManager.VerifyAndConsumeTicket(&relayMessage.GatewayChallengeTicket); err != nil {
-			prl.logger.Warn("Relay refused: invalid gateway challenge ticket",
-				zap.Error(err))
-			externalClientConn.Write([]byte("ERROR: Invalid or reused gateway challenge ticket.\n"))
-			return
-		}
-
-		// Resource ticket gate (Q509 Unit A, W2): when a gate is installed, the
-		// message must also carry a valid signed resource ticket. This runs after the
-		// legacy ticket check and BEFORE any resource is touched (Relay). A refusal
-		// records nothing in the gate and logs the ticket id and the error class only,
-		// never the ticket, the proof or any signature. NOTE: the legacy ticket's
-		// single-use nonce was already consumed above; a refused resource ticket does
-		// not give it back (a retry needs a fresh legacy ticket).
+		// Resource ticket gate (Q509 Unit A; T-232 W3): the only relay admission.
+		// It checks the root signature, window, chain, scope, connection binding,
+		// holder proof and single use BEFORE any resource is touched (Relay). A
+		// refusal records nothing in the gate and logs the ticket id and the error
+		// class only, never the ticket, the proof, any signature or the raw line.
 		if err := prl.tunnelManager.AdmitRelayResource(&relayMessage, time.Now()); err != nil {
 			prl.logger.Warn("Relay refused: resource ticket",
 				zap.String("ticketId", relayTicketIDForLog(&relayMessage)),
