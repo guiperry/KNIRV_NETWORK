@@ -1,0 +1,61 @@
+{
+  "cli_version": "0.5.5",
+  "checkpoint_id": "f754881d1bee",
+  "session_id": "ses_d9708c8d5ffeq1nfazjaHxwchm",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-13T00:29:01.072009935Z",
+  "branch": "main",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "packages/KNIRVGATEWAY/internal/tunnel/gate_config_test.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay_admit.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay_admit_test.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay_m0relay_test.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/relay_race_test.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/resource_ticket.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/tunnel.go",
+    "packages/KNIRVGATEWAY/internal/tunnel/types.go"
+  ],
+  "agent": "OpenCode",
+  "model": "subq-savant-1.4-free",
+  "turn_id": "5dd814b2c867",
+  "token_usage": {
+    "input_tokens": 83249,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1596160,
+    "output_tokens": 3632,
+    "api_call_count": 24
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-13T00:29:00.950012523Z",
+    "agent_lines": 0,
+    "agent_removed": 0,
+    "human_added": 0,
+    "human_modified": 356,
+    "human_removed": 114,
+    "total_committed": 0,
+    "total_lines_changed": 470,
+    "agent_percentage": 0,
+    "metric_version": 2
+  },
+  "prompt_attributions": [
+    {
+      "checkpoint_number": 1,
+      "user_lines_added": 27201,
+      "user_lines_removed": 0,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".claude/settings.local.json": 96,
+        "packages/.ua/.understandignore": 59,
+        "packages/.ua/tmp/ua-import-map-input.json": 1,
+        "packages/.ua/tmp/ua-scan-files.json": 26982,
+        "packages/KNIRVARENA/.claude/settings.local.json": 16,
+        "packages/KNIRVCHAIN/.claude/settings.local.json": 15,
+        "packages/KNIRVGATEWAY/.claude/settings.local.json": 23,
+        "packages/KNIRVGRAPH/.claude/settings.local.json": 9
+      }
+    }
+  ]
+}
