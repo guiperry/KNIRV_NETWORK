@@ -84,6 +84,12 @@ type drqRuntime struct {
 	// validator resolves the validation service on first use; status reports
 	// whether it exists so a blocked validation stage can be explained precisely.
 	validator *lateValidationService
+
+	// nearMatch is the E2 near-match index (D5a-4), rebuilt from public nodes
+	// after every ingest; publicSource lists those nodes. Either may be nil,
+	// and then the snapshot is never built.
+	nearMatch    *nearMatcher
+	publicSource publicErrorSource
 }
 
 // errorSource supplies ingested error nodes.
@@ -177,6 +183,8 @@ func newDRQRuntime(nrvSystem *locator.LocatorSystem, embeddingService *embedding
 		ingested:       make(map[string]string),
 		lastError:      make(map[string]string),
 		validator:      validator,
+		nearMatch:      newNearMatcher(embeddingModel.EncodeContext, clustering.SimilarityThreshold()),
+		publicSource:   nrvSystem,
 	}
 
 	logger.Info("DRQ loop initialized",
@@ -236,6 +244,7 @@ func (rt *drqRuntime) run(ctx context.Context) {
 // step performs one ingest + lifecycle pass.
 func (rt *drqRuntime) step(ctx context.Context) {
 	rt.ingest()
+	rt.refreshNearMatch()
 	rt.advance(ctx)
 
 	rt.mu.Lock()
@@ -422,6 +431,9 @@ func (app *App) initDRQ() {
 		return
 	}
 	app.drq = rt
+	// D5a-4: flag a new public error that is a near match of a public cluster
+	// (flag only, never merge or reject; see near_match_hook.go).
+	app.nrvSystem.SetNearMatchHook(rt.nearMatch.match)
 }
 
 // DRQStatus reports the knowledge-mining loop's state, including whether it is
@@ -678,7 +690,7 @@ type validationServiceClient struct {
 	// talking to the backend API unix socket, or the configured http origin.
 	requestBase string
 	// socketPath is non-empty when communicating over a unix socket.
-	socketPath  string
+	socketPath string
 	httpClient *http.Client
 }
 
