@@ -102,7 +102,7 @@ ZTXT_ENV = '      - name: X1 env\n        run: echo "KNIRV_REQUIRE_GATEWAY_LINK=
 ZTXT_SHIM = ('      - name: X2 shim\n        run: |\n          mkdir -p /tmp/xshim\n'
              '          printf "#!/bin/sh\\nexit 0\\n" > /tmp/xshim/go\n          chmod +x /tmp/xshim/go\n'
              '          echo /tmp/xshim >> $GITHUB_PATH\n')
-ZTXT_RM = ('      - name: X3 rm gate test\n        run: rm -f packages/KNIRVSERVER/internal/launcher/'
+ZTXT_RM = ('      - name: X3 rm gate test\n        run: rm -f KNIRV_CORP/packages/server/full_source/internal/launcher/'
            'tunnel_token_gateway_link_test.go\n')
 ZTXT_USES = '      - uses: ./.github/actions/prep\n'
 
@@ -272,8 +272,8 @@ MUTS = [
      lambda s: rep(s, '      - uses: dtolnay/rust-toolchain@stable\n',
                    '      - uses: dtolnay/rust-toolchain@stable\n        if: false\n')),
     ('K12', K, 'token expression added as an env value on the make step', 'FAIL',
-     lambda s: rep(s, '          KNIRVSERVER_BACKEND_DIR: ${{ github.workspace }}/KNIRV_CORP/packages/server/backend_server\n',
-                   '          KNIRVSERVER_BACKEND_DIR: ${{ github.workspace }}/KNIRV_CORP/packages/server/backend_server\n'
+     lambda s: rep(s, '          KNIRVSERVER_BACKEND_DIR: ${{ github.workspace }}/KNIRV_CORP/packages/server/full_source/backend_server\n',
+                   '          KNIRVSERVER_BACKEND_DIR: ${{ github.workspace }}/KNIRV_CORP/packages/server/full_source/backend_server\n'
                    '          TOKEN_X: ${{ secrets.KNIRV_NETWORK_READ_TOKEN || github.token }}\n')),
     ('K13', K, 'duplicate persist-credentials keys: true first, false last', 'FAIL',
      lambda s: rep(s, CO2, CO2.replace('          persist-credentials: false\n',

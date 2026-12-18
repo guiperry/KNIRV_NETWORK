@@ -3,7 +3,7 @@
 # source and vendors the resulting release binary into
 # internal/bridge/bin/tuwunel, where internal/bridge/homeserver.go embeds it
 # via `//go:embed bin/tuwunel` — the same vendoring convention
-# packages/KNIRVSERVER/bin/backend_server uses for its own embedded
+# KNIRV_CORP/packages/server/full_source/bin/backend_server uses for its own embedded
 # subprocess (see internal/bridge/bin/README.md).
 #
 # This is a separate, explicit step from `make build-knirvgateway` — a Rust
@@ -71,5 +71,5 @@ chmod +x "$DEST"
 
 echo "==> Vendored tuwunel binary -> $DEST ($(du -h "$DEST" | cut -f1))"
 echo "    Remember: 'bin/' is gitignored — force-add this binary the same way"
-echo "    packages/KNIRVSERVER/bin/backend_server is:"
+echo "    KNIRV_CORP/packages/server/full_source/bin/backend_server is:"
 echo "      git add -f $DEST"

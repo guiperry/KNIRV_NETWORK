@@ -45,7 +45,7 @@ func backendServerDir(t *testing.T) string {
 	t.Helper()
 	dir := os.Getenv(backendValidationServerDirEnv)
 	if dir == "" {
-		abs, err := filepath.Abs("../../../../../KNIRV_CORP/packages/server/backend_server")
+		abs, err := filepath.Abs("../../../../../KNIRV_CORP/packages/server/full_source/backend_server")
 		if err != nil {
 			t.Fatal(err)
 		}

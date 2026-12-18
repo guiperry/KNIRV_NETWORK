@@ -19,7 +19,7 @@ class NexusHealthChecker {
     getNexusBinaryPath() {
         const possibleBinaryPaths = [
             path.join(process.cwd(), '../KNIRVTESTNET/bin/knirvserver'), // KNIRVTESTNET location
-            path.join(process.cwd(), '../../KNIRVSERVER/dist/knirv-nexus'), // KNIRVSERVER build location
+            path.join(process.cwd(), '../../../../KNIRV_CORP/packages/server/full_source/dist/knirv-nexus'), // KNIRVSERVER build location
             path.join(process.cwd(), '../bin/knirvserver'), // Alternative location
             '/usr/local/bin/knirvserver' // System installation
         ];

@@ -28,7 +28,7 @@ build_images() {
     declare -A services_to_build
     services_to_build["chain"]="packages/KNIRVCHAIN"
     services_to_build["graph"]="packages/KNIRVGRAPH"
-    services_to_build["server"]="packages/KNIRVSERVER"
+    services_to_build["server"]="../KNIRV_CORP/packages/server/full_source"
     services_to_build["router"]="packages/KNIRVROUTER"
     services_to_build["oracle"]="packages/KNIRVGATEWAY" # For knirv-gateway image: knirv/oracle
     # services_to_build["oracled"] and services_to_build["gateway"] will be handled by KNIRVGATEWAY as well.

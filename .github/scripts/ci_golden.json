@@ -77,11 +77,11 @@
         "id": "make",
         "step": {
           "env": {
-            "KNIRVSERVER_BACKEND_DIR": "${{ github.workspace }}/KNIRV_CORP/packages/server/backend_server"
+            "KNIRVSERVER_BACKEND_DIR": "${{ github.workspace }}/KNIRV_CORP/packages/server/full_source/backend_server"
           },
           "name": "build embedded validation chain (go:embed input)",
           "run": "make validation-chain-build",
-          "working-directory": "packages/KNIRVSERVER"
+          "working-directory": "KNIRV_CORP/packages/server/full_source"
         }
       },
       {
@@ -89,7 +89,7 @@
         "step": {
           "name": "presence guard (gateway-link tests must be compiled in)",
           "run": "list=$(go test -list '.*' ./internal/launcher/) || { echo \"::error::go test -list ./internal/launcher/ failed\" >&2; exit 1; }\nfail=0\nfor t in TestGatewayLinkMetaChecks TestGatewayPredicateFingerprintPinned TestOperatorExportedTunnelTokenE2E TestLauncherRefusesSupersetOfGateway; do\n  if ! grep -qxF -- \"$t\" <<< \"$list\"; then\n    echo \"::error::missing test $t: not in go test -list ./internal/launcher/. The gateway-link sources/tests may be untracked (check git ls-files), so the gate would not run.\" >&2\n    fail=1\n  fi\ndone\nexit $fail\n",
-          "working-directory": "packages/KNIRVSERVER"
+          "working-directory": "KNIRV_CORP/packages/server/full_source"
         }
       },
       {
@@ -97,7 +97,7 @@
         "step": {
           "name": "go vet (launcher)",
           "run": "go vet ./internal/launcher/",
-          "working-directory": "packages/KNIRVSERVER"
+          "working-directory": "KNIRV_CORP/packages/server/full_source"
         }
       },
       {
@@ -105,7 +105,7 @@
         "step": {
           "name": "go test (launcher, gateway link required)",
           "run": "go test -count=1 -timeout 900s ./internal/launcher/",
-          "working-directory": "packages/KNIRVSERVER"
+          "working-directory": "KNIRV_CORP/packages/server/full_source"
         }
       }
     ],
@@ -114,7 +114,7 @@
       "on": {
         "pull_request": {
           "paths": [
-            "packages/KNIRVSERVER/**",
+            "KNIRV_CORP/packages/server/full_source/**",
             "packages/KNIRVGATEWAY/internal/cloudflare/**",
             "packages/KNIRVSDK/go-package/**",
             ".github/workflows/knirvserver-tests.yml"
@@ -122,7 +122,7 @@
         },
         "push": {
           "paths": [
-            "packages/KNIRVSERVER/**",
+            "KNIRV_CORP/packages/server/full_source/**",
             "packages/KNIRVGATEWAY/internal/cloudflare/**",
             "packages/KNIRVSDK/go-package/**",
             ".github/workflows/knirvserver-tests.yml"

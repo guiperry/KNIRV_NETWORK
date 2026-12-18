@@ -27,7 +27,7 @@ check_out() { # name substring
   else fail=$((fail + 1)); echo "FAIL $1 (output lacks: $2)"; printf '%s\n' "$out" | sed 's/^/     | /'; fi
 }
 
-mkdir -p "$ROOT/KNIRV_CORP/packages/cli" "$ROOT/KNIRV_CORP/packages/server/backend_server"
+mkdir -p "$ROOT/KNIRV_CORP/packages/cli" "$ROOT/KNIRV_CORP/packages/server/full_source/backend_server"
 printf '%s\n' \
   'package x' \
   '// supervisor comment only' \
@@ -69,11 +69,11 @@ run_gate --enforce
 check "enforce passes when hits decrease" 0
 
 # 7. a new file with code hits is a rise (baseline 0)
-printf 'package y\nvar supervisorB = 1\n' > "$ROOT/KNIRV_CORP/packages/server/backend_server/b.go"
+printf 'package y\nvar supervisorB = 1\n' > "$ROOT/KNIRV_CORP/packages/server/full_source/backend_server/b.go"
 run_gate --enforce
 check "new file with code hits fails enforce" 1
-check_out "new file is a rise from 0" "RISE: KNIRV_CORP/packages/server/backend_server/b.go code 1 > baseline 0"
-rm -f "$ROOT/KNIRV_CORP/packages/server/backend_server/b.go"
+check_out "new file is a rise from 0" "RISE: KNIRV_CORP/packages/server/full_source/backend_server/b.go code 1 > baseline 0"
+rm -f "$ROOT/KNIRV_CORP/packages/server/full_source/backend_server/b.go"
 
 # 8. allow entry: counted and subtracted; count must match
 printf 'package x\nvar supervisorID = 1\n' > "$ROOT/KNIRV_CORP/packages/cli/a.go"

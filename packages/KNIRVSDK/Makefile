@@ -75,10 +75,16 @@ upload-wasm: check-stamp ## publish dist/ to R2 (identical files are skipped by 
 sync-modules: ## rebuild modules and replace tracked bytes if their sources changed
 	node scripts/sdk-dist.mjs sync-modules
 
-# If build-sdk fails, try a module sync once and rebuild. A sync that finds no
-# source change exits non-zero, so an unrelated failure still stops the release.
-release-sdk: ## build, stamp, test and publish
-	$(MAKE) build-sdk || { $(MAKE) sync-modules && $(MAKE) build-sdk; }
+# A version bump changes the module sources and the stamps, and check-divergence
+# runs before anything regenerates the stamps. So the release first syncs the
+# module bytes (a no-op when they already match; it refuses when the sources are
+# unchanged but the bytes differ) and rewrites the stamps, then runs the full
+# gate and publishes. Each step is a separate make run so the stamp is current
+# when check-divergence reads it.
+release-sdk: ## sync modules, stamp, build, test and publish
+	$(MAKE) sync-modules
+	$(MAKE) stamp
+	$(MAKE) build-sdk
 	$(MAKE) upload-wasm
 
 clean: ## remove dist/

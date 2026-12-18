@@ -82,7 +82,7 @@ func writeAdminError(w http.ResponseWriter, status int, message string) {
 // --- Operator applications -------------------------------------------------
 
 // operatorApplicationRow's JSON tags match the frontend's OnboardingApplication
-// type exactly (packages/KNIRVSERVER/frontend/src/hooks/use-onboarding-admin.ts)
+// type exactly (KNIRV_CORP/packages/server/full_source/frontend/src/hooks/use-onboarding-admin.ts)
 // — KNIRVMONITOR's proxyToOnboarding is a raw byte passthrough, so this
 // response reaches the browser unmodified.
 type operatorApplicationRow struct {
@@ -283,7 +283,7 @@ var allowedRoles = map[string]bool{"admin": true, "validator": true, "observer":
 var allowedAccountStatuses = map[string]bool{"active": true, "suspended": true, "banned": true}
 
 // userAccountRow's JSON tags match the frontend's OnboardingUser type
-// exactly (packages/KNIRVSERVER/frontend/src/hooks/use-onboarding-admin.ts).
+// exactly (KNIRV_CORP/packages/server/full_source/frontend/src/hooks/use-onboarding-admin.ts).
 type userAccountRow struct {
 	ID            string `json:"id"`
 	Username      string `json:"username"`

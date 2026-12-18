@@ -16,7 +16,7 @@ import (
 // for every bridged inbound message. Per the design doc, this "rides the
 // same direction traffic already flows in" (the existing backend Unix
 // socket, not a new port). The backend_server handler
-// (POST /api/v1/bridge/messages, KNIRV_CORP/packages/server/backend_server/
+// (POST /api/v1/bridge/messages, KNIRV_CORP/packages/server/full_source/backend_server/
 // internal/web/bridge_message_handlers.go) records the message and reports
 // whether a live CLI Supervisor session exists for the customer — it does
 // not yet dispatch into that session, since that requires the signed relay

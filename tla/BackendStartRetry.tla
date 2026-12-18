@@ -2,7 +2,7 @@
 (***************************************************************************)
 (* KNIRVSERVER launcher: backend_server start / readiness / retry           *)
 (* (uncommitted edits in launcher.go).                                      *)
-(* Code: packages/KNIRVSERVER/internal/launcher/launcher.go                *)
+(* Code: KNIRV_CORP/packages/server/full_source/internal/launcher/launcher.go                *)
 (*   startBackend (health loop polls the socket until the deadline; it     *)
 (*     never checks whether the child exited), backendHealthTimeoutError,  *)
 (*   retryBackendStart / startBackendWithRetries, stopBackend (SIGTERM,    *)

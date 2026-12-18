@@ -14,7 +14,7 @@ This repo is one half of the KNIRV workspace. Its sibling, the private [`KNIRV_C
 ## Where to Start
 
 ```bash
-cd packages/KNIRVSERVER
+cd KNIRV_CORP/packages/server/full_source
 go build -o dist/knirv-server .
 sudo ORACLE_KEY_PASSWORD_FILE=/etc/knirv/oracle.pass ./dist/knirv-server -models
 ```
@@ -47,10 +47,10 @@ Anything beyond that should be treated as roadmap unless it is documented in cod
 
 KNIRVCHAIN started as a single Go monolith. In August 2025 the architecture split into independent packages, each with its own `go.mod`, `Cargo.toml`, or `package.json` and no cross-package Go imports between services. Services talk to each other over HTTP, gRPC, or Unix sockets only, never a direct import.
 
-KNIRVSERVER is where that split converges at runtime. A real deployment builds and runs exactly one binary, `packages/KNIRVSERVER/dist/knirv-server`. Embedding happens at two levels: the KNIRVSERVER launcher embeds the frontend, its config, `backend_server`, `ulorad`, KNIRVAGENT and KNIRVLLAMA; `backend_server` in turn embeds the network services through the `packages/KNIRVSERVER/pkg/knirv*` wrapper modules. Each wrapper module carries its compiled binary in `pkg/<name>/bin/`, extracts it to `<app-data>/bin/` and supervises it as a child process:
+KNIRVSERVER is where that split converges at runtime. A real deployment builds and runs exactly one binary, `KNIRV_CORP/packages/server/full_source/dist/knirv-server`. Embedding happens at two levels: the KNIRVSERVER launcher embeds the frontend, its config, `backend_server`, `ulorad`, KNIRVAGENT and KNIRVLLAMA; `backend_server` in turn embeds the network services through the `KNIRV_CORP/packages/server/full_source/pkg/knirv*` wrapper modules. Each wrapper module carries its compiled binary in `pkg/<name>/bin/`, extracts it to `<app-data>/bin/` and supervises it as a child process:
 
 ```
-KNIRVSERVER launcher  (packages/KNIRVSERVER/main.go -> internal/launcher -> dist/knirv-server)
+KNIRVSERVER launcher  (KNIRV_CORP/packages/server/full_source/main.go -> internal/launcher -> dist/knirv-server)
    the only binary you build and run directly
    |
    |-- in-process: HTTP router/proxy (:8090), TLS provisioning, self-updater,
@@ -70,7 +70,7 @@ KNIRVSERVER launcher  (packages/KNIRVSERVER/main.go -> internal/launcher -> dist
 
 The launcher's start order is: agent control plane → production credential check and TLS (production only) → optional helpers → `ulorad` → `backend_server` (which brings up the oracle and the rest) → Transaction Chain (after the oracle is healthy, since it funds wallets) → Validation Chain → KNIRVMONITOR → HTTP server → KNIRVLLAMA (asynchronously, since first-run model provisioning can take minutes).
 
-Nothing above talks to a shared database. Coordination happens over Unix sockets under `/var/lib/knirvserver/sockets/` (or `$KNIRV_APP_DATA_DIR/sockets/`) and a handful of TCP ports defined in `packages/KNIRVSERVER/config/*.yaml`.
+Nothing above talks to a shared database. Coordination happens over Unix sockets under `/var/lib/knirvserver/sockets/` (or `$KNIRV_APP_DATA_DIR/sockets/`) and a handful of TCP ports defined in `KNIRV_CORP/packages/server/full_source/config/*.yaml`.
 
 ## Packages
 
@@ -89,7 +89,7 @@ Nothing above talks to a shared database. Coordination happens over Unix sockets
 | `KNIRVBASE` | Go / Rust / TS | Local-first database and sync layer: document collections, CRDTs, vector clocks, peer sync, NRV streaming. Go is the reference implementation. |
 | `KNIRVSDK` | Rust core + C ABI / Go / Python / npm | Developer SDKs for KNIRV services, canonical signing formats, and verified WASM modules. (The KNIRV CLI is **not** here; it lives in `KNIRV_CORP/packages/cli`.) |
 
-KNIRVLLAMA has no source package of its own here: `packages/KNIRVSERVER/pkg/knirvllama` wraps a llama.cpp server binary built by `make llama-build`.
+KNIRVLLAMA has no source package of its own here: `KNIRV_CORP/packages/server/full_source/pkg/knirvllama` wraps a llama.cpp server binary built by `make llama-build`.
 
 ### Websites
 
@@ -105,12 +105,12 @@ KNIRVLLAMA has no source package of its own here: `packages/KNIRVSERVER/pkg/knir
 
 - Go 1.25+ (KNIRVGATEWAY targets 1.26; other packages range from 1.23 to 1.25, so check each `go.mod` if you hit a toolchain mismatch)
 - Node.js 18+, only if you're rebuilding a frontend or TypeScript package
-- Optional: a sibling checkout of the private `KNIRV_CORP` repo at `../KNIRV_CORP`, needed only to rebuild `backend_server` from source. The Makefile finds it automatically (or via `KNIRVSERVER_WORKSPACE_DIR`). The compiled, gzipped binary already ships in this repo as `packages/KNIRVSERVER/bin/backend_server`, and the other service binaries live in `packages/KNIRVSERVER/pkg/knirv*/bin/`, so a plain build works without it.
+- Optional: a sibling checkout of the private `KNIRV_CORP` repo at `../KNIRV_CORP`, needed only to rebuild `backend_server` from source. The Makefile finds it automatically (or via `KNIRVSERVER_WORKSPACE_DIR`). The compiled, gzipped binary already ships in this repo as `KNIRV_CORP/packages/server/full_source/bin/backend_server`, and the other service binaries live in `KNIRV_CORP/packages/server/full_source/pkg/knirv*/bin/`, so a plain build works without it.
 
 ### Build
 
 ```bash
-cd packages/KNIRVSERVER
+cd KNIRV_CORP/packages/server/full_source
 go build -o dist/knirv-server .
 ```
 
@@ -119,7 +119,7 @@ This links the already-built `backend_server` (which itself carries the gateway,
 For a full from-source rebuild of every embedded package (requires the sibling `KNIRV_CORP` repo for `backend_server`'s source):
 
 ```bash
-cd packages/KNIRVSERVER
+cd KNIRV_CORP/packages/server/full_source
 make binary
 ```
 
@@ -175,7 +175,7 @@ curl http://localhost:8090/health
 ### Or use the Makefile
 
 ```bash
-make testnet-build   # builds packages/KNIRVSERVER/dist/knirv-server
+make testnet-build   # builds KNIRV_CORP/packages/server/full_source/dist/knirv-server
 make testnet-start   # starts it in the background and health-checks it
 make testnet-status  # check status
 make testnet-stop    # stop it
@@ -183,7 +183,7 @@ make testnet-stop    # stop it
 
 ## Deployment
 
-Everything in [Building and Running KNIRVSERVER](#building-and-running-knirvserver) above covers running the binary directly on a host you already have. Production and containerized rollout (including the box behind `testnet-gateway.knirv.com`) goes through tools that live in the private `KNIRV_CORP` repo: `packages/server/os_builder`, `packages/server/container_deployer`, and the installer built into the desktop client at `packages/client` (`knirv-client install`; it replaced the former standalone `image_installer`). This repo doesn't automate that pipeline; this section documents how it works.
+Everything in [Building and Running KNIRVSERVER](#building-and-running-knirvserver) above covers running the binary directly on a host you already have. Production and containerized rollout (including the box behind `testnet-gateway.knirv.com`) goes through tools that live in the private `KNIRV_CORP` repo: `packages/server/os_builder`, `packages/server/container_deployer`, and the installer built into the desktop client at `KNIRV_NETWORK/packages/KNIRVCLIENT` (`knirv-client install`; it replaced the former standalone `image_installer`). This repo doesn't automate that pipeline; this section documents how it works.
 
 ### 1. Build an eBPF-capable OS image (`os_builder`)
 
@@ -273,7 +273,7 @@ Production/container deployment lives in the private `KNIRV_CORP` repo, not in t
 
 ```bash
 # KNIRVSERVER: wrapper-level tests that live in this repo
-cd packages/KNIRVSERVER && go test -v ./integration-tests/...
+cd KNIRV_CORP/packages/server/full_source && go test -v ./integration-tests/...
 
 # Other packages
 cd packages/KNIRVCHAIN && go test -v ./tests/unit/...
@@ -311,7 +311,7 @@ Relevant models:
 ## Conventions
 
 - Each `packages/KNIRV*` is independent: `go mod tidy` and builds run inside the package, not at the root
-- No cross-package Go imports between services; inter-service communication is HTTP, gRPC, or Unix sockets only. The exceptions are the deliberate `replace` directives that let `backend_server` import the `packages/KNIRVSERVER/pkg/knirv*` wrapper modules and the KNIRVINFERENCER library
+- No cross-package Go imports between services; inter-service communication is HTTP, gRPC, or Unix sockets only. The exceptions are the deliberate `replace` directives that let `backend_server` import the `KNIRV_CORP/packages/server/full_source/pkg/knirv*` wrapper modules and the KNIRVINFERENCER library
 - TypeScript: prefer `unknown` over `any`
 - Integration tests hit real services; no mock DB or mock network
 - Oracle routes only mount when an encrypted `root.key` is present in `~/.config/knirv-server/.key/`
@@ -319,9 +319,9 @@ Relevant models:
 
 ## Documentation Index
 
-- [`packages/KNIRVSERVER/README.md`](./packages/KNIRVSERVER/README.md)
+- [`KNIRV_CORP/packages/server/full_source/README.md`](./packages/KNIRVSERVER/README.md)
 - [`../USER_WORKFLOWS_AND_PRODUCTION_PLAN.md`](../USER_WORKFLOWS_AND_PRODUCTION_PLAN.md) (workspace root)
-- [`packages/KNIRVSERVER/server-api.yaml`](./packages/KNIRVSERVER/server-api.yaml)
+- [`KNIRV_CORP/packages/server/full_source/server-api.yaml`](./packages/KNIRVSERVER/server-api.yaml)
 - [`integration-tests/README.md`](./integration-tests/README.md)
 - [`packages/KNIRVGATEWAY/README.md`](./packages/KNIRVGATEWAY/README.md)
 - [`packages/KNIRVAGENT/README.md`](./packages/KNIRVAGENT/README.md)

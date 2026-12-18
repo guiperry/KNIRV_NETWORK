@@ -30,7 +30,7 @@ type rootKeyContent struct {
 
 	// KNIRVORACLE plan-checkout payment processor (root nodes only — see
 	// internal/oracle/payment). Field numbers 1, 2, 29-36 in
-	// KNIRV_CORP/packages/server/backend_server/internal/proto/root_key.proto
+	// KNIRV_CORP/packages/server/full_source/backend_server/internal/proto/root_key.proto
 	// (mirrored in KNIRV_NETWORK/shared-proto/knirvserver/v1/root_key.proto).
 	StripeSecretKey              string
 	StripeWebhookSecret          string

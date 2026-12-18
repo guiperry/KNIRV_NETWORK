@@ -25,17 +25,17 @@ jobs:
           node-version: '18'
 
       - name: Build KNIRVULORA daemon
-        working-directory: packages/KNIRVSERVER
+        working-directory: KNIRV_CORP/packages/server/full_source
         run: make ulora-build
 
       - name: Build unified binary
-        working-directory: packages/KNIRVSERVER
+        working-directory: KNIRV_CORP/packages/server/full_source
         env:
           SKIP_ROOT_KEY: "1"
         run: make binary
 
       - name: Checksum
-        working-directory: packages/KNIRVSERVER/dist
+        working-directory: KNIRV_CORP/packages/server/full_source/dist
         run: |
           sha256sum knirv-server > knirv-server.sha256
           sha256sum ../pkg/knirvulora/bin/ulorad > ../pkg/knirvulora/bin/ulorad.sha256
@@ -50,7 +50,7 @@ jobs:
             --title "auto-release $TAG" \
             --notes "Automated build from commit ${{ github.sha }}" \
             --prerelease \
-            packages/KNIRVSERVER/dist/knirv-server \
-            packages/KNIRVSERVER/dist/knirv-server.sha256 \
-            packages/KNIRVSERVER/pkg/knirvulora/bin/ulorad \
-            packages/KNIRVSERVER/pkg/knirvulora/bin/ulorad.sha256
+            KNIRV_CORP/packages/server/full_source/dist/knirv-server \
+            KNIRV_CORP/packages/server/full_source/dist/knirv-server.sha256 \
+            KNIRV_CORP/packages/server/full_source/pkg/knirvulora/bin/ulorad \
+            KNIRV_CORP/packages/server/full_source/pkg/knirvulora/bin/ulorad.sha256

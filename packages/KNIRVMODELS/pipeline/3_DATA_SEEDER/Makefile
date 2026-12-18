@@ -5,6 +5,11 @@ CUDA_DIR := $(CURDIR)/../../pkg/hashing/methods/cuda
 CUDA_LIB := $(CUDA_DIR)/libcuda_hash.so
 CUDA_SRC := $(CUDA_DIR)/cuda_bridge.cu
 NVCC ?= /usr/local/cuda-12.6/bin/nvcc
+# CUDA library dir used to find libcudart when linking, derived from the NVCC toolkit above;
+# override with 'make CUDA_LIB_DIR=<path>'.
+CUDA_LIB_DIR ?= $(abspath $(dir $(NVCC))/../lib64)
+CGO_LDFLAGS := $(strip $(CGO_LDFLAGS) -L$(CUDA_LIB_DIR) -Wl,-rpath,$(CUDA_LIB_DIR))
+export CGO_LDFLAGS
 # sm_52 keeps the library loadable on older GPUs; sm_86 (RTX 3060, Ampere) is built
 # natively, with PTX for newer GPUs. Without the native target the driver JIT-compiles
 # the PTX on every load.

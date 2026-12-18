@@ -61,7 +61,7 @@ func adminTokenExpIsNumber(tokenString string) bool {
 }
 
 // adminClaims mirrors backend_server's UserClaims shape
-// (KNIRV_CORP/packages/server/backend_server/internal/web/middleware/auth.go)
+// (KNIRV_CORP/packages/server/full_source/backend_server/internal/web/middleware/auth.go)
 // closely enough to decode the same tokens it issues — just the Role field,
 // since that's all requireAdminJWT needs.
 type adminClaims struct {
@@ -72,7 +72,7 @@ type adminClaims struct {
 // adminJWTSecret resolves the shared JWT secret backend_server signs tokens
 // with. KNIRVGATEWAY has no YAML config loader (see internal/config —
 // env-vars-only via godotenv), so unlike KNIRVSERVER's equivalent
-// jwtSigningSecret() (packages/KNIRVSERVER/main.go), this can only read the
+// jwtSigningSecret() (KNIRV_CORP/packages/server/full_source/main.go), this can only read the
 // env var — there is no security.jwt_secret/auth.jwt_secret YAML fallback
 // here. KNIRV_JWT_SECRET MUST be exported into KNIRVGATEWAY's environment
 // (it inherits from whatever process spawns it, see
@@ -87,7 +87,7 @@ func adminJWTSecret() string {
 // backend JWT secret and requires its role claim to be "admin". This is a
 // minimal, KNIRVGATEWAY-local equivalent of backend_server's
 // middleware.RequireRole("admin")
-// (KNIRV_CORP/packages/server/backend_server/internal/web/middleware/rbac.go)
+// (KNIRV_CORP/packages/server/full_source/backend_server/internal/web/middleware/rbac.go)
 // — duplicated rather than imported because backend_server is a separate Go
 // module in a separate repo and this codebase's convention is no
 // cross-package Go imports between services (see CLAUDE.md). Unlike

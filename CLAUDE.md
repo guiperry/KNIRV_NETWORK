@@ -2,11 +2,11 @@
 
 ## Project Overview
 
-KNIRV Network is a multi-package platform for guarded AI agent execution. Policies and guardrails wrap agent actions before they run, executions get recorded in audit trails, and failures get mined into reusable `skill.md` knowledge instead of disappearing into a log file nobody rereads. `KNIRVSERVER` is the single entry point. Embedding is two-level: the KNIRVSERVER launcher embeds and runs `backend_server`, `ulorad` (KNIRVULORA) and `knirvagent`; `backend_server` (source in the sibling `KNIRV_CORP` repo) embeds and runs KNIRVGATEWAY, KNIRVCHAIN, KNIRVGRAPH, KNIRVORACLE, KNIRVMODELS, and KNIRVARENA via the `packages/KNIRVSERVER/pkg/knirv*` wrapper modules. KNIRVMONITOR is compiled into KNIRVSERVER itself (`internal/monitor`). No shared database — services coordinate over Unix sockets and a handful of TCP ports.
+KNIRV Network is a multi-package platform for guarded AI agent execution. Policies and guardrails wrap agent actions before they run, executions get recorded in audit trails, and failures get mined into reusable `skill.md` knowledge instead of disappearing into a log file nobody rereads. `KNIRVSERVER` is the single entry point. Embedding is two-level: the KNIRVSERVER launcher embeds and runs `backend_server`, `ulorad` (KNIRVULORA) and `knirvagent`; `backend_server` (source in the sibling `KNIRV_CORP` repo) embeds and runs KNIRVGATEWAY, KNIRVCHAIN, KNIRVGRAPH, KNIRVORACLE, KNIRVMODELS, and KNIRVARENA via the `KNIRV_CORP/packages/server/full_source/pkg/knirv*` wrapper modules. KNIRVMONITOR is compiled into KNIRVSERVER itself (`internal/monitor`). No shared database — services coordinate over Unix sockets and a handful of TCP ports.
 
 The repo's own `README.md` flags this explicitly, and it applies here too: **treat "sovereign layers," "IBC," "D-TEN," and similar long-range framing as roadmap language, not a description of the current codebase**, unless a specific file or endpoint backs it up.
 
-Oracle service runs under KNIRVSERVER (root nodes only, via an encrypted `root.key` loaded from `~/.config/knirv-server/.key/root.key`, falling back to `~/.config/knirv-server/root.key`; under `sudo` the invoking user's home is checked too — see `packages/KNIRVSERVER/pkg/knirvoracle/rootkey.go`). KNIRVGATEWAY does not launch or manage the oracle process — `backend_server` does that via `pkg/knirvoracle` — but on root nodes KNIRVGATEWAY does proxy `/oracle/*` traffic to it over `oracle.sock` (`packages/KNIRVGATEWAY/internal/server/server.go`); on non-root nodes it forwards oracle requests to a public upstream gateway instead (`defaultOracleGatewayURL`).
+Oracle service runs under KNIRVSERVER (root nodes only, via an encrypted `root.key` loaded from `~/.config/knirv-server/.key/root.key`, falling back to `~/.config/knirv-server/root.key`; under `sudo` the invoking user's home is checked too — see `KNIRV_CORP/packages/server/full_source/pkg/knirvoracle/rootkey.go`). KNIRVGATEWAY does not launch or manage the oracle process — `backend_server` does that via `pkg/knirvoracle` — but on root nodes KNIRVGATEWAY does proxy `/oracle/*` traffic to it over `oracle.sock` (`packages/KNIRVGATEWAY/internal/server/server.go`); on non-root nodes it forwards oracle requests to a public upstream gateway instead (`defaultOracleGatewayURL`).
 
 ## Component Map
 
@@ -14,7 +14,7 @@ Oracle service runs under KNIRVSERVER (root nodes only, via an encrypted `root.k
 
 | Package | Tech | Module / entry |
 |---------|------|-----------------|
-| `packages/KNIRVSERVER` | Go + Next.js | `go.mod` module `knirv-server`. Entry point — launcher (`internal/launcher`), router/proxy, TLS, updater, agent control plane, Transaction/Validation chains, KNIRVMONITOR, embedded frontend. Hosts the `pkg/knirv*` wrapper modules (each carries a compiled binary in `pkg/<name>/bin/`). |
+| `KNIRV_CORP/packages/server/full_source` | Go + Next.js | `go.mod` module `knirv-server`. Entry point — launcher (`internal/launcher`), router/proxy, TLS, updater, agent control plane, Transaction/Validation chains, KNIRVMONITOR, embedded frontend. Hosts the `pkg/knirv*` wrapper modules (each carries a compiled binary in `pkg/<name>/bin/`). |
 | `packages/KNIRVCHAIN` | Go | `go.mod`. Node/agent registries, P2P discovery, mining, validation, wallet, data engine, `SYNDICATE_*` tx types. Entry `cmd/knirvchain`. |
 | `packages/KNIRVGATEWAY` | Go 1.26 | `go.mod`. Public portal, DHT/TURN, tunnel registry, auth, payments, operator/URI routing, omnichannel Matrix bridge (`internal/bridge`, vendored Tuwunel via `make vendor-tuwunel`). Entry `cmd/gateway`. |
 | `packages/KNIRVGRAPH` | Go + TS | Knowledge graph — NRV, ErrorNodes/SkillNodes, Proof-of-Solution, NRN economics, React graph explorer. Entries `cmd/node`, `cmd/cli`. |
@@ -31,19 +31,19 @@ Oracle service runs under KNIRVSERVER (root nodes only, via an encrypted `root.k
 
 Other top-level dirs actually present: `integration-tests/` (Go, real services, no mocks), `modp/` (P-language formal verification), `shared-proto/`, `scripts/`, `docs/`, `test-reports/`, and `websites/` (`KNIRV.NETWORK/`, `REGISTRY.KNIRV.NETWORK/` Cloudflare Worker, `SYNDICATE.KNIRV.NETWORK/` static bounty-network site).
 
-**Not real — do not go looking for these:** `devtools/` (no such directory anywhere in this repo), `packages/KNIRVHEART`, `packages/KNIRVMONITOR` (now `packages/KNIRVSERVER/internal/monitor`), `packages/KNIRVSERVER/desktop` (no Electron desktop here; the desktop app is `KNIRV_CORP/packages/client`, Go/Fyne), `packages/KNIRVSERVER/bin/root.key`, `packages/KNIRVCONTROLLER` (removed from this repo — the end-user app now lives only in the **separate `KNIRV_CORP` repo** at `KNIRV_CORP/packages/controller`, a React/TS + Vite app with a Cloudflare Worker API and Capacitor Android/iOS wrappers), `packages/KNIRVBRIDGE` (the browser wallet extension package no longer exists in this repo), `websites/KNIRVHUB`, `websites/KNIRVRAMP`. If you find yourself about to reference any of these, stop and re-check against the actual directory tree — this file has drifted this way before.
+**Not real — do not go looking for these:** `devtools/` (no such directory anywhere in this repo), `packages/KNIRVHEART`, `packages/KNIRVMONITOR` (now `KNIRV_CORP/packages/server/full_source/internal/monitor`), `KNIRV_CORP/packages/server/full_source/desktop` (no Electron desktop here; the desktop app is `KNIRV_NETWORK/packages/KNIRVCLIENT`, Go/Fyne), `KNIRV_CORP/packages/server/full_source/bin/root.key`, `packages/KNIRVCONTROLLER` (removed from this repo — the end-user app now lives only in the **separate `KNIRV_CORP` repo** at `KNIRV_CORP/packages/controller`, a React/TS + Vite app with a Cloudflare Worker API and Capacitor Android/iOS wrappers), `packages/KNIRVBRIDGE` (the browser wallet extension package no longer exists in this repo), `websites/KNIRVHUB`, `websites/KNIRVRAMP`. If you find yourself about to reference any of these, stop and re-check against the actual directory tree — this file has drifted this way before.
 
-**KNIRVSHELL is referenced but not a package.** `knirvshell` still appears in live code (`packages/KNIRVGATEWAY/internal/server/server.go`'s `shellProxy`/`ShellSocketPath` at `/api/knirvshell/`; `packages/KNIRVSERVER/internal/launcher/launcher.go` sets `KNIRV_KNIRVCLI_PATH` to `<binDir>/knirvshell`), but there is no `packages/KNIRVSHELL`, no `packages/KNIRVSERVER/pkg/knirvshell/`, and the old `CLI_Migration.md` plan doc is gone. Don't assume a `knirvshell` package exists — check `packages/KNIRVSERVER/pkg/` first.
+**KNIRVSHELL is referenced but not a package.** `knirvshell` still appears in live code (`packages/KNIRVGATEWAY/internal/server/server.go`'s `shellProxy`/`ShellSocketPath` at `/api/knirvshell/`; `KNIRV_CORP/packages/server/full_source/internal/launcher/launcher.go` sets `KNIRV_KNIRVCLI_PATH` to `<binDir>/knirvshell`), but there is no `packages/KNIRVSHELL`, no `KNIRV_CORP/packages/server/full_source/pkg/knirvshell/`, and the old `CLI_Migration.md` plan doc is gone. Don't assume a `knirvshell` package exists — check `KNIRV_CORP/packages/server/full_source/pkg/` first.
 
 ## Architecture
 
 **Entry points:**
-- KNIRVSERVER: `packages/KNIRVSERVER/main.go` → `internal/launcher/launcher.go` (embeds `bin/backend_server`, `config/*`, `frontend/out/*`; the agent and ULoRA binaries come via `pkg/knirvagent` / `pkg/knirvulora`, which extract and run them; `make binary` builds `ulorad` first via `ulora-build`). Start order: agent control → prod credential/TLS check → text-embedder/IPFS/Xion (non-fatal) → ulorad → local inference env (`startLocalInference`, unless `-no-llama`) → backend_server (which starts the model harness) → MiniCPM vision server once the harness settles (`internal/vlmserver`, planned from host resources at start) → Transaction Chain → Validation Chain → KNIRVMONITOR → HTTP server. Real backend source is in the **separate `KNIRV_CORP` repo**: `KNIRV_CORP/packages/server/backend_server/cmd/backend_server/main.go` (note: directory is `backend_server`, not `backend`). `packages/KNIRVSERVER/backend` does not exist in this repo — the backend ships here only as a vendored compiled binary via `//go:embed bin/backend_server`.
+- KNIRVSERVER: `KNIRV_CORP/packages/server/full_source/main.go` → `internal/launcher/launcher.go` (embeds `bin/backend_server`, `config/*`, `frontend/out/*`; the agent and ULoRA binaries come via `pkg/knirvagent` / `pkg/knirvulora`, which extract and run them; `make binary` builds `ulorad` first via `ulora-build`). Start order: agent control → prod credential/TLS check → text-embedder/IPFS/Xion (non-fatal) → ulorad → local inference env (`startLocalInference`, unless `-no-llama`) → backend_server (which starts the model harness) → MiniCPM vision server once the harness settles (`internal/vlmserver`, planned from host resources at start) → Transaction Chain → Validation Chain → KNIRVMONITOR → HTTP server. Real backend source is in the **separate `KNIRV_CORP` repo**: `KNIRV_CORP/packages/server/full_source/backend_server/cmd/backend_server/main.go` (note: directory is `backend_server`, not `backend`). `KNIRV_CORP/packages/server/full_source/backend` does not exist in this repo — the backend ships here only as a vendored compiled binary via `//go:embed bin/backend_server`.
 - KNIRVGATEWAY: `packages/KNIRVGATEWAY/cmd/gateway/main.go` → `packages/KNIRVGATEWAY/internal/server/`
 - KNIRVCHAIN: `packages/KNIRVCHAIN/cmd/knirvchain/` → `packages/KNIRVCHAIN/internal/`
-- `backend_server`'s `go.mod` `replace`s point into this repo: `packages/KNIRVSERVER/pkg/{knirvgateway,knirvchain,knirvgraph,knirvoracle,knirvmodels,knirvarena}` and `packages/KNIRVINFERENCER`. Changing those modules' APIs can break the KNIRV_CORP build.
+- `backend_server`'s `go.mod` `replace`s point into this repo: `KNIRV_CORP/packages/server/full_source/pkg/{knirvgateway,knirvchain,knirvgraph,knirvoracle,knirvmodels,knirvarena}` and `packages/KNIRVINFERENCER`. Changing those modules' APIs can break the KNIRV_CORP build.
 
-**KNIRVSERVER internals (in `KNIRV_CORP/packages/server/backend_server`, NOT in this repo):** cognitive engine, onboarding, plugin server, guardrail handlers, DVE creation/evidence, CLI-supervisor relay, badges, actuarial syndicate, eBPF, embedded-service startup (gateway/chain/graph/oracle/models/arena), keyfile (root.key/boot.key decryption). To inspect or change this logic you need the sibling `KNIRV_CORP` checkout — it is not present in `KNIRV_NETWORK`.
+**KNIRVSERVER internals (in `KNIRV_CORP/packages/server/full_source/backend_server`, NOT in this repo):** cognitive engine, onboarding, plugin server, guardrail handlers, DVE creation/evidence, CLI-supervisor relay, badges, actuarial syndicate, eBPF, embedded-service startup (gateway/chain/graph/oracle/models/arena), keyfile (root.key/boot.key decryption). To inspect or change this logic you need the sibling `KNIRV_CORP` checkout — it is not present in `KNIRV_NETWORK`.
 
 **KNIRVCHAIN internals:** `internal/mining/` · `internal/validation/` · `internal/auth/` · `internal/cache/` · `internal/database/` · `internal/agent/` · `internal/pricing/` · `internal/classifier/` · `internal/resilience/` · `internal/security/` · `internal/tracing/`
 
@@ -69,21 +69,21 @@ make testnet-status                     # show KNIRVSERVER health/status
 make testnet-tests                      # start testnet + run integration tests
 make health-check                       # check KNIRVSERVER health
 make build-all                          # build every package in packages/ (incl. KNIRVULORA, KNIRVINFERENCER)
-make -C packages/KNIRVSERVER binary    # full from-source rebuild (needs ../KNIRV_CORP for backend_server)
+make -C KNIRV_CORP/packages/server/full_source binary    # full from-source rebuild (needs ../KNIRV_CORP for backend_server)
 make test-modp                          # run ModP formal-verification tests
 ```
 
 Run `make help` for the full target list — it's long (build-/test- targets per package, ModP variants, protobuf/binary sync). `make docs` and `make deploy-full` do **not** exist; don't invoke them.
 
 **Testnet entry point:** there is no separate `--testnet` binary invocation — KNIRVSERVER defaults to testnet mode unless you pass `-prod`, `-dev`, or `-ent`. Other launcher flags: `-config`, `-user-id-tag`, `-port`, `-host`, `-models` (ASIC driver), `-pipeline`, `-direct`, `-no-llama` (local inference is on by default; `-no-llama` turns the model harness and the MiniCPM server off).
-**Testnet config:** `packages/KNIRVSERVER/config/testnet.yaml`
-**Confirmed service ports:** KNIRVSERVER wrapper `:8090` · embedded backend API `:8082` · KNIRVGATEWAY `:8080` by default, `:8888` in `packages/KNIRVGATEWAY/.env.testnet` · P2P `:4001` · metrics `:9090`. KNIRVCHAIN, KNIRVGRAPH, ULoRA, and KNIRVMONITOR mostly communicate over Unix sockets rather than fixed TCP ports when run under KNIRVSERVER — don't assume a port for them without checking `packages/KNIRVSERVER/config/*.yaml` first.
+**Testnet config:** `KNIRV_CORP/packages/server/full_source/config/testnet.yaml`
+**Confirmed service ports:** KNIRVSERVER wrapper `:8090` · embedded backend API `:8082` · KNIRVGATEWAY `:8080` by default, `:8888` in `packages/KNIRVGATEWAY/.env.testnet` · P2P `:4001` · metrics `:9090`. KNIRVCHAIN, KNIRVGRAPH, ULoRA, and KNIRVMONITOR mostly communicate over Unix sockets rather than fixed TCP ports when run under KNIRVSERVER — don't assume a port for them without checking `KNIRV_CORP/packages/server/full_source/config/*.yaml` first.
 **Health check:** `curl http://localhost:8090/health`
 
 ## Go Tests (Per Package)
 
 ```bash
-cd packages/KNIRVSERVER && go test -v ./integration-tests/...   # wrapper-level only; backend_server's own tests live in KNIRV_CORP
+cd KNIRV_CORP/packages/server/full_source && go test -v ./integration-tests/...   # wrapper-level only; backend_server's own tests live in KNIRV_CORP
 cd packages/KNIRVCHAIN && go test -v ./tests/unit/...
 cd packages/KNIRVGATEWAY && go test -v ./...
 cd packages/KNIRVGRAPH && go test -v ./...
@@ -141,7 +141,7 @@ Key files: `src/components/KNIRVANAGameVisualization.tsx` · `src/components/gam
 
 ## KNIRVSERVER Frontend
 
-Next.js: `packages/KNIRVSERVER/frontend/` · built to `packages/KNIRVSERVER/frontend/out/` (embedded into the Go binary via `go:embed` — frontend changes are invisible in a running server until both `npm run build` here AND `go build` in KNIRVSERVER complete)
+Next.js: `KNIRV_CORP/packages/server/full_source/frontend/` · built to `KNIRV_CORP/packages/server/full_source/frontend/out/` (embedded into the Go binary via `go:embed` — frontend changes are invisible in a running server until both `npm run build` here AND `go build` in KNIRVSERVER complete)
 
 Key components: `src/components/dashboard/badge-lab-panel.tsx` · `src/components/dashboard/policy-editor.tsx` · `src/components/onboarding/onboarding-guide.tsx`
 
@@ -157,7 +157,7 @@ Key components: `src/components/dashboard/badge-lab-panel.tsx` · `src/component
 
 ## Production / Docs
 
-`packages/KNIRVSERVER/config/production.yaml` · `packages/KNIRVSERVER/docs/Container_Privileges_Guide.md` · `packages/KNIRVSERVER/docs/EBPF_DEPLOYMENT_GUIDE.md` · `packages/KNIRVSERVER/docs/eBPF_Integration_Guide.md` · `packages/KNIRVSERVER/docs/Gateway_Proxy_Strategy.md`. Container/image deployment is in KNIRV_CORP (`packages/server/{os_builder,container_deployer}`, `packages/client` → `knirv-client install`); see README "Deployment".
+`KNIRV_CORP/packages/server/full_source/config/production.yaml` · `KNIRV_CORP/packages/server/full_source/docs/Container_Privileges_Guide.md` · `KNIRV_CORP/packages/server/full_source/docs/EBPF_DEPLOYMENT_GUIDE.md` · `KNIRV_CORP/packages/server/full_source/docs/eBPF_Integration_Guide.md` · `KNIRV_CORP/packages/server/full_source/docs/Gateway_Proxy_Strategy.md`. Container/image deployment is in KNIRV_CORP (`packages/server/{os_builder,container_deployer}`, `KNIRV_NETWORK/packages/KNIRVCLIENT` → `knirv-client install`); see README "Deployment".
 
 Note: `production.yaml` has historically shipped with eBPF monitoring, Cognitive Engine, and blockchain integration **disabled by default via feature flags**, even though the underlying subsystems are implemented in code. If a "missing" production feature turns out to be implemented but inert, check feature flags here before assuming it's unbuilt.
 

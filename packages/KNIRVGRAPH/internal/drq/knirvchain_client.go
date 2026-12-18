@@ -55,7 +55,7 @@ type knirvchainEventBundleReceipt struct {
 }
 
 // defaultChainSocketPath is KNIRVSERVER's well-known fallback chain socket
-// location (packages/KNIRVSERVER/pkg/knirvchain/manager.go's
+// location (KNIRV_CORP/packages/server/full_source/pkg/knirvchain/manager.go's
 // appDataDir/"sockets"/"chain.sock", where appDataDir defaults to
 // /var/lib/knirvserver) — the same default KNIRVGATEWAY's CHAIN_SOCKET_PATH
 // and this package's own getOracleSocketPath()/embedding_model.go resolve

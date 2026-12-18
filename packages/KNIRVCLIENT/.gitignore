@@ -1,0 +1,7 @@
+arena/node_modules/
+arena/dist/*
+!arena/dist/.keep
+arena/coverage/
+arena/test-results/
+arena/dist-pwa/
+arena/temp/

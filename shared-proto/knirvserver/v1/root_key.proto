@@ -5,7 +5,7 @@ package KNIRVSERVER;
 option go_package = "./;proto";
 
 // RootKeyFileContentProto holds all secrets stored in the AES-encrypted root.key file
-// loaded by KNIRVSERVER root nodes (packages/KNIRVSERVER/bin/root.key).
+// loaded by KNIRVSERVER root nodes (KNIRV_CORP/packages/server/full_source/bin/root.key).
 // Access gated by ORACLE_KEY_PASSWORD env var; presence enables /oracle/ routes.
 // For the KNIRVCHAIN variant, see knirvchain/v1/root_key.proto.
 message RootKeyFileContentProto {
@@ -48,7 +48,7 @@ message RootKeyFileContentProto {
 
   // KNIRVORACLE plan-checkout payment processor (root nodes only — see
   // packages/KNIRVORACLE/internal/oracle/payment). Mirrors
-  // KNIRV_CORP/packages/server/backend_server/internal/proto/root_key.proto —
+  // KNIRV_CORP/packages/server/full_source/backend_server/internal/proto/root_key.proto —
   // keep field numbers identical across both copies.
   bool payment_processor_enabled = 29;
   string stripe_professional_price_id = 30;
@@ -65,7 +65,7 @@ message RootKeyFileContentProto {
 
   // KNIRV Controller WASM control plane wasm-publisher service signer
   // (secp256k1 private key, hex). Mirrors
-  // KNIRV_CORP/packages/server/backend_server/internal/proto/root_key.proto —
+  // KNIRV_CORP/packages/server/full_source/backend_server/internal/proto/root_key.proto —
   // keep field numbers identical across both copies.
   string wasm_publisher_private_key_hex = 37;
 

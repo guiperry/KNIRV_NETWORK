@@ -40,7 +40,7 @@ owner's Q357 recommendation and is not done here.
 ## B. Xion (owner Q358): CometBFT P2P inbound 26656 stays
 
 - Xion P2P inbound `26656/tcp` is an allowed exception. Full-node inbound P2P stays.
-- Source: `KNIRV_NETWORK/packages/KNIRVSERVER/internal/launcher/launcher.go:566-567`
+- Source: `KNIRV_CORP/packages/server/full_source/internal/launcher/launcher.go:566-567`
   (`xiond start` passes `--rpc.laddr tcp://127.0.0.1:26657` but no `--p2p.laddr`, so CometBFT
   binds its default `tcp://0.0.0.0:26656`).
 - Verified read-only on 2026-11-29: no uncommitted or committed change sets a loopback

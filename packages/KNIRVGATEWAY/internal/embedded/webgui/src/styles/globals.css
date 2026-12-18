@@ -1,7 +1,7 @@
 /* Tailwind utilities only (no preflight/base) — this app is styled primarily
    with Bootstrap, so Tailwind's element reset is deliberately skipped to avoid
    clobbering Bootstrap's own defaults. Needed by the restored constellation
-   menu (packages/KNIRVSERVER/frontend originally), which is Tailwind-authored. */
+   menu (KNIRV_CORP/packages/server/full_source/frontend originally), which is Tailwind-authored. */
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 
@@ -31,7 +31,7 @@
 }
 
 /* shadcn/ui tokens, ported alongside the restored constellation menu's
-   settings-modal (packages/KNIRVSERVER/frontend/src/app/globals.css).
+   settings-modal (KNIRV_CORP/packages/server/full_source/frontend/src/app/globals.css).
    Namespaced (--knirv-*) so they can't collide with this app's existing
    CSS variables of the same shadcn names. */
 :root {

@@ -3,7 +3,7 @@
 // query D1 directly. This intentionally duplicates path-resolution logic
 // that already exists in two other places — backend_server's
 // internal/config/root_key_config.go (KNIRV_CORP) and this repo's
-// packages/KNIRVSERVER/pkg/knirvoracle/rootkey.go — rather than importing
+// KNIRV_CORP/packages/server/full_source/pkg/knirvoracle/rootkey.go — rather than importing
 // either: backend_server is a separate Go module in a separate repo, and
 // pkg/knirvoracle is scoped to KNIRVSERVER's own tree, not meant to be
 // imported cross-package by KNIRVGATEWAY (see CLAUDE.md's "no cross-package

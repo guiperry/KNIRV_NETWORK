@@ -197,3 +197,12 @@ packages/KNIRVSERVER/pkg/embedded/knirvbao/plugin/assets/knirv_core.wasm
 packages/KNIRVSERVER/pkg/embedded/validationchain/bin/validationchain.prebuilt.bak
 packages/KNIRVSERVER/vlm-provision
 /.ua/.trash-1796798832
+
+# --- migrated 2026-12-16: client moved here from KNIRV_CORP/packages/client
+packages/KNIRVCLIENT/build/knirv-client-darwin-amd64
+packages/KNIRVCLIENT/build/knirv-client-darwin-arm64
+packages/KNIRVCLIENT/build/knirv-client-linux-amd64
+packages/KNIRVCLIENT/build/knirv-client-linux-arm64
+packages/KNIRVCLIENT/build/knirv-client-windows-amd64.exe
+packages/KNIRVCLIENT/build/checksums.sha256
+packages/KNIRVCLIENT/bin/knirvagent.wasm

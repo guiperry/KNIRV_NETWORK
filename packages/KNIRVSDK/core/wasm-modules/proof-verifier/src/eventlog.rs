@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn verifies_go_canonical_event_chain() {
         let vector: Value = serde_json::from_str(include_str!(
-            "../../../../../KNIRVSERVER/internal/dveevidence/testdata/eventlog_golden.json"
+            "../../../../../../../KNIRV_CORP/packages/server/full_source/internal/dveevidence/testdata/eventlog_golden.json"
         ))
         .unwrap();
         let events = serde_json::to_string(&vector["events"]).unwrap();

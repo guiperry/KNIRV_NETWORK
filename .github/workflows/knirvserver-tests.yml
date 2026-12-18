@@ -12,13 +12,13 @@ name: KNIRVSERVER launcher tests (gateway link required)
 on:
   pull_request:
     paths:
-      - 'packages/KNIRVSERVER/**'
+      - 'KNIRV_CORP/packages/server/full_source/**'
       - 'packages/KNIRVGATEWAY/internal/cloudflare/**'
       - 'packages/KNIRVSDK/go-package/**'
       - '.github/workflows/knirvserver-tests.yml'
   push:
     paths:
-      - 'packages/KNIRVSERVER/**'
+      - 'KNIRV_CORP/packages/server/full_source/**'
       - 'packages/KNIRVGATEWAY/internal/cloudflare/**'
       - 'packages/KNIRVSDK/go-package/**'
       - '.github/workflows/knirvserver-tests.yml'
@@ -92,9 +92,9 @@ jobs:
       # match tracked files and need no build step.
       - name: build embedded validation chain (go:embed input)
         run: make validation-chain-build
-        working-directory: packages/KNIRVSERVER
+        working-directory: KNIRV_CORP/packages/server/full_source
         env:
-          KNIRVSERVER_BACKEND_DIR: ${{ github.workspace }}/KNIRV_CORP/packages/server/backend_server
+          KNIRVSERVER_BACKEND_DIR: ${{ github.workspace }}/KNIRV_CORP/packages/server/full_source/backend_server
       # Fails loudly if the gateway-link tests are not compiled in. Without this a
       # fresh checkout (gateway sources or launcher tests untracked) passes green
       # with the gate silently absent. Check git status / git ls-files if it fires.
@@ -109,10 +109,10 @@ jobs:
             fi
           done
           exit $fail
-        working-directory: packages/KNIRVSERVER
+        working-directory: KNIRV_CORP/packages/server/full_source
       - name: go vet (launcher)
         run: go vet ./internal/launcher/
-        working-directory: packages/KNIRVSERVER
+        working-directory: KNIRV_CORP/packages/server/full_source
       - name: go test (launcher, gateway link required)
         run: go test -count=1 -timeout 900s ./internal/launcher/
-        working-directory: packages/KNIRVSERVER
+        working-directory: KNIRV_CORP/packages/server/full_source

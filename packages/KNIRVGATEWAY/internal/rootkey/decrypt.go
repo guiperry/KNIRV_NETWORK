@@ -8,7 +8,7 @@ import (
 )
 
 // Scrypt parameters — must exactly match
-// KNIRV_CORP/packages/server/backend_server/internal/utils/crypto_utils.go's
+// KNIRV_CORP/packages/server/full_source/backend_server/internal/utils/crypto_utils.go's
 // ScryptN/ScryptR/ScryptP/KeyLen, since that's what encrypted this file.
 const (
 	scryptN = 32768
@@ -17,7 +17,7 @@ const (
 	keyLen  = 32
 )
 
-// Field numbers from KNIRV_CORP/packages/server/backend_server/internal/proto/root_key.proto.
+// Field numbers from KNIRV_CORP/packages/server/full_source/backend_server/internal/proto/root_key.proto.
 const (
 	envelopeFieldEncryptedContent = 1
 	envelopeFieldSalt             = 2

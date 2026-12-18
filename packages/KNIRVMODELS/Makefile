@@ -25,6 +25,12 @@ LLVM_STRIP=llvm-strip
 
 # CUDA compiler for the data-seeder helper; override with `make NVCC=<path>`.
 NVCC ?= /usr/local/cuda-12.6/bin/nvcc
+# CUDA library dir used to find libcudart when linking the data seeder, derived from the NVCC
+# toolkit above; override with 'make CUDA_LIB_DIR=<path>'. libcudart.so is not in the linker's
+# default search path, and cgo only finds it when the caller's environment sets CGO_LDFLAGS
+# (e.g. /etc/profile.d/cuda-gorgonia.sh in login shells).
+CUDA_LIB_DIR ?= $(abspath $(dir $(NVCC))/../lib64)
+CUDA_LINK_FLAGS = -L$(CUDA_LIB_DIR) -Wl,-rpath,$(CUDA_LIB_DIR)
 
 
 .PHONY: all build clean test proto ebpf deps help llama-build llama-clean test-llama test-harness teacher build-asic-test build-probe build-probe build-probe-v2 build-protocol-discover build-monitor build-diagnostics deploy deploy-probe deploy-probe-v2 deploy-protocol-discover deploy-monitor build-pipeline-all build-cuda-hash build-data-connector build-data-mapper build-data-encoder build-data-seeder build-data-trainer build-heart-decision-trainer build-heart-decision-wasi test-heart-decision test-head hands-build smoke-models build-knirvbase
@@ -372,7 +378,8 @@ build-cuda-hash:
 build-data-seeder: build-cuda-hash
 	@echo "🔨 Building data-seeder from 3_DATA_SEEDER..."
 	@mkdir -p $(EMBED_DIR)
-	cd $(PIPELINE_DIR)/3_DATA_SEEDER && go build -ldflags "-s -w" -o ../../$(EMBED_DIR)/data-seeder ./cmd/data-seeder
+	@test -e "$(CUDA_LIB_DIR)/libcudart.so" || { echo "❌ libcudart.so not found in $(CUDA_LIB_DIR); install the CUDA toolkit or run make CUDA_LIB_DIR=<path> build-data-seeder"; exit 1; }
+	cd $(PIPELINE_DIR)/3_DATA_SEEDER && CGO_LDFLAGS="$(strip $(CGO_LDFLAGS) $(CUDA_LINK_FLAGS))" go build -ldflags "-s -w" -o ../../$(EMBED_DIR)/data-seeder ./cmd/data-seeder
 	@cp pkg/hashing/methods/cuda/libcuda_hash.so $(EMBED_DIR)/libcuda_hash.so
 	@echo "✅ Built: $(EMBED_DIR)/data-seeder (+ libcuda_hash.so)"
 

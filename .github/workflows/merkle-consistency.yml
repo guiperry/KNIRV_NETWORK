@@ -23,6 +23,6 @@ jobs:
       - run: go test ./internal/blockchain -run TestMMRSharedGoldenVectors -count=1
         working-directory: KNIRV_NETWORK/packages/KNIRVCHAIN
       - run: go test ./internal/knirvverify -run TestSharedGoldenVectors -count=1
-        working-directory: KNIRV_CORP/packages/server/backend_server
+        working-directory: KNIRV_CORP/packages/server/full_source/backend_server
       - run: cargo test --manifest-path packages/KNIRVSDK/core/wasm-modules/dve-verifier/Cargo.toml
         working-directory: KNIRV_NETWORK

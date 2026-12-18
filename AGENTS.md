@@ -2,14 +2,14 @@
 
 ## Project Overview
 
-KNIRV Network — Decentralized Trusted Execution Network (D-TEN). Turns AI failures into reusable `skill.md` knowledge. Treat "sovereign layers", "IBC" and "D-TEN" as roadmap language unless a specific file or endpoint backs it up. Oracle consolidated into `packages/KNIRVSERVER` (root nodes only, via an encrypted `root.key` in `~/.config/knirv-server/.key/`). KNIRVGATEWAY no longer manages oracle.
+KNIRV Network — Decentralized Trusted Execution Network (D-TEN). Turns AI failures into reusable `skill.md` knowledge. Treat "sovereign layers", "IBC" and "D-TEN" as roadmap language unless a specific file or endpoint backs it up. Oracle consolidated into `KNIRV_CORP/packages/server/full_source` (root nodes only, via an encrypted `root.key` in `~/.config/knirv-server/.key/`). KNIRVGATEWAY no longer manages oracle.
 
 ## Component Map
 
 | Package | Tech | Module file |
 |---------|------|-------------|
 | `packages/KNIRVCHAIN` | Go | `packages/KNIRVCHAIN/go.mod` |
-| `packages/KNIRVSERVER` | Go 1.25+ | `packages/KNIRVSERVER/go.mod` (backend_server binary is vendored via `//go:embed bin/backend_server`; its source lives in the separate `KNIRV_CORP` repo at `KNIRV_CORP/packages/server/backend_server`, not under `packages/KNIRVSERVER/backend`) |
+| `KNIRV_CORP/packages/server/full_source` | Go 1.25+ | `KNIRV_CORP/packages/server/full_source/go.mod` (backend_server binary is vendored via `//go:embed bin/backend_server`; its source lives in the separate `KNIRV_CORP` repo at `KNIRV_CORP/packages/server/full_source/backend_server`, not under `KNIRV_CORP/packages/server/full_source/backend`) |
 | `packages/KNIRVGATEWAY` | Go | `packages/KNIRVGATEWAY/go.mod` |
 | `packages/KNIRVBASE/ts` | Node 18+ | `packages/KNIRVBASE/ts/package-lock.json` |
 | `packages/KNIRVARENA` | TS/React/Three.js | `packages/KNIRVARENA/src/` |
@@ -28,11 +28,11 @@ UnifiedMemorySystem — All knowledge representation in one module.
 ## Architecture
 
 **Entry points:**
-- KNIRVSERVER: `packages/KNIRVSERVER/main.go` (launcher — spawns the embedded `backend_server` binary as a subprocess) → real backend source is in the **separate `KNIRV_CORP` repo**: `KNIRV_CORP/packages/server/backend_server/cmd/backend_server/main.go`
+- KNIRVSERVER: `KNIRV_CORP/packages/server/full_source/main.go` (launcher — spawns the embedded `backend_server` binary as a subprocess) → real backend source is in the **separate `KNIRV_CORP` repo**: `KNIRV_CORP/packages/server/full_source/backend_server/cmd/backend_server/main.go`
 - KNIRVGATEWAY: `packages/KNIRVGATEWAY/cmd/gateway/main.go` → `packages/KNIRVGATEWAY/internal/server/`
 - KNIRVCHAIN: `packages/KNIRVCHAIN/cmd/knirvchain/` → `packages/KNIRVCHAIN/internal/`
 
-**KNIRVSERVER internals (in `KNIRV_CORP/packages/server/backend_server`, NOT in this repo):** `internal/services/cognitiveengine/cognitive_engine.go` · `internal/services/onboarding/` · `internal/services/pluginserver/` · `internal/web/guardrail_handlers.go` · `internal/oracle/` (root-node only) · `keyfile/` (root.key / boot.key decryption — auth, login, Cloudflare-creds-from-root.key logic live here)
+**KNIRVSERVER internals (in `KNIRV_CORP/packages/server/full_source/backend_server`, NOT in this repo):** `internal/services/cognitiveengine/cognitive_engine.go` · `internal/services/onboarding/` · `internal/services/pluginserver/` · `internal/web/guardrail_handlers.go` · `internal/oracle/` (root-node only) · `keyfile/` (root.key / boot.key decryption — auth, login, Cloudflare-creds-from-root.key logic live here)
 
 **KNIRVCHAIN internals:** `internal/mining/` · `internal/validation/` · `internal/auth/` · `internal/cache/` · `internal/database/` · `internal/agent/` · `internal/pricing/` · `internal/classifier/` · `internal/resilience/` · `internal/security/` · `internal/tracing/`
 
@@ -56,7 +56,7 @@ make testnet-status
 ## Go Tests (Per Package)
 
 ```bash
-cd packages/KNIRVSERVER && go test -v ./integration-tests/...
+cd KNIRV_CORP/packages/server/full_source && go test -v ./integration-tests/...
 cd packages/KNIRVCHAIN && go test -v ./tests/unit/...
 cd packages/KNIRVGATEWAY && go test -v ./...
 cd integration-tests && go test -v -run "TestKNIRVNEXUS.*"

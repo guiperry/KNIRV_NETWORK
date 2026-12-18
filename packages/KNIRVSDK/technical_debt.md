@@ -539,7 +539,7 @@ the SDK release.
   Capacitor plugins is a keystore, keychain or secure-storage plugin. The vault
   runs in the web layer's worker on every platform, and the native shells load
   that bundle. The Android keystore in `build.gradle` signs the APK.
-- **Go desktop client (`KNIRV_CORP/packages/client`): no.** It has no mnemonic,
+- **Go desktop client (`KNIRV_NETWORK/packages/KNIRVCLIENT`): no.** It has no mnemonic,
   BIP-39, SLIP-10, Argon2 or keyring code. `keys.go` stages node key files
   (`root.key`, `boot.key`) and `controller_login.go` does a device-login flow
   over HTTP.

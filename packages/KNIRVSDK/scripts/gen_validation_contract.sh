@@ -21,7 +21,7 @@ fi
 # Output 1: KNIRVGRAPH DRQ client testdata (same repo as this SDK).
 GRAPH_OUT="${1:-${HERE}/../../KNIRVGRAPH/internal/app/testdata/validation_contract.json}"
 # Output 2: KNIRV_CORP backend_server real-route testdata (separate repo).
-CORP_OUT="${2:-/home/gperry/Documents/GitHub/KNIRV/KNIRV_CORP/packages/server/backend_server/internal/web/testdata/validation_contract.json}"
+CORP_OUT="${2:-/home/gperry/Documents/GitHub/KNIRV/KNIRV_CORP/packages/server/full_source/backend_server/internal/web/testdata/validation_contract.json}"
 
 for out in "$GRAPH_OUT" "$CORP_OUT"; do
   mkdir -p "$(dirname "$out")"

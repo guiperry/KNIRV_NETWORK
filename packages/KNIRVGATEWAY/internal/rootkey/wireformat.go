@@ -7,7 +7,7 @@ import "fmt"
 // a message by field number, without pulling in a full protobuf runtime or
 // the generated .pb.go types (which live in backend_server, a separate
 // repo/module). This mirrors the same technique already used in
-// packages/KNIRVSERVER/pkg/knirvoracle/rootkey.go's
+// KNIRV_CORP/packages/server/full_source/pkg/knirvoracle/rootkey.go's
 // validateEncryptedRootKeyEnvelope — that one only checks field presence;
 // this one returns the actual bytes.
 //

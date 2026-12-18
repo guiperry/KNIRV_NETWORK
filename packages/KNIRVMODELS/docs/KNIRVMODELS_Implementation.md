@@ -1380,7 +1380,7 @@ are serialized into `.nrv` datasets — the tiered binary container from
 `packages/KNIRVBASE/go/NRV_Master_Specification.md` — rather than raw JSON payloads.
 The `hasher_rules` collection is **not used by KNIRVMODELS**; guardrail rule storage
 and enforcement are the responsibility of KNIRVSERVER (see
-`packages/KNIRVSERVER/KNIRV_Cognitive_Engine_Opportunities_Report.md` Section VI).
+`KNIRV_CORP/packages/server/full_source/KNIRV_Cognitive_Engine_Opportunities_Report.md` Section VI).
 
 ### 5.1 Collection Schema
 

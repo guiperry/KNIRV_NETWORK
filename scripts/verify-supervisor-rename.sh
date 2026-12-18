@@ -29,7 +29,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${SUP_GATE_ROOT:-$(cd "$here/../.." && pwd)}"
 ALLOW="${SUP_GATE_ALLOW:-$here/verify-supervisor-rename.allow}"
 BASE="${SUP_GATE_BASELINE:-$here/verify-supervisor-rename.baseline}"
-SCAN_DIRS='KNIRV_CORP/packages/cli KNIRV_CORP/packages/server/backend_server'
+SCAN_DIRS='KNIRV_CORP/packages/cli KNIRV_CORP/packages/server/full_source/backend_server'
 
 mode=report
 case "${1:-}" in

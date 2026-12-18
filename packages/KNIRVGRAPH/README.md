@@ -651,7 +651,7 @@ and `GetValidationProof` over that socket. It asserts the real behaviour:
 
 A valid proof needs the execute route and an inference run, so the test does not claim one.
 
-The backend module must be present at `../../../KNIRV_CORP/packages/server/backend_server`,
+The backend module must be present at `../../../KNIRV_CORP/packages/server/full_source/backend_server`,
 or be named with `KNIRV_BACKEND_SERVER_DIR`. The test fails (it does not skip) if it is absent.
 Run it with a Go 1.25.7 toolchain (`GOTOOLCHAIN=go1.25.7`).
 

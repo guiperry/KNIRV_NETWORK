@@ -164,7 +164,7 @@ Internal KNIRVSERVER serialization schemas (package `KNIRVSERVER`):
 | Package | Proto consumer path | Language |
 |---------|--------------------|----|
 | KNIRVARENA | `packages/KNIRVARENA/src/core/protobuf/schemas/` | TypeScript |
-| KNIRVSERVER | `packages/KNIRVSERVER/backend/internal/proto/` | Go |
+| KNIRVSERVER | `KNIRV_CORP/packages/server/full_source/backend/internal/proto/` | Go |
 | KNIRVCHAIN | `packages/KNIRVCHAIN/internal/protocol/proto/` | Go |
 | KNIRVMODELS | `packages/KNIRVMODELS/proto/models/v1/` | Go |
 
