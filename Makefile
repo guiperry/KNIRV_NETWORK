@@ -67,10 +67,10 @@ help: ## Show this help message
 # binaries; backend_server carries KNIRVGATEWAY, KNIRVCHAIN, KNIRVGRAPH,
 # KNIRVORACLE, KNIRVMODELS (which itself embeds the llama.cpp wrapper,
 # knirvllama), and KNIRVARENA via the
-# packages/KNIRVSERVER/pkg/knirv* modules. Each is extracted and launched as a
+# ../KNIRV_CORP/packages/server/full_source/pkg/knirv* modules. Each is extracted and launched as a
 # subprocess on startup. Building it does NOT require rebuilding any of those
-# packages; their binaries already ship vendored inside packages/KNIRVSERVER.
-# For a full from-source rebuild use `make -C packages/KNIRVSERVER binary`
+# packages; their binaries already ship vendored inside ../KNIRV_CORP/packages/server/full_source.
+# For a full from-source rebuild use `make -C ../KNIRV_CORP/packages/server/full_source binary`
 # (requires the sibling KNIRV_CORP checkout for backend_server).
 # =============================================================================
 
@@ -81,14 +81,14 @@ KNIRVSERVER_CONFIG_DIR ?= $(PROJECT_ROOT)/packages/KNIRVSERVER/.local/config
 .PHONY: testnet-build
 testnet-build: ## Build KNIRVSERVER (the network's entry point) for local use
 	@echo "$(BLUE)Building KNIRVSERVER...$(NC)"
-	@cd packages/KNIRVSERVER && go build -o dist/knirv-server .
-	@echo "$(GREEN)✓ KNIRVSERVER built: packages/KNIRVSERVER/dist/knirv-server$(NC)"
+	@cd ../KNIRV_CORP/packages/server/full_source && go build -o dist/knirv-server .
+	@echo "$(GREEN)✓ KNIRVSERVER built: ../KNIRV_CORP/packages/server/full_source/dist/knirv-server$(NC)"
 
 .PHONY: testnet-start
 testnet-start: testnet-build ## Start KNIRVSERVER (testnet is the default mode; no --testnet flag exists)
 	@echo "$(GREEN)Starting KNIRVSERVER (default mode is testnet)...$(NC)"
 	@mkdir -p $(KNIRVSERVER_DATA_DIR) $(KNIRVSERVER_CONFIG_DIR)
-	@cd packages/KNIRVSERVER && \
+	@cd ../KNIRV_CORP/packages/server/full_source && \
 		KNIRV_APP_DATA_DIR=$(KNIRVSERVER_DATA_DIR) \
 		KNIRV_CONFIG_DIR=$(KNIRVSERVER_CONFIG_DIR) \
 		./dist/knirv-server & echo $$! > $(KNIRVSERVER_TESTNET_PID)
@@ -100,7 +100,7 @@ testnet-start: testnet-build ## Start KNIRVSERVER (testnet is the default mode; 
 		echo "$(YELLOW)⏳ KNIRVSERVER still initialising — check logs, or run 'make testnet-status'$(NC)"
 	@echo "$(YELLOW)Note: this unprivileged run uses a local sandbox data dir and won't have oracle/root access.$(NC)"
 	@echo "$(YELLOW)For a full node (oracle + models, matching the public testnet), run instead:$(NC)"
-	@echo "$(YELLOW)  cd packages/KNIRVSERVER && sudo ORACLE_KEY_PASSWORD_FILE=/etc/knirv/oracle.pass ./dist/knirv-server -models$(NC)"
+	@echo "$(YELLOW)  cd ../KNIRV_CORP/packages/server/full_source && sudo ORACLE_KEY_PASSWORD_FILE=/etc/knirv/oracle.pass ./dist/knirv-server -models$(NC)"
 	@echo "$(YELLOW)  (create the file once, LF line ending only: sudo install -m 600 /dev/null /etc/knirv/oracle.pass; read -rs PW; printf %s \"\$$PW\" | sudo tee /etc/knirv/oracle.pass >/dev/null; unset PW)$(NC)"
 	@echo "$(YELLOW)  (sudo must pass ORACLE_KEY_PASSWORD_FILE: sudoers SETENV tag or Defaults env_keep; the file must be root-owned 0600)$(NC)"
 
@@ -292,7 +292,7 @@ test-quick: ## Run a fast subset (unit tests only, no integration/e2e)
 .PHONY: test-knirvserver
 test-knirvserver: ## Run KNIRVSERVER's own tests (wrapper/launcher only — backend_server's tests live in KNIRV_CORP)
 	@echo "$(BLUE)Testing KNIRVSERVER...$(NC)"
-	@cd packages/KNIRVSERVER && go test -v ./integration-tests/... ./internal/authority/... ./internal/knirvbao/... ./internal/launcher/... ./pkg/embedded/knirvbao/... ./pkg/embedded/validationchain/checkpoint/...
+	@cd ../KNIRV_CORP/packages/server/full_source && go test -v ./integration-tests/... ./internal/authority/... ./internal/knirvbao/... ./internal/launcher/... ./pkg/embedded/knirvbao/... ./pkg/embedded/validationchain/checkpoint/...
 
 .PHONY: test-knirvchain
 test-knirvchain: ## Test KNIRVCHAIN
@@ -463,8 +463,8 @@ modp-help: ## Show ModP components and monitors covered by formal verification
 .PHONY: clean
 clean: test-clean ## Clean test artifacts and local build outputs
 	@echo "$(BLUE)Cleaning build outputs...$(NC)"
-	@rm -rf packages/KNIRVSERVER/dist
-	@rm -rf packages/KNIRVSERVER/.local
+	@rm -rf ../KNIRV_CORP/packages/server/full_source/dist
+	@rm -rf ../KNIRV_CORP/packages/server/full_source/.local
 	@echo "$(GREEN)✓ Cleanup completed$(NC)"
 
 # =============================================================================
@@ -491,6 +491,19 @@ sync-protobuf-validate: ## Validate ProtoBuf definitions only
 sync-protobuf-generate: ## Sync ProtoBuf and generate platform-specific code
 	@echo "$(BLUE)Synchronizing ProtoBuf and generating code...$(NC)"
 	@$(SCRIPTS_DIR)/sync-protobuf.sh --generate-code
+
+# Regenerate the shared graph.proto into each Go package with the pinned
+# protoc / protoc-gen-go (scripts/proto-gen.sh). A no-op regeneration must
+# produce zero diff; `make proto-check` verifies that without writing.
+.PHONY: proto
+proto: ## Regenerate graph.pb.go in KNIRVGRAPH and KNIRVCHAIN (pinned protoc)
+	$(MAKE) -C packages/KNIRVGRAPH proto
+	$(MAKE) -C packages/KNIRVCHAIN proto
+
+.PHONY: proto-check
+proto-check: ## Drift check: regeneration must match the committed graph.pb.go
+	$(MAKE) -C packages/KNIRVGRAPH proto-check
+	$(MAKE) -C packages/KNIRVCHAIN proto-check
 
 .PHONY: sync-binaries
 sync-binaries: ## Synchronize KNIRVGRAPH CLI and binaries across environments

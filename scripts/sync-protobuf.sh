@@ -34,6 +34,14 @@ declare -A PROTO_FILES=(
     ["memory"]="memory/v1/memory.proto"
 )
 
+# Go graph.proto targets: the shared graph.proto compiled per package with the
+# per-package Go package override (DVE-D3-1, T-572). proto-gen.sh pins
+# protoc 25.7 / protoc-gen-go v1.28.1, the versions of the committed pb.go.
+declare -A GRAPH_GO_TARGETS=(
+    ["KNIRVGRAPH"]="packages/KNIRVGRAPH:github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/protocol/proto"
+    ["KNIRVCHAIN"]="packages/KNIRVCHAIN:KNIRVCHAIN/internal/protocol/proto"
+)
+
 # Function to print colored output
 print_status() {
     local color=$1
@@ -170,6 +178,26 @@ generate_go_code() {
     fi
 }
 
+# Function to compile the shared graph.proto into each Go package
+sync_graph_proto_go() {
+    local dry_run=$1
+
+    print_status "$BLUE" "Compiling shared graph.proto for Go packages..."
+
+    for target_name in "${!GRAPH_GO_TARGETS[@]}"; do
+        local target_spec="${GRAPH_GO_TARGETS[$target_name]}"
+        local pkg_dir="${PROJECT_ROOT}/${target_spec%%:*}"
+        local go_import="${target_spec##*:}"
+
+        if [ "$dry_run" = true ]; then
+            print_status "$YELLOW" "[DRY RUN] Would compile graph.proto for $target_name: scripts/proto-gen.sh $pkg_dir $go_import"
+        else
+            "${PROJECT_ROOT}/scripts/proto-gen.sh" "$pkg_dir" "$go_import"
+            print_status "$GREEN" "  ✓ Compiled graph.proto for $target_name"
+        fi
+    done
+}
+
 # Function to validate protobuf files
 validate_protobuf_files() {
     print_status "$BLUE" "Validating ProtoBuf files..."
@@ -196,6 +224,24 @@ validate_protobuf_files() {
         fi
     done
     
+    # Shared graph.proto (compiled per Go package by sync_graph_proto_go)
+    local graph_file="${SHARED_PROTO_DIR}/graph/v1/graph.proto"
+    if [ -f "$graph_file" ]; then
+        if command -v protoc &> /dev/null; then
+            if protoc --proto_path="$SHARED_PROTO_DIR" --descriptor_set_out=/dev/null "$graph_file" 2>/dev/null; then
+                print_status "$GREEN" "  ✓ Valid: graph/v1/graph.proto"
+            else
+                print_status "$RED" "  ✗ Invalid: graph/v1/graph.proto"
+                validation_failed=true
+            fi
+        else
+            print_status "$YELLOW" "  ⚠ protoc not available, skipping validation for graph/v1/graph.proto"
+        fi
+    else
+        print_status "$RED" "  ✗ Missing: graph/v1/graph.proto"
+        validation_failed=true
+    fi
+
     if [ "$validation_failed" = true ]; then
         print_status "$RED" "❌ ProtoBuf validation failed!"
         return 1
@@ -302,6 +348,10 @@ main() {
         fi
         echo ""
     done
+    
+    # Compile the shared graph.proto into each Go package (pinned generator)
+    echo ""
+    sync_graph_proto_go "$dry_run"
     
     if [ "$dry_run" = true ]; then
         print_status "$YELLOW" "🔍 Dry run complete - no changes made"
