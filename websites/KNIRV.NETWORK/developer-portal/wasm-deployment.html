@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WASM Deployment - KNIRV Developer Portal</title>
+    <meta name="description" content="Run, validate, inspect and connect WASM modules with the knirv wasm commands">
+    <link rel="shortcut icon" href="favicon.png">
+
+    <!-- Font Awesome for icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- Custom CSS with original design system -->
+    <link rel="stylesheet" href="css/portal.css">
+</head>
+<body>
+    <div class="dashboard-container">
+        <!-- Sidebar Navigation -->
+        <nav class="sidebar">
+            <div class="dashboard-title">
+                <h1>KNIRV Developer Portal</h1>
+                <p style="color: var(--transparent-white-7); font-size: 0.9rem;">DVE Platform</p>
+            </div>
+
+            <a href="index.html" class="nav-item">
+                <i class="fas fa-home"></i>
+                <span>Home Dashboard</span>
+            </a>
+            <a href="core-concepts.html" class="nav-item">
+                <i class="fas fa-brain"></i>
+                <span>Core Concepts</span>
+            </a>
+            <a href="getting-started.html" class="nav-item">
+                <i class="fas fa-rocket"></i>
+                <span>Getting Started</span>
+            </a>
+            <a href="wasm-deployment.html" class="nav-item active">
+                <i class="fas fa-cogs"></i>
+                <span>WASM Deployment</span>
+            </a>
+            <a href="api-sdk.html" class="nav-item">
+                <i class="fas fa-code"></i>
+                <span>API &amp; SDK</span>
+            </a>
+            <a href="community-support.html" class="nav-item">
+                <i class="fas fa-users"></i>
+                <span>Community &amp; Support</span>
+            </a>
+        </nav>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <div class="top-nav">
+                <div>
+                    <h1 class="page-title">WASM Deployment</h1>
+                </div>
+            </div>
+
+            <section class="glass-card">
+                <h2>WASM Agent Core Build Deployment Sequence</h2>
+                <p>
+                    KNIRV runs WebAssembly (WASM) modules through the <code>knirv wasm</code> command group.
+                    This page lists the four subcommands that exist today and the flags each one accepts.
+                    The commands run modules locally or talk to a remote WASM service over WebSocket.
+                </p>
+            </section>
+
+            <section class="glass-card">
+                <h2>Command Reference</h2>
+                <p>Four subcommands, each run as <code>knirv wasm &lt;subcommand&gt;</code>.</p>
+                <ol>
+                    <li><span>1</span> <strong><code>run</code></strong> &mdash; execute a WASM module locally (Wasmtime or Wasmer).</li>
+                    <li><span>2</span> <strong><code>validate</code></strong> &mdash; check a module with <code>wasmtime --validate</code> and report exports, imports and memory.</li>
+                    <li><span>3</span> <strong><code>info</code></strong> &mdash; print file size, modified time, exports, imports and memory of a module.</li>
+                    <li><span>4</span> <strong><code>connect</code></strong> &mdash; call a method on a module hosted by a remote WASM service.</li>
+                </ol>
+            </section>
+
+            <section class="glass-card">
+                <h2>1. Run a module</h2>
+                <pre><code>knirv wasm run --file ./agent.wasm --runtime wasmtime --args '{"input": "hello"}' --connect-to http://localhost:5000</code></pre>
+                <ul>
+                    <li><code>--file</code> (required) &mdash; path to the WASM file. The command fails if the file does not exist.</li>
+                    <li><code>--runtime</code> &mdash; <code>wasmtime</code> (default) or <code>wasmer</code>. Any other value is rejected.</li>
+                    <li><code>--args</code> &mdash; JSON object passed to the module. Invalid JSON is rejected.</li>
+                    <li><code>--function</code> &mdash; exported function to call. Default <code>main</code>.</li>
+                    <li><code>--timeout</code> &mdash; timeout in seconds. Default <code>30</code>.</li>
+                    <li><code>--connect-to</code> &mdash; KNIRV node URL to send the result to. A send failure is logged as a warning and does not fail the run.</li>
+                    <li><code>--verbose</code> &mdash; enable debug output.</li>
+                </ul>
+            </section>
+
+            <section class="glass-card">
+                <h2>2. Validate a module</h2>
+                <pre><code>knirv wasm validate --file ./agent.wasm --check-exports --check-imports</code></pre>
+                <ul>
+                    <li><code>--file</code> (required) &mdash; path to the WASM file.</li>
+                    <li>Validation runs <code>wasmtime --validate</code>, so the <code>wasmtime</code> binary must be on your PATH.</li>
+                    <li><code>--check-exports</code>, <code>--check-imports</code>, <code>--check-memory</code> &mdash; each defaults to <code>true</code> and adds a summary line after the validity check.</li>
+                </ul>
+            </section>
+
+            <section class="glass-card">
+                <h2>3. Inspect a module</h2>
+                <pre><code>knirv wasm info --file ./agent.wasm</code></pre>
+                <ul>
+                    <li><code>--file</code> (required) &mdash; path to the WASM file.</li>
+                    <li><code>--show-exports</code>, <code>--show-imports</code>, <code>--show-memory</code> &mdash; each defaults to <code>true</code>.</li>
+                </ul>
+            </section>
+
+            <section class="glass-card">
+                <h2>4. Connect to a remote WASM service</h2>
+                <pre><code>knirv wasm connect --url ws://localhost:8080/wasm --module-id agent123 --method invoke --args '{"input": "hello"}'</code></pre>
+                <ul>
+                    <li><code>--url</code> (required) &mdash; WebSocket URL of the WASM service.</li>
+                    <li><code>--module-id</code> (required) &mdash; ID of the module on that service.</li>
+                    <li><code>--method</code> (required) &mdash; method to call.</li>
+                    <li><code>--args</code> &mdash; JSON arguments for the method.</li>
+                    <li><code>--timeout</code> &mdash; timeout in seconds. Default <code>30</code>.</li>
+                </ul>
+            </section>
+
+            <section class="glass-card">
+                <h2>Typical Sequence</h2>
+                <p>Validate and inspect a module before running it or connecting it to a service:</p>
+                <pre><code>knirv wasm validate --file ./agent.wasm
+knirv wasm info --file ./agent.wasm
+knirv wasm run --file ./agent.wasm --args '{"input": "hello"}'</code></pre>
+            </section>
+        </main>
+    </div>
+</body>
+</html>

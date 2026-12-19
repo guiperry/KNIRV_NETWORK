@@ -1,6 +1,7 @@
 /**
  * Tests for WASM Deployment Documentation
- * Validates the WASM deployment sequence documentation and functionality
+ * Validates wasm-deployment.html against the real `knirv wasm` subcommands
+ * (KNIRV_CORP/packages/cli/cmd/wasm.go: run, validate, info, connect).
  */
 
 const fs = require('fs');
@@ -10,176 +11,113 @@ describe('WASM Deployment Documentation', () => {
   let deploymentPageContent;
 
   beforeAll(() => {
-    // Read the deployment page content
-    const deploymentPagePath = path.join(__dirname, '../getting-started-step4.html');
+    const deploymentPagePath = path.join(__dirname, '../wasm-deployment.html');
     deploymentPageContent = fs.readFileSync(deploymentPagePath, 'utf8');
   });
 
   describe('Documentation Content', () => {
-    it('should contain WASM deployment section', () => {
+    it('should contain the WASM deployment section', () => {
       expect(deploymentPageContent).toContain('WASM Agent Core Build Deployment Sequence');
       expect(deploymentPageContent).toContain('WebAssembly');
-      expect(deploymentPageContent).toContain('D-TEN network');
     });
 
-    it('should document all four build pipeline steps', () => {
-      expect(deploymentPageContent).toContain('Agent Core Compilation');
-      expect(deploymentPageContent).toContain('WASM Optimization & Validation');
-      expect(deploymentPageContent).toContain('Deployment Package Creation');
-      expect(deploymentPageContent).toContain('Network Deployment & Registration');
+    it('should document all four subcommands', () => {
+      expect(deploymentPageContent).toContain('<code>run</code>');
+      expect(deploymentPageContent).toContain('<code>validate</code>');
+      expect(deploymentPageContent).toContain('<code>info</code>');
+      expect(deploymentPageContent).toContain('<code>connect</code>');
     });
 
-    it('should include technical requirements section', () => {
-      expect(deploymentPageContent).toContain('Technical Requirements');
-      expect(deploymentPageContent).toContain('WASM Runtime');
-      expect(deploymentPageContent).toContain('Security');
-      expect(deploymentPageContent).toContain('Network Integration');
-    });
-
-    it('should document WASI requirements', () => {
-      expect(deploymentPageContent).toContain('WebAssembly System Interface (WASI)');
-      expect(deploymentPageContent).toContain('Memory limit: 512MB - 2GB');
-      expect(deploymentPageContent).toContain('Execution timeout: 30s per invocation');
-    });
-
-    it('should document security requirements', () => {
-      expect(deploymentPageContent).toContain('Sandboxed execution environment');
-      expect(deploymentPageContent).toContain('No direct file system access');
-      expect(deploymentPageContent).toContain('Network access via KNIRV APIs only');
-    });
-
-    it('should document network integration requirements', () => {
-      expect(deploymentPageContent).toContain('KNIRVORACLE registration required');
-      expect(deploymentPageContent).toContain('LoRA adapter compatibility');
-      expect(deploymentPageContent).toContain('Real-time skill invocation support');
-    });
-
-    it('should include command reference section', () => {
+    it('should include the command reference section', () => {
       expect(deploymentPageContent).toContain('Command Reference');
-      expect(deploymentPageContent).toContain('knirv build --target=wasm');
-      expect(deploymentPageContent).toContain('knirv deploy --env=testnet');
-      expect(deploymentPageContent).toContain('knirv status --deployment-id');
+      expect(deploymentPageContent).toContain('knirv wasm &lt;subcommand&gt;');
     });
   });
 
-  describe('Build Pipeline Steps', () => {
-    it('should document step 1: Agent Core Compilation', () => {
-      expect(deploymentPageContent).toContain('TypeScript agent-core is compiled to WebAssembly');
-      expect(deploymentPageContent).toContain('KNIRVCONTROLLER build pipeline');
-      expect(deploymentPageContent).toContain('knirv build --target=wasm --model=');
-      expect(deploymentPageContent).toContain('Compiling cognitive shell templates');
-      expect(deploymentPageContent).toContain('Embedding model weights');
-      expect(deploymentPageContent).toContain('Generating agent.wasm');
+  describe('Run subcommand', () => {
+    it('should document the run command syntax and required file flag', () => {
+      expect(deploymentPageContent).toContain('knirv wasm run --file ./agent.wasm');
+      expect(deploymentPageContent).toContain('<code>--file</code> (required)');
     });
 
-    it('should document step 2: WASM Optimization', () => {
-      expect(deploymentPageContent).toContain('Size optimization using wasm-opt');
-      expect(deploymentPageContent).toContain('Security validation and sandboxing checks');
-      expect(deploymentPageContent).toContain('D-TEN network compatibility verification');
-      expect(deploymentPageContent).toContain('LoRA adapter integration validation');
+    it('should document runtime choices and default', () => {
+      expect(deploymentPageContent).toContain('<code>--runtime</code>');
+      expect(deploymentPageContent).toContain('<code>wasmtime</code> (default) or <code>wasmer</code>');
     });
 
-    it('should document step 3: Package Creation', () => {
-      expect(deploymentPageContent).toContain('agent-deployment.tar.gz');
-      expect(deploymentPageContent).toContain('agent.wasm');
-      expect(deploymentPageContent).toContain('manifest.json');
-      expect(deploymentPageContent).toContain('config/');
-      expect(deploymentPageContent).toContain('metadata.json');
-    });
-
-    it('should document step 4: Network Deployment', () => {
-      expect(deploymentPageContent).toContain('Upload to secure KNIRVSERVER environment');
-      expect(deploymentPageContent).toContain('Agent registration with KNIRVORACLE');
-      expect(deploymentPageContent).toContain('Network capability announcement');
-      expect(deploymentPageContent).toContain('Health check and monitoring setup');
+    it('should document function, timeout and connect-to flags with defaults', () => {
+      expect(deploymentPageContent).toContain('<code>--function</code>');
+      expect(deploymentPageContent).toContain('Default <code>main</code>');
+      expect(deploymentPageContent).toContain('<code>--timeout</code>');
+      expect(deploymentPageContent).toContain('Default <code>30</code>');
+      expect(deploymentPageContent).toContain('<code>--connect-to</code>');
+      expect(deploymentPageContent).toContain('<code>--verbose</code>');
     });
   });
 
-  describe('Command Examples', () => {
-    it('should provide correct build command syntax', () => {
-      expect(deploymentPageContent).toContain('knirv build --target=wasm --model=phi-3-mini --optimize');
+  describe('Validate subcommand', () => {
+    it('should document the validate command syntax', () => {
+      expect(deploymentPageContent).toContain('knirv wasm validate --file ./agent.wasm --check-exports --check-imports');
     });
 
-    it('should provide correct deployment command syntax', () => {
-      expect(deploymentPageContent).toContain('knirv deploy --env=testnet --region=us-east');
+    it('should state the wasmtime PATH dependency', () => {
+      expect(deploymentPageContent).toContain('wasmtime --validate');
+      expect(deploymentPageContent).toContain('must be on your PATH');
     });
 
-    it('should provide correct status monitoring command', () => {
-      expect(deploymentPageContent).toContain('knirv status --deployment-id=[deployment-id]');
-    });
-  });
-
-  describe('Visual Elements', () => {
-    it('should include step numbers and icons', () => {
-      // Check for step numbering
-      expect(deploymentPageContent).toMatch(/<span[^>]*>1<\/span>/);
-      expect(deploymentPageContent).toMatch(/<span[^>]*>2<\/span>/);
-      expect(deploymentPageContent).toMatch(/<span[^>]*>3<\/span>/);
-      expect(deploymentPageContent).toMatch(/<span[^>]*>4<\/span>/);
-
-      // Check for Font Awesome icons
-      expect(deploymentPageContent).toContain('fas fa-cogs');
-      expect(deploymentPageContent).toContain('fas fa-microchip');
-      expect(deploymentPageContent).toContain('fas fa-shield-alt');
-      expect(deploymentPageContent).toContain('fas fa-network-wired');
-    });
-
-    it('should have proper styling and layout', () => {
-      expect(deploymentPageContent).toContain('glass-card');
-      expect(deploymentPageContent).toContain('background-color: var(--transparent-white-05)');
-      expect(deploymentPageContent).toContain('border-left: 4px solid');
+    it('should document the check flags', () => {
+      expect(deploymentPageContent).toContain('<code>--check-exports</code>');
+      expect(deploymentPageContent).toContain('<code>--check-imports</code>');
+      expect(deploymentPageContent).toContain('<code>--check-memory</code>');
     });
   });
 
-  describe('Content Accuracy', () => {
-    it('should reference correct KNIRV components', () => {
-      expect(deploymentPageContent).toContain('KNIRVCONTROLLER');
-      expect(deploymentPageContent).toContain('KNIRVSERVER');
-      expect(deploymentPageContent).toContain('KNIRVORACLE');
-      expect(deploymentPageContent).toContain('D-TEN');
+  describe('Info subcommand', () => {
+    it('should document the info command syntax', () => {
+      expect(deploymentPageContent).toContain('knirv wasm info --file ./agent.wasm');
     });
 
-    it('should mention correct file formats and technologies', () => {
-      expect(deploymentPageContent).toContain('WebAssembly');
-      expect(deploymentPageContent).toContain('WASM');
-      expect(deploymentPageContent).toContain('TypeScript');
-      expect(deploymentPageContent).toContain('LoRA');
-      expect(deploymentPageContent).toContain('tar.gz');
-    });
-
-    it('should include realistic memory and timeout limits', () => {
-      expect(deploymentPageContent).toContain('512MB - 2GB');
-      expect(deploymentPageContent).toContain('30s per invocation');
+    it('should document the show flags', () => {
+      expect(deploymentPageContent).toContain('<code>--show-exports</code>');
+      expect(deploymentPageContent).toContain('<code>--show-imports</code>');
+      expect(deploymentPageContent).toContain('<code>--show-memory</code>');
     });
   });
 
-  describe('Deployment Package Structure', () => {
-    it('should document correct package structure', () => {
-      const packageStructure = [
-        'agent-deployment.tar.gz',
-        'agent.wasm',
-        'manifest.json',
-        'config/',
-        'metadata.json'
-      ];
+  describe('Connect subcommand', () => {
+    it('should document the connect command syntax', () => {
+      expect(deploymentPageContent).toContain('knirv wasm connect --url ws://localhost:8080/wasm --module-id agent123 --method invoke');
+    });
 
-      packageStructure.forEach(item => {
-        expect(deploymentPageContent).toContain(item);
-      });
+    it('should mark url, module-id and method as required', () => {
+      expect(deploymentPageContent).toContain('<code>--url</code> (required)');
+      expect(deploymentPageContent).toContain('<code>--module-id</code> (required)');
+      expect(deploymentPageContent).toContain('<code>--method</code> (required)');
+    });
+
+    it('should document the args and timeout flags', () => {
+      expect(deploymentPageContent).toContain('<code>--args</code>');
+      expect(deploymentPageContent).toContain('<code>--timeout</code>');
     });
   });
 
-  describe('Integration Points', () => {
-    it('should document integration with other KNIRV components', () => {
-      expect(deploymentPageContent).toContain('KNIRVSERVER DVE');
-      expect(deploymentPageContent).toContain('KNIRVORACLE registration');
-      expect(deploymentPageContent).toContain('KNIRVCONTROLLER build pipeline');
+  describe('Typical Sequence', () => {
+    it('should show validate, info and run in order', () => {
+      const validateIdx = deploymentPageContent.indexOf('knirv wasm validate --file ./agent.wasm\n');
+      const infoIdx = deploymentPageContent.indexOf('knirv wasm info --file ./agent.wasm\n');
+      const runIdx = deploymentPageContent.indexOf('knirv wasm run --file ./agent.wasm --args');
+      expect(validateIdx).toBeGreaterThan(-1);
+      expect(infoIdx).toBeGreaterThan(validateIdx);
+      expect(runIdx).toBeGreaterThan(infoIdx);
     });
+  });
 
-    it('should mention model integration', () => {
-      expect(deploymentPageContent).toContain('model weights');
-      expect(deploymentPageContent).toContain('LoRA adapter');
-      expect(deploymentPageContent).toContain('[selected-model]');
+  describe('Undocumented commands are absent', () => {
+    it('should not document commands the CLI does not have', () => {
+      expect(deploymentPageContent).not.toContain('knirv build');
+      expect(deploymentPageContent).not.toContain('knirv deploy');
+      expect(deploymentPageContent).not.toContain('knirv status --deployment-id');
+      expect(deploymentPageContent).not.toContain('--target=wasm');
     });
   });
 });
