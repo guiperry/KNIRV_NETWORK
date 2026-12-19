@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -457,7 +458,14 @@ func (h *Hands) handleTrain(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	accepted := *job
 	h.mu.Unlock()
-	go h.runTrain(job, trainer, windows, opts)
+	hopts := nrvtrainer.HandsOptions{
+		Epochs:       epochs,
+		LearningRate: learningRate,
+		MaxSteps:     maxSteps,
+		ContextLen:   contextLen,
+		Stride:       stride,
+	}
+	go h.runTrain(job, trainer, input, hopts, opts)
 	WriteJSON(w, http.StatusAccepted, &accepted)
 }
 
@@ -471,7 +479,7 @@ func (h *Hands) beginTrain(job *TrainJob) bool {
 	return true
 }
 
-func (h *Hands) runTrain(job *TrainJob, trainer trainable, windows [][]int, opts hands.TrainOptions) {
+func (h *Hands) runTrain(job *TrainJob, trainer trainable, input string, hopts nrvtrainer.HandsOptions, opts hands.TrainOptions) {
 	var (
 		result hands.TrainResult
 		err    error
@@ -484,7 +492,18 @@ func (h *Hands) runTrain(job *TrainJob, trainer trainable, windows [][]int, opts
 		}()
 		h.runMu.Lock()
 		defer h.runMu.Unlock()
-		result, err = trainer.TrainWindows(windows, opts)
+		// Route through the unified dispatcher (models_migration.md §7.7.3), the
+		// same entry point 6_HANDS_TRAINER uses, so the endpoint and the batch
+		// trainer read the .nrv asset the same way and share its bounds.
+		handsTrainer := &nrvtrainer.HandsTrainer{Fn: func(_ context.Context, windows [][]int, _ nrvtrainer.HandsOptions) (nrvtrainer.HandsStats, error) {
+			r, e := trainer.TrainWindows(windows, opts)
+			result = r
+			return nrvtrainer.HandsStats{Windows: r.Windows, Steps: r.Steps, Checkpoint: r.Checkpoint}, e
+		}}
+		_, err = nrvtrainer.Default(handsTrainer, nil).Train(context.Background(), input, nrvtrainer.Options{
+			Targets: []nrvtrainer.Target{nrvtrainer.TargetHANDS},
+			Hands:   hopts,
+		})
 	}()
 
 	h.mu.Lock()
