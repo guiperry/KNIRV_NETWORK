@@ -116,6 +116,14 @@ func (s *Service) RestorePreviousAdapter() error {
 	return nil
 }
 
+// AdapterHash returns the sha256 (hex) of the adapter currently installed, or ""
+// when the service runs on the base model.
+func (s *Service) AdapterHash() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.adapterHash
+}
+
 func loadKey(version, adapterHash string) string {
 	if adapterHash == "" {
 		return version
