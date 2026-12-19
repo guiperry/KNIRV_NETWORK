@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>KNIRV Marketplace - Review queue</title>
+    <meta name="description" content="Admin-only review queue for pending marketplace listings.">
+    <link rel="shortcut icon" href="favicon.png">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="css/portal.css">
+</head>
+<body data-marketplace-page="admin">
+    <div class="dashboard-container">
+        <nav class="sidebar">
+            <div class="dashboard-title">
+                <h1>KNIRV Marketplace</h1>
+                <p style="color: var(--transparent-white-7); font-size: 0.9rem;">Admin</p>
+                <a href="marketplace.html" style="color: var(--bright-blue); font-size: 0.8rem; text-decoration: none; margin-top: 5px; display: block;">
+                    <i class="fas fa-arrow-left" style="margin-right: 5px;"></i>Back to Browse
+                </a>
+            </div>
+            <a href="marketplace.html" class="nav-item">
+                <i class="fas fa-store"></i><span>Browse</span>
+            </a>
+            <a href="marketplace-earnings.html" class="nav-item">
+                <i class="fas fa-coins"></i><span>Earnings</span>
+            </a>
+            <a href="marketplace-admin.html" class="nav-item active">
+                <i class="fas fa-shield-halved"></i><span>Review queue</span>
+            </a>
+        </nav>
+
+        <main class="main-content">
+            <div class="top-nav">
+                <div>
+                    <h1 class="page-title">Review queue</h1>
+                    <p class="page-header-subtitle">Pending listings, newest state from the API. Approving makes a listing installable; rejecting keeps your reason. Admin role required.</p>
+                </div>
+            </div>
+
+            <div id="marketplace-content"></div>
+
+            <div class="glass-card" style="margin-top: 20px;">
+                <h2 style="color: var(--bright-blue); margin-bottom: 10px; font-size: 1.1rem;">
+                    <i class="fas fa-triangle-exclamation" style="margin-right: 8px;"></i>What review does not do
+                </h2>
+                <ul style="color: var(--transparent-white-7); font-size: 0.9rem; margin-left: 18px; line-height: 1.8;">
+                    <li>It never edits the manifest or the artifact: the reviewed bytes are the published bytes.</li>
+                    <li>It does not cancel existing installs; a takedown refuses new installs and records a reason.</li>
+                    <li>Without an admin session the queue shows the sign-in or role error, not a listing.</li>
+                </ul>
+            </div>
+        </main>
+    </div>
+
+    <script src="js/config-loader.js"></script>
+    <script src="js/auth.js"></script>
+    <script src="js/marketplace.js"></script>
+</body>
+</html>

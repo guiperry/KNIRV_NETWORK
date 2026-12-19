@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>KNIRV Marketplace - Browse skills</title>
+    <meta name="description" content="Browse published KNIRV skills, filter by publisher or capability, and open a listing.">
+    <link rel="shortcut icon" href="favicon.png">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="css/portal.css">
+</head>
+<body data-marketplace-page="browse">
+    <div class="dashboard-container">
+        <nav class="sidebar">
+            <div class="dashboard-title">
+                <h1>KNIRV Marketplace</h1>
+                <p style="color: var(--transparent-white-7); font-size: 0.9rem;">Skills and capabilities</p>
+                <a href="index.html" style="color: var(--bright-blue); font-size: 0.8rem; text-decoration: none; margin-top: 5px; display: block;">
+                    <i class="fas fa-arrow-left" style="margin-right: 5px;"></i>Back to Developer Portal
+                </a>
+            </div>
+            <a href="marketplace.html" class="nav-item active">
+                <i class="fas fa-store"></i><span>Browse</span>
+            </a>
+            <a href="marketplace-earnings.html" class="nav-item">
+                <i class="fas fa-coins"></i><span>Earnings</span>
+            </a>
+            <a href="marketplace-admin.html" class="nav-item">
+                <i class="fas fa-shield-halved"></i><span>Review queue</span>
+            </a>
+        </nav>
+
+        <main class="main-content">
+            <div class="top-nav">
+                <div>
+                    <h1 class="page-title">Skill marketplace</h1>
+                    <p class="page-header-subtitle">Every listing below is shown with the status the API reports. Only an <strong>active</strong> listing can be installed.</p>
+                </div>
+            </div>
+
+            <div class="glass-card" style="margin-bottom: 20px;">
+                <h2 style="color: var(--bright-blue); margin-bottom: 15px; font-size: 1.1rem;">
+                    <i class="fas fa-filter" style="margin-right: 8px;"></i>Filters
+                </h2>
+                <div style="display: flex; flex-wrap: wrap; gap: 15px;">
+                    <label class="form-label" style="flex: 1; min-width: 220px;">
+                        Publisher (Cortex id)
+                        <input id="filter-publisher" class="form-input" type="text" placeholder="cortex-...">
+                    </label>
+                    <label class="form-label" style="flex: 1; min-width: 220px;">
+                        Capability
+                        <input id="filter-capability" class="form-input" type="text" placeholder="e.g. record:write">
+                    </label>
+                </div>
+            </div>
+
+            <div id="marketplace-content"></div>
+
+            <div class="glass-card" style="margin-top: 20px;">
+                <h2 style="color: var(--bright-blue); margin-bottom: 10px; font-size: 1.1rem;">
+                    <i class="fas fa-key" style="margin-right: 8px;"></i>Signing
+                </h2>
+                <p style="color: var(--transparent-white-7); font-size: 0.9rem;">
+                    The portal never holds your Cortex key. Publishing, revoking and installing are signed by the
+                    Forge iframe (<code>sign-marketplace</code> intent) or by the CLI. Until the Forge embed
+                    (T-227/T-228) is live, use the CLI.
+                </p>
+            </div>
+        </main>
+    </div>
+
+    <script src="js/config-loader.js"></script>
+    <script src="js/auth.js"></script>
+    <script src="js/marketplace.js"></script>
+</body>
+</html>

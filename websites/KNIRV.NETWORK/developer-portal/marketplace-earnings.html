@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>KNIRV Marketplace - Publisher earnings</title>
+    <meta name="description" content="A publisher's NRN balance and marketplace feed lines.">
+    <link rel="shortcut icon" href="favicon.png">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="css/portal.css">
+</head>
+<body data-marketplace-page="earnings">
+    <div class="dashboard-container">
+        <nav class="sidebar">
+            <div class="dashboard-title">
+                <h1>KNIRV Marketplace</h1>
+                <p style="color: var(--transparent-white-7); font-size: 0.9rem;">Skills and capabilities</p>
+                <a href="marketplace.html" style="color: var(--bright-blue); font-size: 0.8rem; text-decoration: none; margin-top: 5px; display: block;">
+                    <i class="fas fa-arrow-left" style="margin-right: 5px;"></i>Back to Browse
+                </a>
+            </div>
+            <a href="marketplace.html" class="nav-item">
+                <i class="fas fa-store"></i><span>Browse</span>
+            </a>
+            <a href="marketplace-earnings.html" class="nav-item active">
+                <i class="fas fa-coins"></i><span>Earnings</span>
+            </a>
+            <a href="marketplace-admin.html" class="nav-item">
+                <i class="fas fa-shield-halved"></i><span>Review queue</span>
+            </a>
+        </nav>
+
+        <main class="main-content">
+            <div class="top-nav">
+                <div>
+                    <h1 class="page-title">Publisher earnings</h1>
+                    <p class="page-header-subtitle">Your balance and the marketplace feed lines for your Cortex. This page needs a session; without one it shows the sign-in error and no numbers.</p>
+                </div>
+            </div>
+
+            <div id="marketplace-content"></div>
+
+            <div class="glass-card" style="margin-top: 20px;">
+                <h2 style="color: var(--bright-blue); margin-bottom: 10px; font-size: 1.1rem;">
+                    <i class="fas fa-circle-info" style="margin-right: 8px;"></i>How to read this
+                </h2>
+                <p style="color: var(--transparent-white-7); font-size: 0.9rem;">
+                    A publisher-earning line is the publisher's share of a settled paid call. The Oracle ledger is the exact
+                    source; the feed records whole-NRN amounts only, so a sub-NRN share may not appear as its own line.
+                </p>
+            </div>
+        </main>
+    </div>
+
+    <script src="js/config-loader.js"></script>
+    <script src="js/auth.js"></script>
+    <script src="js/marketplace.js"></script>
+</body>
+</html>

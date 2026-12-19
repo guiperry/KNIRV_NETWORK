@@ -12,7 +12,7 @@ The KNIRV Developer Portal is a static web application that serves as the primar
 - **📚 Core Concepts**: Understanding the D-TEN architecture
 - **🎯 Getting Started**: Golden path tutorial for new developers
 - **🤖 Agent Management**: Register and manage agents on KNIRV-CHAIN
-- **🧠 Skill Registry**: Browse and publish skills from KNIRV-GRAPH
+- **🧠 Marketplace**: Browse skills, read a listing, install with a grant, and review listings (admin) at `marketplace.html`
 - **📜 UDC Management**: Issue User Delegation Certificates
 - **🔄 Agent/Skill Exchange**: Trade ownership rights (no token trading)
 - **🔍 ErrorNode Explorer**: Find upskilling opportunities
@@ -39,7 +39,10 @@ developer-portal/
 ├── core-concepts.html      # D-TEN Architecture Guide
 ├── getting-started.html    # Tutorial & Onboarding
 ├── agent-management.html   # Agent Registration & Management
-├── skill-registry.html     # Skill Marketplace
+├── marketplace.html        # Skill Marketplace (browse + filters)
+├── marketplace-skill.html  # One listing: manifest, USD + NRN, install
+├── marketplace-earnings.html # Publisher balance and feed lines
+├── marketplace-admin.html  # Review queue (admin only)
 ├── udc-management.html     # User Delegation Certificates
 ├── agent-skill-exchange.html # Ownership Trading
 ├── error-node-explorer.html  # ErrorNode Discovery
@@ -51,6 +54,7 @@ developer-portal/
 │   └── portal.css          # Custom styles with KNIRV branding
 └── js/
     ├── portal.js           # Core portal functionality
+    ├── marketplace.js      # Marketplace pages (shared)
     └── udc-management.js   # UDC-specific features
 ```
 
