@@ -13,6 +13,8 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/dialog"
 	qrcode "github.com/skip2/go-qrcode"
+
+	"knirv-installer/internal/testlab"
 )
 
 const cliPackageName = "@knirv/cli"
@@ -445,7 +447,7 @@ func (gs *guiState) openTestlab() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		base, err := ensureTestlabRunning(ctx, gs.setModelBridgeStatus)
+		base, err := testlab.EnsureTestlabRunning(ctx, gs.setModelBridgeStatus)
 		if err != nil {
 			gs.setModelBridgeStatus("Testlab did not start: " + err.Error())
 			return

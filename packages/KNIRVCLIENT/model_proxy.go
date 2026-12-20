@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"knirv-installer/internal/services"
 )
 
 // proxyStatus mirrors `knirv proxy status --json`. The field names are the CLI's contract.
@@ -90,7 +92,7 @@ func ensureModelBridgeRunning(ctx context.Context, status func(string)) (proxySt
 
 	// Not tied to ctx: the bridge outlives this call and is stopped explicitly.
 	cmd := exec.Command(cli, "proxy", "start")
-	detachProc(cmd)
+	services.DetachProc(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return proxyStatus{}, err

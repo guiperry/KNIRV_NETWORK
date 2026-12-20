@@ -1,7 +1,7 @@
-package main
+package models
 
 // models_host.go runs KNIRVMODELS inside the desktop client, the way KNIRVSERVER
-// does (package knirv-installer/models is the copied management package). The
+// does (this package, pkg/models, is the copied management package). The
 // daemon is embedded from the release build (make client-models) and extracted to
 // the client's app-data folder. Two instances run from that binary:
 //
@@ -22,8 +22,6 @@ import (
 	"time"
 
 	"go.uber.org/zap"
-
-	"knirv-installer/models"
 )
 
 type modelsStatusView struct {
@@ -36,8 +34,8 @@ type modelsStatusView struct {
 
 var modelsHost struct {
 	sync.Mutex
-	mgr    *models.Manager
-	inf    *models.Inference
+	mgr    *Manager
+	inf    *Inference
 	cancel context.CancelFunc
 	logs   []*os.File
 }
@@ -79,7 +77,7 @@ func ensureModelsRunning(ctx context.Context, status func(string)) error {
 	}
 
 	status("Preparing KNIRVMODELS…")
-	binPath, err := models.ExtractEmbeddedBinary(filepath.Join(root, "bin"))
+	binPath, err := ExtractEmbeddedBinary(filepath.Join(root, "bin"))
 	if err != nil {
 		return fmt.Errorf("KNIRVMODELS is unavailable: %w", err)
 	}
@@ -95,11 +93,11 @@ func ensureModelsRunning(ctx context.Context, status func(string)) error {
 	}
 
 	socketPath := filepath.Join(root, "sockets", "knirvmodels.sock")
-	mgr := models.NewManager(&models.ManagerConfig{
+	mgr := NewManager(&ManagerConfig{
 		BinaryPath:   binPath,
 		SocketPath:   socketPath,
 		DataPath:     filepath.Join(root, "knirvmodels"),
-		SocketPerm:   models.DefaultSocketPerm,
+		SocketPerm:   DefaultSocketPerm,
 		HeadlessMode: true,
 		Stdout:       daemonLog,
 		Stderr:       daemonLog,
@@ -114,7 +112,7 @@ func ensureModelsRunning(ctx context.Context, status func(string)) error {
 		return fmt.Errorf("start KNIRVMODELS: %w", err)
 	}
 
-	inf := models.NewInference(models.InferenceConfig{
+	inf := NewInference(InferenceConfig{
 		BinDir:     filepath.Join(root, "bin"),
 		SocketPath: filepath.Join(root, "sockets", "llama.sock"),
 		Stdout:     inferenceLog,

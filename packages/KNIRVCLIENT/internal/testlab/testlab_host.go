@@ -1,4 +1,4 @@
-package main
+package testlab
 
 // testlab_host.go hosts Testlab inside the desktop client. Testlab is run as a
 // supervised child, the fallback the plan allows (D3), because its main package
@@ -67,9 +67,9 @@ func testlabBinary() (string, error) {
 	return path, nil
 }
 
-// ensureTestlabRunning starts the Testlab child if it is not already running and
+// EnsureTestlabRunning starts the Testlab child if it is not already running and
 // returns its base URL. It fails if the sandbox gate or the binary is missing.
-func ensureTestlabRunning(ctx context.Context, status func(string)) (string, error) {
+func EnsureTestlabRunning(ctx context.Context, status func(string)) (string, error) {
 	if status == nil {
 		status = func(string) {}
 	}
@@ -161,8 +161,8 @@ func waitForTestlab(ctx context.Context, portPath string, cmd *exec.Cmd) (string
 	return "", errors.New("Testlab did not become ready within 60 seconds")
 }
 
-// stopTestlab stops the Testlab child, if this client started it.
-func stopTestlab() {
+// StopTestlab stops the Testlab child, if this client started it.
+func StopTestlab() {
 	testlabHost.Lock()
 	cmd := testlabHost.cmd
 	testlabHost.cmd = nil

@@ -49,6 +49,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"knirv-installer/internal/services"
 )
 
 // ---------------------------------------------------------------------------
@@ -521,7 +523,7 @@ func spawnDetachedMonitor() error {
 	}
 	cmd := exec.Command(exe, monitorChildArgs()...)
 	// nil Stdin/Stdout/Stderr → os.DevNull; the GUI opens its own window.
-	detachProc(cmd)
+	services.DetachProc(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -961,7 +963,7 @@ func spawnGUIMonitorChild() error {
 	args = append(args, exe)
 	args = append(args, monitorChildArgs()...)
 	cmd := exec.Command("sudo", args...)
-	detachProc(cmd)
+	services.DetachProc(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

@@ -35,6 +35,8 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	"knirv-installer/internal/testlab"
 )
 
 // ---------------------------------------------------------------------------
@@ -345,7 +347,7 @@ func launchGUI() {
 	// so they would otherwise keep running as orphans after this process
 	// exits; stop them explicitly before quitting.
 	stopModelBridgeRuntime()
-	stopTestlab()
+	testlab.StopTestlab()
 	gs.quitOnce.Do(func() { close(gs.quit) })
 }
 
