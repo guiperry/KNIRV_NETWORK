@@ -32,6 +32,9 @@ func TestMain(m *testing.M) {
 
 const testChain = "knirv-test-1"
 
+// testDeviceID is a well-formed synthetic T-226 device id (no real device).
+const testDeviceID = "dev-0123456789abcdef0123456789abcdef"
+
 var base = time.Unix(1790000000, 0).UTC()
 
 // fixedKey returns a 32-byte secp256k1 scalar filled with b (well below the curve order).
@@ -49,6 +52,7 @@ func sampleGrant() Grant {
 		GrantID:        "grant-1",
 		CortexID:       "cortex-1",
 		StemID:         "stem-1",
+		DeviceID:       testDeviceID,
 		Scopes:         Scope{ResourcePointers: []string{"knirv://repo/main"}, RecordTypes: []string{"note"}},
 		CapabilityIDs:  []string{"cap.test-runner"},
 		ExpiresAtUnix:  uint64(base.Add(time.Hour).Unix()),
@@ -101,13 +105,12 @@ func TestWrongSignerRejected(t *testing.T) {
 }
 
 // expiringRecord signs sampleGrant with the grant-level ExpiresAtUnix set to
-// grantExpiry. The envelope expiry is a year out, so any rejection of the
-// record comes from the grant-level expiry alone.
+// grantExpiry. The envelope expiry equals it (C0 r1: the two must be equal).
 func expiringRecord(t *testing.T, grantExpiry uint64) (Record, []byte) {
 	t.Helper()
 	g := sampleGrant()
 	g.ExpiresAtUnix = grantExpiry
-	rec, err := SignGrant(fixedKey(0x11), testChain, "nonce-grant-expiry", g, base.Add(-time.Minute), base.Add(365*24*time.Hour))
+	rec, err := SignGrant(fixedKey(0x11), testChain, "nonce-grant-expiry", g, base.Add(-time.Minute), time.Unix(int64(grantExpiry), 0))
 	if err != nil {
 		t.Fatalf("SignGrant: %v", err)
 	}
@@ -171,13 +174,16 @@ func TestTamperedEnvelopeFieldsRejected(t *testing.T) {
 	})
 }
 
-// (f) Grant-level expiry: ExpiresAtUnix 0 means no expiry; a nonzero value at
-// or before now is ErrExpired, including exactly now (boundary).
+// (f) Grant-level expiry (C0 r1): a grant without expires_at cannot be signed
+// (its envelope always expires), and a grant at or past its expires_at is
+// refused, including exactly now (boundary). The envelope expires at the same
+// second; the grant check runs before the SDK signature, so the refusal is
+// ErrExpired exactly.
 func TestGrantExpiryVerify(t *testing.T) {
-	zero, pin := expiringRecord(t, 0)
-	later := base.Add(30 * 24 * time.Hour) // inside the envelope validity window (1 year)
-	if err := VerifyStoredGrant(zero, pin, testChain, later); err != nil {
-		t.Fatalf("zero grant expiry: want accepted, got %v", err)
+	g := sampleGrant()
+	g.ExpiresAtUnix = 0
+	if _, err := SignGrant(fixedKey(0x11), testChain, "nonce-zero", g, base.Add(-time.Minute), base.Add(time.Hour)); !errors.Is(err, ErrEnvelopeExpiry) {
+		t.Fatalf("zero grant expiry: want ErrEnvelopeExpiry at write, got %v", err)
 	}
 
 	exp := uint64(base.Add(time.Hour).Unix())

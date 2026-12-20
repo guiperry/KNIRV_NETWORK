@@ -129,21 +129,21 @@ func TestExpiredGrantRejected(t *testing.T) {
 	if err := VerifyStoredGrant(rec, pin, testChain, base); err != nil {
 		t.Fatalf("control: valid-time verify rejected: %v", err)
 	}
-	if err := VerifyStoredGrant(rec, pin, testChain, late); !errors.Is(err, ErrBadSignature) {
-		t.Fatalf("expired grant verify: want ErrBadSignature, got %v", err)
+	if err := VerifyStoredGrant(rec, pin, testChain, late); !errors.Is(err, ErrExpired) {
+		t.Fatalf("expired grant verify: want ErrExpired, got %v", err)
 	}
 
 	dir := t.TempDir()
-	if err := WriteOwnerGrant(dir, rec, pin, testChain, late); !errors.Is(err, ErrBadSignature) {
-		t.Fatalf("expired write: want ErrBadSignature, got %v", err)
+	if err := WriteOwnerGrant(dir, rec, pin, testChain, late); !errors.Is(err, ErrExpired) {
+		t.Fatalf("expired write: want ErrExpired, got %v", err)
 	}
 	assertNoRecord(t, dir)
 
 	if err := WriteOwnerGrant(dir, rec, pin, testChain, base); err != nil {
 		t.Fatalf("control: valid-time write rejected: %v", err)
 	}
-	if _, err := ReadStoredGrant(dir, pin, testChain, late); !errors.Is(err, ErrBadSignature) {
-		t.Fatalf("expired read: want ErrBadSignature, got %v", err)
+	if _, err := ReadStoredGrant(dir, pin, testChain, late); !errors.Is(err, ErrExpired) {
+		t.Fatalf("expired read: want ErrExpired, got %v", err)
 	}
 }
 
@@ -410,15 +410,13 @@ func TestGrantExpiryWriteMountRead(t *testing.T) {
 		}
 	})
 
-	t.Run("zero-expiry-accepted", func(t *testing.T) {
-		dir := t.TempDir()
-		zero, zpin := expiringRecord(t, 0)
-		later := base.Add(30 * 24 * time.Hour) // inside the envelope validity window (1 year)
-		if err := WriteOwnerGrant(dir, zero, zpin, testChain, later); err != nil {
-			t.Fatalf("zero grant expiry write rejected: %v", err)
-		}
-		if _, err := ReadStoredGrant(dir, zpin, testChain, later); err != nil {
-			t.Fatalf("zero grant expiry read rejected: %v", err)
+	// Zero expiry is refused at sign time (X-3: the envelope expiry must equal
+	// the grant expiry, and the grant must have one). It never reaches the store.
+	t.Run("zero-expiry-refused-at-sign", func(t *testing.T) {
+		g := sampleGrant()
+		g.ExpiresAtUnix = 0
+		if _, err := SignGrant(fixedKey(0x11), testChain, "nonce-zero-expiry", g, base.Add(-time.Minute), base.Add(365*24*time.Hour)); !errors.Is(err, ErrEnvelopeExpiry) {
+			t.Fatalf("zero grant expiry: want ErrEnvelopeExpiry at sign, got %v", err)
 		}
 	})
 }
@@ -460,10 +458,5 @@ func TestGrantExpiryNegativeNowPinned(t *testing.T) {
 	negative := time.Unix(-10, 0)
 	if err := VerifyStoredGrant(rec, pin, testChain, negative); !errors.Is(err, ErrBadSignature) {
 		t.Fatalf("negative now, expiring grant: want ErrBadSignature, got %v", err)
-	}
-
-	zero, zpin := expiringRecord(t, 0)
-	if err := VerifyStoredGrant(zero, zpin, testChain, negative); !errors.Is(err, ErrBadSignature) {
-		t.Fatalf("negative now, zero-expiry grant: want ErrBadSignature, got %v", err)
 	}
 }
