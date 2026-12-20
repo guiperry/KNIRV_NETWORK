@@ -1375,6 +1375,8 @@ pub enum ResourceTicketFailure {
     NoTrustRoot,
     /// Go: `ErrTicketID`.
     TicketId,
+    /// Go: `ErrTicketMaxSpend` (v2 only).
+    MaxSpend,
 }
 
 impl ResourceTicketFailure {
@@ -1391,6 +1393,7 @@ impl ResourceTicketFailure {
             Self::Epoch => "ticket_epoch",
             Self::NoTrustRoot => "ticket_no_trust_root",
             Self::TicketId => "ticket_id",
+            Self::MaxSpend => "ticket_max_spend",
         }
     }
 
@@ -1407,6 +1410,7 @@ impl ResourceTicketFailure {
             Self::Epoch => "signing: resource ticket root epoch is older than the accepted floor",
             Self::NoTrustRoot => "signing: no trusted root keys configured (fail closed)",
             Self::TicketId => "signing: resource ticket has no unique ticket id",
+            Self::MaxSpend => "signing: resource ticket max_spend_nrn is not a positive decimal of at most 20 digits",
         }
     }
 }
@@ -1634,6 +1638,220 @@ pub fn verify_resource_ticket(
     now_unix: i64,
 ) -> Result<()> {
     verify_resource_ticket_detail(record, trusted_roots, chain_id, min_epoch, now_unix).map_err(ticket_error)
+}
+
+// ---------------------------------------------------------------------------
+// Resource tickets v2 (T-5, OQ-28 A). Schema knirv.resource_ticket.v2 carries
+// max_spend_nrn as a decimal string (1 to 20 ASCII digits, no leading zero, never
+// zero), so the limit is not capped by u64. v1 is unchanged: v1 records verify
+// until their own expires_at. Mirrors go-package/signing/ticket_v2.go and
+// npm-package/src/signing.ts. testvectors/signing/resource_ticket_v2.json is
+// verified by all three.
+// ---------------------------------------------------------------------------
+
+/// Schema tag of a resource ticket v2 record.
+pub const RESOURCE_TICKET_SCHEMA_V2: &str = "knirv.resource_ticket.v2";
+/// Longest accepted decimal form of v2 `max_spend_nrn` (Go: `MaxSpendNRNDigits`).
+pub const RESOURCE_TICKET_MAX_SPEND_DIGITS: usize = 20;
+
+/// The v2 signed payload. Field order and JSON names match `ResourceTicket`, except
+/// that `max_spend_nrn` is a decimal string, not a u64.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ResourceTicketV2 {
+    pub schema: String,
+    pub ticket_id: String,
+    pub resource: String,
+    pub action: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cortex_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub grant_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub connection_id: String,
+    pub holder_pubkey: String,
+    pub audience: String,
+    pub max_spend_nrn: String,
+    pub max_uses: u32,
+    pub root_epoch: u64,
+    #[serde(rename = "issued_at")]
+    pub issued_at_unix: i64,
+    #[serde(rename = "expires_at")]
+    pub expires_at_unix: i64,
+}
+
+/// The transported v2 form: the ticket and the root's signed envelope.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ResourceTicketRecordV2 {
+    pub ticket: ResourceTicketV2,
+    pub signed: SignedMessageEnvelope,
+}
+
+/// True when `value` is a positive decimal of at most 20 digits with no leading zero.
+/// The check is on the string, so values above u64::MAX are representable.
+pub fn valid_max_spend_nrn(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= RESOURCE_TICKET_MAX_SPEND_DIGITS
+        && bytes[0] != b'0'
+        && bytes.iter().all(u8::is_ascii_digit)
+}
+
+/// The bytes the root signs for a v2 `ticket`: the same layout as
+/// `canonical_resource_ticket`, with `max_spend_nrn` written as a Go-escaped string.
+pub fn canonical_resource_ticket_v2(ticket: &ResourceTicketV2) -> Vec<u8> {
+    let mut out = String::with_capacity(384);
+    out.push('{');
+    ticket_text(&mut out, "schema", &ticket.schema);
+    ticket_text(&mut out, "ticket_id", &ticket.ticket_id);
+    ticket_text(&mut out, "resource", &ticket.resource);
+    ticket_text(&mut out, "action", &ticket.action);
+    ticket_optional_text(&mut out, "cortex_id", &ticket.cortex_id);
+    ticket_optional_text(&mut out, "grant_id", &ticket.grant_id);
+    ticket_optional_text(&mut out, "connection_id", &ticket.connection_id);
+    ticket_text(&mut out, "holder_pubkey", &ticket.holder_pubkey);
+    ticket_text(&mut out, "audience", &ticket.audience);
+    ticket_text(&mut out, "max_spend_nrn", &ticket.max_spend_nrn);
+    ticket_number(&mut out, "max_uses", ticket.max_uses);
+    ticket_number(&mut out, "root_epoch", ticket.root_epoch);
+    ticket_number(&mut out, "issued_at", ticket.issued_at_unix);
+    ticket_number(&mut out, "expires_at", ticket.expires_at_unix);
+    out.push('}');
+    out.into_bytes()
+}
+
+/// Expiry presence and lifetime, in the v1 order (Go: `ticketLifetimeV2`).
+fn ticket_lifetime_check_v2(issued_at_unix: i64, expires_at_unix: i64) -> std::result::Result<(), ResourceTicketFailure> {
+    if expires_at_unix == 0 {
+        return Err(ResourceTicketFailure::NoExpiry);
+    }
+    if expires_at_unix <= issued_at_unix {
+        return Err(ResourceTicketFailure::Expired);
+    }
+    if i128::from(expires_at_unix) - i128::from(issued_at_unix) > i128::from(MAX_RESOURCE_TICKET_LIFETIME_SECONDS) {
+        return Err(ResourceTicketFailure::Lifetime);
+    }
+    Ok(())
+}
+
+/// Shape checks used when issuing (Go: `validateTicketShapeV2`).
+fn validate_ticket_shape_v2(ticket: &ResourceTicketV2) -> std::result::Result<(), ResourceTicketFailure> {
+    if ticket.schema != RESOURCE_TICKET_SCHEMA_V2 {
+        return Err(ResourceTicketFailure::Schema);
+    }
+    if ticket.ticket_id.is_empty() {
+        return Err(ResourceTicketFailure::TicketId);
+    }
+    if !valid_max_spend_nrn(&ticket.max_spend_nrn) {
+        return Err(ResourceTicketFailure::MaxSpend);
+    }
+    ticket_lifetime_check_v2(ticket.issued_at_unix, ticket.expires_at_unix)
+}
+
+/// The envelope a root signer must sign for a v2 `ticket` (Go: `ResourceTicketEnvelopeV2`).
+pub fn resource_ticket_envelope_v2(chain_id: &str, ticket: &ResourceTicketV2) -> Result<MessageEnvelope> {
+    validate_ticket_shape_v2(ticket).map_err(ticket_error)?;
+    let issued_at_unix = u64::try_from(ticket.issued_at_unix)
+        .map_err(|_| Error::Validation("signing: resource ticket issued_at must not be negative".into()))?;
+    let expires_at_unix = u64::try_from(ticket.expires_at_unix)
+        .map_err(|_| Error::Validation("signing: resource ticket expires_at must not be negative".into()))?;
+    Ok(MessageEnvelope {
+        schema_version: Some(MESSAGE_SCHEMA_VERSION.into()),
+        domain: CHAIN_DOMAIN.into(),
+        purpose: PURPOSE_RESOURCE_TICKET.into(),
+        chain_id: chain_id.into(),
+        nonce: ticket.ticket_id.clone(),
+        issued_at_unix,
+        expires_at_unix,
+        payload: Some(canonical_resource_ticket_v2(ticket)),
+    })
+}
+
+/// Sign a v2 `ticket` with a root key held in this process (Go: `SignResourceTicketV2`).
+pub fn sign_resource_ticket_v2(
+    private_key: &[u8; 32],
+    chain_id: &str,
+    ticket: &ResourceTicketV2,
+) -> Result<ResourceTicketRecordV2> {
+    let envelope = resource_ticket_envelope_v2(chain_id, ticket)?;
+    Ok(ResourceTicketRecordV2 {
+        ticket: ticket.clone(),
+        signed: sign_message_envelope(private_key, &envelope)?,
+    })
+}
+
+/// Check a v2 record against the trusted root keys and say which check failed
+/// (Go: `VerifyResourceTicketV2`). Fail closed, in this order: non-empty trust set,
+/// schema, ticket id, signature present, signer in the trust set, max_spend_nrn
+/// format, expiry present, lifetime cap, root epoch at or above `min_epoch`, not
+/// expired, not issued in the future, and the envelope signature over the canonical
+/// bytes of this ticket. Like v1, it does not check single use, scope or connection.
+pub fn verify_resource_ticket_v2_detail(
+    record: &ResourceTicketRecordV2,
+    trusted_roots: &[Vec<u8>],
+    chain_id: &str,
+    min_epoch: u64,
+    now_unix: i64,
+) -> std::result::Result<(), ResourceTicketFailure> {
+    if trusted_roots.is_empty() {
+        return Err(ResourceTicketFailure::NoTrustRoot);
+    }
+    let ticket = &record.ticket;
+    if ticket.schema != RESOURCE_TICKET_SCHEMA_V2 {
+        return Err(ResourceTicketFailure::Schema);
+    }
+    if ticket.ticket_id.is_empty() {
+        return Err(ResourceTicketFailure::TicketId);
+    }
+    if record.signed.signature.is_empty() || record.signed.envelope.is_empty() {
+        return Err(ResourceTicketFailure::Unsigned);
+    }
+    let trusted = match BASE64.decode(&record.signed.public_key) {
+        Ok(public_key) => trusted_roots
+            .iter()
+            .any(|root| !root.is_empty() && root.as_slice() == public_key.as_slice()),
+        Err(_) => false,
+    };
+    if !trusted {
+        return Err(ResourceTicketFailure::WrongSigner);
+    }
+    if !valid_max_spend_nrn(&ticket.max_spend_nrn) {
+        return Err(ResourceTicketFailure::MaxSpend);
+    }
+    ticket_lifetime_check_v2(ticket.issued_at_unix, ticket.expires_at_unix)?;
+    if ticket.root_epoch < min_epoch {
+        return Err(ResourceTicketFailure::Epoch);
+    }
+    check_resource_ticket_window(
+        &ResourceTicket {
+            issued_at_unix: ticket.issued_at_unix,
+            expires_at_unix: ticket.expires_at_unix,
+            ..ResourceTicket::default()
+        },
+        now_unix,
+        RESOURCE_TICKET_CLOCK_SKEW_SECONDS,
+    )?;
+    let now = u64::try_from(now_unix).map_err(|_| ResourceTicketFailure::BadSignature)?;
+    verify_message_payload(
+        &record.signed,
+        CHAIN_DOMAIN,
+        PURPOSE_RESOURCE_TICKET,
+        chain_id,
+        &canonical_resource_ticket_v2(ticket),
+        now,
+    )
+    .map_err(|_| ResourceTicketFailure::BadSignature)
+}
+
+/// `verify_resource_ticket_v2_detail` reported as the crate error, with the Go error text.
+pub fn verify_resource_ticket_v2(
+    record: &ResourceTicketRecordV2,
+    trusted_roots: &[Vec<u8>],
+    chain_id: &str,
+    min_epoch: u64,
+    now_unix: i64,
+) -> Result<()> {
+    verify_resource_ticket_v2_detail(record, trusted_roots, chain_id, min_epoch, now_unix).map_err(ticket_error)
 }
 
 // ---------------------------------------------------------------------------

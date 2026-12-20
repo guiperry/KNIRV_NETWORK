@@ -218,7 +218,7 @@ export const RESOURCE_TICKET_CLOCK_SKEW_SECONDS = 30;
 export type ResourceTicketCode =
   | 'ticket_schema' | 'ticket_unsigned' | 'ticket_wrong_signer' | 'ticket_bad_signature'
   | 'ticket_no_expiry' | 'ticket_lifetime' | 'ticket_expired' | 'ticket_future' | 'ticket_epoch'
-  | 'ticket_no_trust_root' | 'ticket_id';
+  | 'ticket_no_trust_root' | 'ticket_id' | 'ticket_max_spend';
 
 const RESOURCE_TICKET_MESSAGES: Record<ResourceTicketCode, string> = {
   ticket_schema: 'signing: unknown resource ticket schema',
@@ -232,6 +232,7 @@ const RESOURCE_TICKET_MESSAGES: Record<ResourceTicketCode, string> = {
   ticket_epoch: 'signing: resource ticket root epoch is older than the accepted floor',
   ticket_no_trust_root: 'signing: no trusted root keys configured (fail closed)',
   ticket_id: 'signing: resource ticket has no unique ticket id',
+  ticket_max_spend: 'signing: resource ticket max_spend_nrn is not a positive decimal of at most 20 digits',
 };
 
 /** A resource ticket was refused; `code` says which check failed. */
@@ -373,7 +374,7 @@ export function canonicalResourceTicket(ticket: ResourceTicket): Uint8Array {
   return canonicalTicketFields(ticketFields(ticket));
 }
 
-function checkTicketWindow(f: TicketFields, nowUnix: bigint, skewSeconds: bigint): void {
+function checkTicketWindow(f: Pick<TicketFields, 'issuedAt' | 'expiresAt'>, nowUnix: bigint, skewSeconds: bigint): void {
   if (nowUnix >= f.expiresAt) throw new ResourceTicketError('ticket_expired');
   if (f.issuedAt > nowUnix + skewSeconds) throw new ResourceTicketError('ticket_future');
 }
@@ -440,6 +441,129 @@ export async function verifyResourceTicketDetail(
 ): Promise<{ valid: true } | { valid: false; code: ResourceTicketCode; message: string }> {
   try {
     await verifyResourceTicket(record, trustedRoots, chainId, minEpoch, now);
+    return { valid: true };
+  } catch (error) {
+    if (error instanceof ResourceTicketError) return { valid: false, code: error.code, message: error.message };
+    throw error;
+  }
+}
+
+// ---- Resource tickets v2 (T-5, OQ-28 A) ----
+//
+// Schema knirv.resource_ticket.v2 carries max_spend_nrn as a decimal string (1 to 20
+// ASCII digits, no leading zero, never zero), so the limit is not capped at 2^64-1.
+// v1 is unchanged: v1 records keep verifying until their own expires_at. Mirrors
+// go-package/signing/ticket_v2.go and core/src/signing.rs. The vectors in
+// testvectors/signing/resource_ticket_v2.json are verified by all three.
+
+export const RESOURCE_TICKET_SCHEMA_V2 = 'knirv.resource_ticket.v2';
+/** Longest accepted decimal form of v2 `max_spend_nrn`. */
+export const RESOURCE_TICKET_MAX_SPEND_DIGITS = 20;
+
+/**
+ * The v2 signed payload, in its transported JSON shape. Same fields as
+ * `ResourceTicket`, except `max_spend_nrn` is a decimal string, not an integer.
+ */
+export interface ResourceTicketV2 {
+  schema: string;
+  ticket_id: string;
+  resource: string;
+  action: string;
+  cortex_id?: string;
+  grant_id?: string;
+  connection_id?: string;
+  holder_pubkey: string;
+  audience: string;
+  max_spend_nrn: string;
+  max_uses: Uint64;
+  root_epoch: Uint64;
+  issued_at: Uint64;
+  expires_at: Uint64;
+}
+
+/** The transported v2 form: the ticket and the root's signed envelope. */
+export interface ResourceTicketRecordV2 { ticket: ResourceTicketV2; signed: SignedMessageEnvelope; }
+
+/** True when `value` is 1 to 20 ASCII digits with no leading zero (zero is refused). */
+export function validMaxSpendNrn(value: string): boolean {
+  return /^[1-9][0-9]{0,19}$/.test(value);
+}
+
+type TicketFieldsV2 = Omit<TicketFields, 'maxSpendNrn'> & { maxSpendNrn: string };
+
+function ticketFieldsV2(t: ResourceTicketV2): TicketFieldsV2 {
+  if (t === null || typeof t !== 'object') throw new Error('signing: resource ticket is not an object');
+  // Integer and text fields share the v1 checks; max_spend_nrn is read as text here.
+  const { maxSpendNrn: _unused, ...rest } = ticketFields({ ...t, max_spend_nrn: 0 } as unknown as ResourceTicket);
+  return { ...rest, maxSpendNrn: ticketText(t.max_spend_nrn, 'max_spend_nrn') };
+}
+
+function canonicalTicketFieldsV2(f: TicketFieldsV2): Uint8Array {
+  const members = [
+    `"schema":${goJsonString(f.schema)}`, `"ticket_id":${goJsonString(f.ticketId)}`,
+    `"resource":${goJsonString(f.resource)}`, `"action":${goJsonString(f.action)}`,
+  ];
+  if (f.cortexId !== '') members.push(`"cortex_id":${goJsonString(f.cortexId)}`);
+  if (f.grantId !== '') members.push(`"grant_id":${goJsonString(f.grantId)}`);
+  if (f.connectionId !== '') members.push(`"connection_id":${goJsonString(f.connectionId)}`);
+  members.push(
+    `"holder_pubkey":${goJsonString(f.holderPubkey)}`, `"audience":${goJsonString(f.audience)}`,
+    `"max_spend_nrn":${goJsonString(f.maxSpendNrn)}`, `"max_uses":${f.maxUses}`, `"root_epoch":${f.rootEpoch}`,
+    `"issued_at":${f.issuedAt}`, `"expires_at":${f.expiresAt}`,
+  );
+  return new TextEncoder().encode(`{${members.join(',')}}`);
+}
+
+/** The bytes the root signs for a v2 `ticket` (Go: json.Marshal of ResourceTicketV2). */
+export function canonicalResourceTicketV2(ticket: ResourceTicketV2): Uint8Array {
+  return canonicalTicketFieldsV2(ticketFieldsV2(ticket));
+}
+
+/**
+ * Verifies a v2 record against the trusted root keys and throws a ResourceTicketError
+ * naming the failed check. Fail closed, in this order: non-empty trust set, schema,
+ * ticket id, signature present, signer in the trust set, max_spend_nrn format, expiry
+ * present, lifetime cap, root epoch at or above `minEpoch`, not expired, not issued in
+ * the future, and the envelope signature over the canonical bytes of this ticket.
+ */
+export async function verifyResourceTicketV2(record: ResourceTicketRecordV2, trustedRoots: Uint8Array[], chainId: string, minEpoch: Uint64, now: Date): Promise<void> {
+  if (!trustedRoots || trustedRoots.length === 0) throw new ResourceTicketError('ticket_no_trust_root');
+  if (record === null || typeof record !== 'object') throw new Error('signing: resource ticket record is not an object');
+  const f = ticketFieldsV2(record.ticket);
+  if (f.schema !== RESOURCE_TICKET_SCHEMA_V2) throw new ResourceTicketError('ticket_schema');
+  if (f.ticketId === '') throw new ResourceTicketError('ticket_id');
+  const signed = record.signed;
+  if (!signed || !signed.signature || !signed.envelope) throw new ResourceTicketError('ticket_unsigned');
+  let publicKey: Uint8Array | undefined;
+  try {
+    publicKey = fromBase64(String(signed.public_key ?? ''));
+  } catch {
+    publicKey = undefined;
+  }
+  if (!publicKey || !trustedRoots.some((root) => root.length > 0 && sameBytes(root, publicKey))) {
+    throw new ResourceTicketError('ticket_wrong_signer');
+  }
+  if (!validMaxSpendNrn(f.maxSpendNrn)) throw new ResourceTicketError('ticket_max_spend');
+  if (f.expiresAt === 0n) throw new ResourceTicketError('ticket_no_expiry');
+  if (f.expiresAt <= f.issuedAt) throw new ResourceTicketError('ticket_expired');
+  if (f.expiresAt - f.issuedAt > BigInt(MAX_RESOURCE_TICKET_LIFETIME_SECONDS)) throw new ResourceTicketError('ticket_lifetime');
+  if (f.rootEpoch < big(minEpoch)) throw new ResourceTicketError('ticket_epoch');
+  checkTicketWindow(f, BigInt(unixSeconds(now)), BigInt(RESOURCE_TICKET_CLOCK_SKEW_SECONDS));
+  try {
+    await verifyMessagePayload(signed, CHAIN_DOMAIN, PURPOSE_RESOURCE_TICKET, chainId, canonicalTicketFieldsV2(f), now);
+  } catch (error) {
+    // An uninitialised core is a host set-up fault, not a verdict on the ticket.
+    if (error instanceof LocalCoreNotInitializedError) throw error;
+    throw new ResourceTicketError('ticket_bad_signature', error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** verifyResourceTicketV2 as a verdict: a refusal comes back with its stable code. */
+export async function verifyResourceTicketV2Detail(
+  record: ResourceTicketRecordV2, trustedRoots: Uint8Array[], chainId: string, minEpoch: Uint64, now: Date,
+): Promise<{ valid: true } | { valid: false; code: ResourceTicketCode; message: string }> {
+  try {
+    await verifyResourceTicketV2(record, trustedRoots, chainId, minEpoch, now);
     return { valid: true };
   } catch (error) {
     if (error instanceof ResourceTicketError) return { valid: false, code: error.code, message: error.message };
