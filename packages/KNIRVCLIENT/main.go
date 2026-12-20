@@ -1191,10 +1191,46 @@ func dockerRunArgs(ref string) ([]string, error) {
 	return args, nil
 }
 
-// ensurePublishedPortsFree stops any process that is already listening on a
-// host port we need for docker run. This prevents Docker from failing with a
-// bind error when an old proxy, local service, or stray process is still
-// holding one of the published ports.
+// portConflict is a host port that another process already listens on.
+type portConflict struct {
+	Port string
+	PIDs []int
+}
+
+func (c portConflict) String() string {
+	return fmt.Sprintf("port %s (PID(s) %s)", c.Port, joinInts(c.PIDs))
+}
+
+// publishedPortConflicts reports every host port in ports that another process
+// already listens on, with the holder PIDs. It never stops a holder (S-1 C2.4):
+// the installer reports the conflict and leaves the holder running.
+func publishedPortConflicts(ports []string) ([]portConflict, error) {
+	seen := make(map[string]struct{}, len(ports))
+	var conflicts []portConflict
+	for _, port := range ports {
+		if port == "" {
+			continue
+		}
+		if _, ok := seen[port]; ok {
+			continue
+		}
+		seen[port] = struct{}{}
+
+		pids, err := pidsListeningOnPort(port)
+		if err != nil {
+			return nil, fmt.Errorf("could not inspect host port %s: %w", port, err)
+		}
+		if len(pids) > 0 {
+			conflicts = append(conflicts, portConflict{Port: port, PIDs: pids})
+		}
+	}
+	return conflicts, nil
+}
+
+// ensurePublishedPortsFree fails the KNIRVSERVER start when a host port that
+// docker run needs is already held by another process. The holder is not
+// stopped. The message says what the user can change: --port moves only the
+// gateway port; the other published ports are fixed (S-1 C2.4).
 func ensurePublishedPortsFree() error {
 	hostPorts := []string{
 		portPublic,
@@ -1205,65 +1241,40 @@ func ensurePublishedPortsFree() error {
 		portMetrics,
 	}
 
-	seen := make(map[string]struct{}, len(hostPorts))
-	for _, port := range hostPorts {
-		if port == "" {
-			continue
-		}
-		if _, ok := seen[port]; ok {
-			continue
-		}
-		seen[port] = struct{}{}
-
-		if err := freeListeningPort(port); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// freeListeningPort kills any process bound to the given host port and waits
-// briefly for the socket to be released.
-func freeListeningPort(port string) error {
-	pids, err := pidsListeningOnPort(port)
+	conflicts, err := publishedPortConflicts(hostPorts)
 	if err != nil {
-		return fmt.Errorf("could not inspect host port %s: %w", port, err)
+		return err
 	}
-	if len(pids) == 0 {
+	if len(conflicts) == 0 {
 		return nil
 	}
+	return fmt.Errorf("%s", portConflictMessage(conflicts, flagPort))
+}
 
-	if !flagQuiet {
-		info("Port %s is in use by PID(s) %s — stopping them", port, joinInts(pids))
-	}
-	for _, pid := range pids {
-		proc, procErr := os.FindProcess(pid)
-		if procErr != nil {
-			return fmt.Errorf("could not resolve PID %d on port %s: %w", pid, port, procErr)
+// portConflictMessage explains a start blocked by busy published ports. Only
+// the gateway port (gatewayPort, set by --port) can be moved; the others are
+// fixed and must be freed.
+func portConflictMessage(conflicts []portConflict, gatewayPort string) string {
+	names := make([]string, 0, len(conflicts))
+	var fixed []string
+	gatewayBusy := false
+	for _, c := range conflicts {
+		names = append(names, c.String())
+		if c.Port == gatewayPort {
+			gatewayBusy = true
+		} else {
+			fixed = append(fixed, c.Port)
 		}
-		if err := proc.Kill(); err != nil {
-			return fmt.Errorf("could not stop PID %d on port %s: %w", pid, port, err)
-		}
-	}
-
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		stillRunning, err := pidsListeningOnPort(port)
-		if err != nil {
-			return fmt.Errorf("could not verify port %s was released: %w", port, err)
-		}
-		if len(stillRunning) == 0 {
-			return nil
-		}
-		time.Sleep(250 * time.Millisecond)
 	}
 
-	stillRunning, err := pidsListeningOnPort(port)
-	if err != nil {
-		return fmt.Errorf("could not verify port %s was released: %w", port, err)
+	msg := fmt.Sprintf("KNIRVSERVER cannot start: %s already in use. The installer does not stop other processes; stop the process holding the port and retry.", strings.Join(names, ", "))
+	if gatewayBusy {
+		msg += fmt.Sprintf(" The gateway port %s can also be moved with --port.", gatewayPort)
 	}
-	return fmt.Errorf("port %s is still in use by PID(s) %s", port, joinInts(stillRunning))
+	if len(fixed) > 0 {
+		msg += fmt.Sprintf(" --port does not change port(s) %s; those must be freed.", strings.Join(fixed, ", "))
+	}
+	return msg
 }
 
 // pidsListeningOnPort returns the process IDs holding a TCP or UDP socket on
