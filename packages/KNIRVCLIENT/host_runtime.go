@@ -8,7 +8,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -765,27 +764,43 @@ func signHostRelayResponse(request knirvsigning.RelayEnvelope, result []byte) (e
 	if err != nil {
 		return "", "", "", ""
 	}
-	messageBytes, err := knirvsigning.MarshalMessageEnvelope(knirvsigning.MessageEnvelope{SchemaVersion: knirvsigning.MessageSchemaVersion, Domain: knirvsigning.ControllerDomain, Purpose: knirvsigning.PurposeRelayResponse, ChainID: hostChainID(), Nonce: request.RequestID, IssuedAtUnix: responseRelay.IssuedAtUnix, ExpiresAtUnix: responseRelay.ExpiresAtUnix, Payload: relayBytes})
+	msg := knirvsigning.MessageEnvelope{
+		SchemaVersion: knirvsigning.MessageSchemaVersion,
+		Domain:        knirvsigning.ControllerDomain,
+		Purpose:       knirvsigning.PurposeRelayResponse,
+		ChainID:       hostChainID(),
+		Nonce:         request.RequestID,
+		IssuedAtUnix:  responseRelay.IssuedAtUnix,
+		ExpiresAtUnix: responseRelay.ExpiresAtUnix,
+		Payload:       relayBytes,
+	}
+	// Canonical KNIRVSDK signing (secp256k1, SignMessage), the same call the
+	// CLI makes in proof_core.buildSignedResponse. The Controller verifies it
+	// with knirvsigning.VerifyMessage / verifyCliResponse.ts.
+	signed, err := knirvsigning.SignMessage(key, msg)
 	if err != nil {
 		return "", "", "", ""
 	}
-	return base64.StdEncoding.EncodeToString(relayBytes), base64.StdEncoding.EncodeToString(messageBytes), base64.StdEncoding.EncodeToString(ed25519.Sign(key, messageBytes)), base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+	return base64.StdEncoding.EncodeToString(relayBytes), base64.StdEncoding.EncodeToString(signed.Envelope), base64.StdEncoding.EncodeToString(signed.Signature), base64.StdEncoding.EncodeToString(signed.PublicKey)
 }
 
-func loadHostResponseKey() (ed25519.PrivateKey, error) {
-	path, err := hostStatePath("response-ed25519.key")
+// loadHostResponseKey returns the host's 32-byte secp256k1 relay-response
+// scalar, creating it on first use with user-only permissions. It replaces the
+// former ed25519 key (response-ed25519.key), so paired hosts must pair again.
+func loadHostResponseKey() ([]byte, error) {
+	path, err := hostStatePath("response-secp256k1.key")
 	if err != nil {
 		return nil, err
 	}
 	if encoded, err := os.ReadFile(path); err == nil {
 		key, decodeErr := base64.StdEncoding.DecodeString(strings.TrimSpace(string(encoded)))
-		if decodeErr == nil && len(key) == ed25519.PrivateKeySize {
-			return ed25519.PrivateKey(key), nil
+		if decodeErr == nil && len(key) == 32 {
+			return key, nil
 		}
 		return nil, fmt.Errorf("stored host response key is invalid")
 	}
-	_, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

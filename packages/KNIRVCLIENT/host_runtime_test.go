@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -133,8 +132,8 @@ func TestHostRelayResponsesAreSignedAndBoundToRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ed25519.Verify(ed25519.PublicKey(pub), message, sig) {
-		t.Fatal("host response signature did not verify")
+	if err := knirvsigning.VerifyMessage(knirvsigning.SignedMessage{Envelope: message, Signature: sig, PublicKey: pub}, knirvsigning.ControllerDomain, knirvsigning.PurposeRelayResponse, hostChainID(), request.RequestID, time.Now()); err != nil {
+		t.Fatalf("host response signature did not verify: %v", err)
 	}
 	responseRelay, err := knirvsigning.ParseRelayEnvelope(parsed.Payload)
 	if err != nil {
