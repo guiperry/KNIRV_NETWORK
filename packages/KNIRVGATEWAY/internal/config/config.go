@@ -245,6 +245,9 @@ func Load() (*Config, error) {
 		TurnServerRealm:            getEnv("TURN_SERVER_REALM", "knirvgateway.local"),
 		TurnServerMinerAddress:     getEnv("TURN_SERVER_MINER_ADDRESS", "GATEWAY_MINER"),
 		TurnPublicHost:             strings.TrimSpace(getEnv("TURN_PUBLIC_HOST", "")),
+		// CHAIN_NODE_ROLE is rendered by the node role resolver
+		// (noderole.ChildEnv from noderole.Resolve); this is the compatibility
+		// reader, not a role decision site.
 		ChainNodeRole:              getEnv("CHAIN_NODE_ROLE", "Client"),
 		ChainP2PPort:               getEnvInt("CHAIN_P2P_PORT", 4001),
 		ChainClientOnly:            getEnvBool("CHAIN_CLIENT_ONLY", true),
