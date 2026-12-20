@@ -1,0 +1,121 @@
+{
+  "spec": "orch/kanban/specs/2026-12-19T13-58-04-489Z-2f76b930-2-client_integrations.md",
+  "spec_sha256": "a3bcd3f63a4ea425c0c7e907b1f2aefa999f2f3f4deb876eed7ce9f3b9965eba",
+  "section": "1.3 Service catalogue",
+  "data_root": "<user-data>/knirv-client/",
+  "downloaded_component": "a pinned, checksum-verified archive fetched on first enable",
+  "services": [
+    {
+      "name": "Command backend",
+      "runs_as": "Go child (CGO)",
+      "data_dir": "command/",
+      "delivery": "embedded per platform",
+      "autostart": "yes",
+      "ports": [
+        47104,
+        47105
+      ],
+      "ports_source": "section 1.2: 47104 Command backend API, 47105 Command backend GUI"
+    },
+    {
+      "name": "KNIRVCHAIN",
+      "runs_as": "Go child",
+      "data_dir": "chain/",
+      "delivery": "embedded per platform",
+      "autostart": "user setting",
+      "ports": [
+        47107,
+        47108,
+        47109
+      ],
+      "ports_source": "section 1.2: 47107 API, 47108 P2P, 47109 RPC"
+    },
+    {
+      "name": "MCPEngine",
+      "runs_as": "Go child",
+      "data_dir": "mcp/",
+      "delivery": "embedded per platform",
+      "autostart": "yes",
+      "ports": [
+        47106
+      ],
+      "ports_source": "section 1.2: 47106 MCPEngine"
+    },
+    {
+      "name": "Arena",
+      "runs_as": "in-process static",
+      "data_dir": "browser storage",
+      "delivery": "built from KNIRVARENA, embedded",
+      "autostart": "on open",
+      "ports": [
+        47102
+      ],
+      "ports_source": "section 1.2: 47102 Arena"
+    },
+    {
+      "name": "ChatBrain",
+      "runs_as": "Node child",
+      "data_dir": "chatbrain/",
+      "delivery": "downloaded component",
+      "autostart": "on open",
+      "ports": [
+        47103
+      ],
+      "ports_source": "section 1.2: 47103 ChatBrain"
+    },
+    {
+      "name": "localdive",
+      "runs_as": "Python child, stdio only",
+      "data_dir": "localdive/",
+      "delivery": "downloaded component",
+      "autostart": "once control is enabled",
+      "ports": [],
+      "ports_source": "stdio only: no port in section 1.2"
+    },
+    {
+      "name": "KNIRVMODELS",
+      "runs_as": "Go daemon",
+      "data_dir": "models/",
+      "delivery": "embedded per platform; weights downloaded",
+      "autostart": "yes",
+      "ports": [],
+      "ports_source": "section 1.2: 47111 is only where unix sockets are unavailable; default is a unix socket, so no port is used",
+      "fallback_ports": [
+        47111
+      ]
+    },
+    {
+      "name": "Local Stems",
+      "runs_as": "the client binary's stem mode, one process per Stem, unix sockets",
+      "data_dir": "stems/<stem-id>/",
+      "delivery": "in client",
+      "autostart": "per Stem setting",
+      "ports": [],
+      "ports_source": "unix sockets: no port in section 1.2"
+    }
+  ],
+  "port_registry": {
+    "47100": "Client control API, under /client/v1/",
+    "47101": "Command Center",
+    "47102": "Arena",
+    "47103": "ChatBrain",
+    "47104": "Command backend API",
+    "47105": "Command backend GUI",
+    "47106": "MCPEngine",
+    "47107": "KNIRVCHAIN API",
+    "47108": "KNIRVCHAIN P2P",
+    "47109": "KNIRVCHAIN RPC",
+    "47110": "Command Center plugin server",
+    "47111": "KNIRVMODELS, only where unix sockets are unavailable"
+  },
+  "fallback_range": [
+    47112,
+    47119
+  ],
+  "client_owned_ports": {
+    "47100": "client control API under /client/v1/ (section 1.2); not a catalogue row",
+    "47101": "Command Center (section 1.2); served by the client front door, not a catalogue row",
+    "47110": "Command Center plugin server (section 1.2); not a catalogue row"
+  },
+  "rev": "T684_R2_t37: re-pinned to live spec sha a3bcd3f6 (after T-680 0.1 edit); rows and ports unchanged from R1"
+}
