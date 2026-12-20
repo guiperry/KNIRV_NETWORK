@@ -6,6 +6,7 @@
 pub mod actuarial;
 pub mod authority;
 pub mod bindings;
+pub mod childkey;
 pub mod client;
 pub mod crypto;
 pub mod error;

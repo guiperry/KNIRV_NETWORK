@@ -194,6 +194,36 @@ fn u64_field(payload: &Value, field: &str) -> Result<u64, BindingError> {
         .ok_or_else(|| invalid(format!("{field} is required")))
 }
 
+#[cfg(test)]
+mod cortex_child_key_core_tests {
+    use crate::childkey::{derive_child_key, ChildBinding, CHILD_ALG_SECP256K1};
+
+    fn golden_binding() -> ChildBinding<'static> {
+        ChildBinding {
+            owner_cortex_id: "cortex-owner-C",
+            grant_id: "grant-1",
+            record_scope: "error_node",
+            cap_nrn: 10,
+            expires_at_unix: 1_900_000_000,
+        }
+    }
+
+    #[test]
+    fn core_path_derives_the_golden_child() {
+        let master =
+            hex::decode("0000000000000000000000000000000000000000000000000000000000000001")
+                .unwrap();
+        let key = derive_child_key(&master, &golden_binding(), CHILD_ALG_SECP256K1).unwrap();
+        assert_eq!(
+            hex::encode(key.public_key),
+            "030a5492ebc5b034fcffa1e8633bb7429c215a51b2071a28df1319023a5a68b715"
+        );
+        assert_eq!(key.address, "knirv1cmlrx90v3c6tdazz6jkks8ssucnpascysx75p4");
+        assert_eq!(key.child_alg, "secp256k1");
+        assert!(derive_child_key(&master, &golden_binding(), "ml-dsa-65").is_err());
+    }
+}
+
 /// Binding errors carry the failure class as a `[ErrX] ` prefix so callers can
 /// rebuild typed errors without a second wire field.
 fn coded(e: AuthorityError) -> BindingError {
