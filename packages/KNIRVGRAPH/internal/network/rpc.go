@@ -867,6 +867,11 @@ func (rpc *RPCServer) createErrorCommit(w http.ResponseWriter, r *http.Request) 
 			http.Error(w, ErrErrorCommitReplayed.Error(), http.StatusConflict)
 		case errors.Is(verr, ErrErrorCommitReplayCacheFull):
 			http.Error(w, ErrErrorCommitReplayCacheFull.Error(), http.StatusServiceUnavailable)
+		case errors.Is(verr, ErrSignerLookupThrottled):
+			// T-241 U0b: fail closed with a reason; nothing is written.
+			http.Error(w, "error commit refused: "+ErrSignerLookupThrottled.Error(), http.StatusServiceUnavailable)
+		case errors.Is(verr, ErrSignerSourceUnavailable):
+			http.Error(w, "error commit refused: "+ErrSignerSourceUnavailable.Error(), http.StatusServiceUnavailable)
 		default:
 			http.Error(w, "error commit signature does not verify for signer_id", http.StatusUnauthorized)
 		}

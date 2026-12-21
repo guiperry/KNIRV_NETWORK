@@ -155,14 +155,50 @@ func (rpc *RPCServer) LoadErrorCommitTrustStore(path string) error {
 	return nil
 }
 
+// loadErrorCommitTrustStoreWithCortex loads the static file and, when configured,
+// installs the Cortex signer source behind it (T-241 U0b).
+func (rpc *RPCServer) loadErrorCommitTrustStoreWithCortex(path string, getenv func(string) string, logger *zap.Logger) error {
+	src, err := cortexSignerSourceFromEnv(getenv)
+	if err != nil {
+		return fmt.Errorf("cortex signer source: %w", err)
+	}
+	if src == nil {
+		return rpc.LoadErrorCommitTrustStore(path)
+	}
+	if strings.TrimSpace(path) == "" {
+		return errors.New("cortex signer source is configured but no signer trust-store file gives the chain_id")
+	}
+	v, err := LoadErrorCommitVerifier(path)
+	if err != nil {
+		return err
+	}
+	static, ok := v.resolver.(signerAddressMap)
+	if !ok {
+		return errors.New("signer trust-store file did not give a static signer map")
+	}
+	return rpc.installCortexSignerSource(v, static, src, logger)
+}
+
 // LoadErrorCommitTrustStoreOrDegrade is the startup loader. It never stops the
 // node. A configured file that is missing, empty or bad is logged at error level
 // and recorded: every error commit is then refused with a reason, and health
 // reports the verifier as degraded. Q461 covers error commits only.
 func (rpc *RPCServer) LoadErrorCommitTrustStoreOrDegrade(path string, logger *zap.Logger) {
-	if err := rpc.LoadErrorCommitTrustStore(path); err != nil {
+	rpc.loadErrorCommitTrustStoreOrDegrade(path, os.Getenv, logger)
+}
+
+// loadErrorCommitTrustStoreOrDegrade is LoadErrorCommitTrustStoreOrDegrade with
+// the env reader injected. T-241 U0b: when KNIRV_CORTEX_SIGNERS_URL is set the
+// backend Cortex signer source is added behind the static file (which still
+// gives the chain id and the service signers). A source that cannot be built,
+// a URL with no static file, or a signer_id in both sources degrades the store:
+// every error commit is refused with a reason.
+func (rpc *RPCServer) loadErrorCommitTrustStoreOrDegrade(path string, getenv func(string) string, logger *zap.Logger) {
+	err := rpc.loadErrorCommitTrustStoreWithCortex(path, getenv, logger)
+	if err != nil {
 		logger.Error("ERROR COMMIT SIGNER TRUST STORE NOT LOADED: every error commit will be refused",
 			zap.String("path", path), zap.Error(err))
+		rpc.commitVerify = nil
 		rpc.commitVerifyErr = err
 		return
 	}

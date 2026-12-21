@@ -48,6 +48,32 @@ func NewErrorCommitVerifier(resolver ErrorCommitSignerResolver, chainID string) 
 	return &ErrorCommitVerifier{resolver: resolver, chainID: chainID, now: time.Now, replays: newErrorCommitReplayCache(defaultErrorCommitReplayCap)}
 }
 
+// errorCommitSignerLookup is the optional error-returning form of the resolver
+// (T-241 U0b): a Cortex source tells "not registered" from "throttled" and
+// "unavailable", so the route can answer each with its reason.
+type errorCommitSignerLookup interface {
+	LookupErrorCommitSigner(signerID string) (address string, err error)
+}
+
+// lookupErrorCommitSigner prefers the error-returning lookup.
+func lookupErrorCommitSigner(r ErrorCommitSignerResolver, signerID string) (string, error) {
+	if l, ok := r.(errorCommitSignerLookup); ok {
+		a, err := l.LookupErrorCommitSigner(signerID)
+		if err != nil {
+			return "", err
+		}
+		if a == "" {
+			return "", ErrSignerNotRegistered
+		}
+		return a, nil
+	}
+	a, ok := r.ResolveErrorCommitSigner(signerID)
+	if !ok || a == "" {
+		return "", fmt.Errorf("signer %q is not registered", signerID)
+	}
+	return a, nil
+}
+
 // VerifyCommit has the ErrorCommitVerifyFunc shape, so it can be passed to
 // RPCServer.SetErrorCommitVerifier. payload must be ErrorNodeCommitSigningPayload.
 func (v *ErrorCommitVerifier) VerifyCommit(signerID string, payload []byte, signature string) error {
@@ -65,16 +91,19 @@ func (v *ErrorCommitVerifier) VerifyCommit(signerID string, payload []byte, sign
 	if err := json.Unmarshal(raw, &msg); err != nil {
 		return fmt.Errorf("error commit signature is not a signed message: %w", err)
 	}
-	want, ok := v.resolver.ResolveErrorCommitSigner(signerID)
-	if !ok || want == "" {
-		return fmt.Errorf("signer %q is not registered", signerID)
-	}
-	if msg.Address != want {
-		return errors.New("error commit was not signed by the registered key for signer")
-	}
+	// T-241 U0b: the signature is verified BEFORE the signer lookup, so only a
+	// well-formed, correctly signed message for this payload can cause a backend
+	// fetch (design r2.2.5 "order").
 	now := v.now()
 	if err := knirvsigning.VerifyMessagePayload(msg, errorCommitSigningDomain, errorCommitSigningPurpose, v.chainID, payload, now); err != nil {
 		return err
+	}
+	want, err := lookupErrorCommitSigner(v.resolver, signerID)
+	if err != nil {
+		return err
+	}
+	if msg.Address != want {
+		return errors.New("error commit was not signed by the registered key for signer")
 	}
 	// Replay check runs only after the signature verifies, so unsigned input
 	// cannot fill the cache. The nonce is recorded until the message expires.
