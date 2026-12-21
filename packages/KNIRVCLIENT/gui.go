@@ -36,6 +36,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"knirv-installer/internal/services"
 	"knirv-installer/internal/testlab"
 )
 
@@ -269,6 +270,8 @@ type guiState struct {
 
 	quit     chan struct{}
 	quitOnce sync.Once
+	// svcMgr owns every client-started child (services_menu.go, S-1 C2.5).
+	svcMgr *services.Manager
 }
 
 var gState *guiState
@@ -302,8 +305,12 @@ func launchGUI() {
 		quit:         make(chan struct{}),
 		healthStatus: healthUnknown,
 		healthDetail: "Waiting for the first health probe.",
+		svcMgr:       services.NewManager(), // S-1 C2.5
 	}
 	gState = gs
+	gs.cleanOrphansAtStart()
+	// Every quit path ends in a.Quit(), so this one hook stops all children.
+	a.Lifecycle().SetOnStopped(gs.stopServicesOnExit)
 
 	// A SIGTERM/SIGINT (logout, systemd/launchd stop, Ctrl-C from a terminal)
 	// would otherwise kill this process without ever running the cleanup
@@ -408,26 +415,7 @@ func (gs *guiState) buildUI(win fyne.Window, iconRes fyne.Resource) {
 	// ── System tray ──────────────────────────────────────────────────────
 	if desk, ok := gs.fyneApp.(desktop.App); ok {
 		desk.SetSystemTrayIcon(iconRes)
-		desk.SetSystemTrayMenu(fyne.NewMenu("KNIRV Client",
-			fyne.NewMenuItem("Open Client", func() {
-				win.Show()
-				win.RequestFocus()
-			}),
-			fyne.NewMenuItem("Connect Controller by QR", gs.beginControllerLogin),
-			fyne.NewMenuItem("Pair Controller with Host", gs.pairControllerWithHost),
-			fyne.NewMenuItem("Pair Controller with CLI", gs.startCLISupervisorPairing),
-			fyne.NewMenuItem("Open CLI", gs.openCLI),
-			fyne.NewMenuItem("See Logs", openExternalLogs),
-			fyne.NewMenuItemSeparator(),
-			fyne.NewMenuItem("Stop Server", func() {
-				go func() { _ = dockerSilent("stop", containerName) }()
-			}),
-			fyne.NewMenuItem("Start Server", func() {
-				go func() { _ = dockerSilent("start", containerName) }()
-			}),
-			fyne.NewMenuItemSeparator(),
-			fyne.NewMenuItem("Quit Monitor", gs.fyneApp.Quit),
-		))
+		desk.SetSystemTrayMenu(gs.trayMenu()) // services_menu.go
 	}
 
 	win.SetContent(container.NewBorder(

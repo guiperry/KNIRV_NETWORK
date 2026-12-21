@@ -157,6 +157,11 @@ func (m *Manager) spawn(e *entry) (*exec.Cmd, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("service %q: start: %w", s.Name, err)
 	}
+	// Record the child before anything else can fail, so a client killed
+	// before a clean stop leaves a record for CleanOrphans at the next start.
+	if err := writePIDRecord(s, cmd.Process.Pid); err != nil {
+		e.appendLog(fmt.Sprintf("warning: pid record not written: %v", err))
+	}
 	e.mu.Lock()
 	e.cmd = cmd
 	e.state = StateRunning
@@ -168,6 +173,9 @@ func (m *Manager) spawn(e *entry) (*exec.Cmd, error) {
 // exhausts MaxRestarts, or cannot be spawned again.
 func (m *Manager) run(e *entry, cmd *exec.Cmd, done chan struct{}) {
 	defer close(done)
+	// Runs once, when the service is finished for good (restarts overwrite
+	// the record in spawn, so they never reach this).
+	defer removePIDRecord(e.svc)
 	for {
 		waitErr := cmd.Wait()
 
