@@ -71,7 +71,7 @@ func (n *NRN) IssueSpendTicket(ctx context.Context, signer knirvsigning.RemoteSi
 
 	switch status {
 	case spendStatusPending, spendStatusCapturedPartial:
-	case spendStatusSettled:
+	case spendStatusSettled, spendStatusClosing:
 		return none, fmt.Errorf("spend ticket: %w", ErrSpendHoldClosed)
 	default:
 		return none, fmt.Errorf("spend ticket: %w (hold %q is %s)", ErrSpendTicketNoOpenHold, holdID, status)

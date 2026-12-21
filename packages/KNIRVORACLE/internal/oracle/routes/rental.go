@@ -35,6 +35,7 @@ import (
 	"time"
 
 	signing "github.com/guiperry/knirv-sdk-go/signing"
+	"github.com/knirvcorp/knirvoracle/internal/oracle/ledger"
 	"github.com/knirvcorp/knirvoracle/internal/oracle/rental"
 )
 
@@ -162,13 +163,24 @@ func (r *OracleRoutes) handleRentalOpen(w http.ResponseWriter, req *http.Request
 	}
 
 	tok := r.oracle.GetNRNToken()
+	// A new lease opens its own spend hold (T-235 v2.1-R6): a spend hold id the
+	// token already knows under another class was opened by another path, so it is
+	// refused before any escrow moves. A stem_rental hold with this id is a retry
+	// after a failed lease write (holds opened, record not written): the token's
+	// exact-replay rule below accepts it only for the same signed terms.
+	if withSpend {
+		if sh, err := tok.GetSpendHold(body.SpendHoldID); err == nil && sh.Class != ledger.SpendClassStemRental {
+			http.Error(w, "spend hold already exists and was not opened by this lease", http.StatusConflict)
+			return
+		}
+	}
 	now := time.Now()
 	if err := tok.RentalDepositHold(body.DepositHoldID, body.DepositHold, depositSigned, now); err != nil {
 		http.Error(w, fmt.Sprintf("Rental deposit failed: %v", err), http.StatusBadRequest)
 		return
 	}
 	if withSpend {
-		if err := tok.SpendHold(body.ConnectionID, body.SpendHoldID, body.SpendHold, spendSigned, now); err != nil {
+		if err := tok.SpendHoldForClass(body.ConnectionID, body.SpendHoldID, ledger.SpendClassStemRental, body.SpendHold, spendSigned, now); err != nil {
 			http.Error(w, fmt.Sprintf("Rental spend hold failed: %v", err), spendHoldStatus(err))
 			return
 		}

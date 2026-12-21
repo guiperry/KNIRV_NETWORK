@@ -72,6 +72,10 @@ func (r *OracleRoutes) routeTable() []routeDef {
 		{"/oracle/v3/spend/hold", classMutating, false, r.handleSpendHold},
 		{"/oracle/v3/spend/capture", classMutating, false, r.handleSpendCapture},
 		{"/oracle/v3/spend/close", classMutating, false, r.handleSpendClose},
+		// Two-phase capture dispute (T-235 K2): kind "payer" needs the payer's SDK
+		// signature, verified by the Oracle; kind "reconciler" is the Proctor's
+		// finding. KNIRVSERVER only carries the envelope (internal token).
+		{"/oracle/v3/spend/dispute", classMutating, false, r.handleSpendDispute},
 		// Spend-backed resource ticket (M4b): root-signed against an open hold,
 		// stamped with the root epoch. Signs, so standby refuses it.
 		{"/oracle/v3/spend/ticket", classMutating, false, r.handleSpendTicket},

@@ -231,12 +231,13 @@ func (n *NRN) SpendHoldFromStarterAllowance(connectionID, holdID string, hold kn
 	}
 	allowance := starterAllowanceAddress(developer)
 	if existing, exists := n.spendHolds[holdID]; exists {
-		if existing.Status == spendStatusSettled {
+		if spendHoldDone(existing.Status) {
 			return fmt.Errorf("starter spend hold: %w (%s)", ErrSpendHoldClosed, holdID)
 		}
-		// Only an exact replay of a starter-funded open is accepted.
+		// Only an exact replay of a starter-funded Connection open is accepted.
 		if existing.ConnectionID != connectionID || existing.Operator != developer ||
-			existing.Cap.Cmp(amount) != 0 || existing.RefundTo != allowance {
+			existing.Cap.Cmp(amount) != 0 || existing.RefundTo != allowance ||
+			existing.Class != ledger.SpendClassConnection {
 			return fmt.Errorf("starter spend hold: %w (%s)", ErrSpendHoldMismatch, holdID)
 		}
 		return nil
@@ -265,7 +266,7 @@ func (n *NRN) SpendHoldFromStarterAllowance(connectionID, holdID string, hold kn
 			HoldID: holdID, ConnectionID: connectionID, Operator: developer.String(),
 			Cap: amount.String(), RootRegistryID: hold.RootRegistryID,
 			ExpiresAtUnix: hold.ExpiresAtUnix, EscrowAddr: escrow.String(), Status: spendStatusPending,
-			RefundAddr: allowance.String(),
+			RefundAddr: allowance.String(), Class: ledger.SpendClassConnection,
 		}},
 	}); err != nil {
 		return fmt.Errorf("starter spend hold: record batch: %w", err)
@@ -289,6 +290,7 @@ func (n *NRN) SpendHoldFromStarterAllowance(connectionID, holdID string, hold kn
 		Status:         spendStatusPending,
 		Captures:       map[string]*big.Int{},
 		RefundTo:       allowance,
+		Class:          ledger.SpendClassConnection,
 	}
 	return nil
 }

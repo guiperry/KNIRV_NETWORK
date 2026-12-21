@@ -34,6 +34,11 @@ const (
 	KindSpendHold    = "spend_hold"
 	KindSpendCapture = "spend_capture"
 	KindSpendSettle  = "spend_settle"
+	// Two-phase capture (T-235 K2). spend_reserve records a receipt-backed capture
+	// that stays in the hold's escrow until it matures; spend_dispute releases
+	// one reservation inside its dispute window. Neither moves money by itself.
+	KindSpendReserve = "spend_reserve"
+	KindSpendDispute = "spend_dispute"
 
 	// KindStarterAllowance seeds a developer's one-time starter allowance (pivot
 	// §7, P-14). One record moves the amount and marks the developer as seeded.
@@ -144,13 +149,13 @@ const (
 // escrow address until a root-owner release or expiry refund. Field order and
 // JSON keys are part of the on-disk format; add new fields rather than rename.
 type BondHold struct {
-	HoldID          string `json:"hold_id"`
-	Operator        string `json:"operator"`
-	Amount          string `json:"amount"`
-	RootRegistryID  string `json:"root_registry_id"`
-	ExpiresAtUnix   uint64 `json:"expires_at_unix"`
-	EscrowAddr      string `json:"escrow_addr"`
-	Status          string `json:"status"`
+	HoldID         string `json:"hold_id"`
+	Operator       string `json:"operator"`
+	Amount         string `json:"amount"`
+	RootRegistryID string `json:"root_registry_id"`
+	ExpiresAtUnix  uint64 `json:"expires_at_unix"`
+	EscrowAddr     string `json:"escrow_addr"`
+	Status         string `json:"status"`
 }
 
 // BondRelease records completion of a hold: released to the boot node address,
@@ -172,6 +177,17 @@ const (
 	SpendStatusCapturedPartial = "spend-captured-partial"
 	SpendStatusCapturedFull    = "spend-captured-full"
 	SpendStatusSettled         = "spend-settled"
+	// SpendStatusClosing is a closed hold that still has reservations inside
+	// their dispute window (T-235 K2). It refuses captures, tickets and a second
+	// close; only a dispute or the batch settle may touch it.
+	SpendStatusClosing = "spend-closing"
+)
+
+// Spend-hold classes (T-235 v2.1-R6). The class is part of a hold's replay
+// identity, so a hold opened for one purpose can never be re-opened as another.
+const (
+	SpendClassConnection = "connection"
+	SpendClassStemRental = "stem_rental"
 )
 
 // SpendHold opens a per-Connection NRN spend hold: the operator escrows the
@@ -190,6 +206,10 @@ type SpendHold struct {
 	// is empty for an operator-funded hold (the remainder goes to Operator) and
 	// names the starter-allowance account for a hold funded from one (P-14).
 	RefundAddr string `json:"refund_addr,omitempty"`
+	// Class is the hold's purpose (SpendClassConnection or SpendClassStemRental).
+	// It is empty in records written before T-235 K2; those hydrate as
+	// SpendClassConnection.
+	Class string `json:"class,omitempty"`
 }
 
 // SpendCapture records a partial capture of `Cost` from a spend hold after a
@@ -221,6 +241,30 @@ type SpendSettle struct {
 	Spent     string `json:"spent"`
 	Remainder string `json:"remainder"`
 	Status    string `json:"status"`
+}
+
+// SpendReserve records a two-phase capture (T-235 K2): Cost is counted in the
+// hold's Spent (so the no-overspend gate is unchanged) but stays in the escrow
+// until MaturesAtUnix. Nothing moves and nothing is burned.
+type SpendReserve struct {
+	HoldID        string `json:"hold_id"`
+	CallID        string `json:"call_id"`
+	ReceiptID     string `json:"receipt_id"`
+	Cost          string `json:"cost"`
+	MaturesAtUnix uint64 `json:"matures_at_unix"`
+}
+
+// SpendDispute releases one reservation inside its dispute window (T-235 K2):
+// the cost leaves Spent again. On an open hold it returns to the hold's free
+// allowance; on a closing hold the same batch carries the TokenTransfer that
+// refunds it. Kind is "payer" (signed by the hold's operator, verified by the
+// Oracle) or "reconciler" (the Proctor's internal-token finding).
+type SpendDispute struct {
+	HoldID     string `json:"hold_id"`
+	CallID     string `json:"call_id"`
+	ReceiptID  string `json:"receipt_id"`
+	ReasonCode string `json:"reason_code"`
+	Kind       string `json:"kind"`
 }
 
 // StarterAllowance seeds a developer's starter allowance (pivot §7, P-14): Amount

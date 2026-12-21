@@ -87,7 +87,13 @@ func (n *NRN) EndRental(holdID, spendHoldID string, now time.Time) error {
 	}
 
 	// Step 2: the spend hold. A settled spend hold is left alone.
-	closeSpend := sh != nil && sh.Status != spendStatusSettled
+	// A closing spend hold was already closed (its reservations wait in their
+	// dispute window, T-235 K2) and is left alone too.
+	closeSpend := sh != nil && !spendHoldDone(sh.Status)
+	spendStatus := spendStatusSettled
+	if closeSpend && sh.outstandingLocked().Sign() > 0 {
+		spendStatus = spendStatusClosing
+	}
 	remainder := big.NewInt(0)
 	var spendBond *bondHold
 	// The remainder of a hold funded from a starter allowance goes back to that
@@ -120,7 +126,7 @@ func (n *NRN) EndRental(holdID, spendHoldID string, now time.Time) error {
 			}})
 		}
 		entries = append(entries, ledger.BatchEntry{Kind: ledger.KindSpendSettle, Payload: ledger.SpendSettle{
-			HoldID: spendHoldID, Spent: sh.Spent.String(), Remainder: remainder.String(), Status: spendStatusSettled,
+			HoldID: spendHoldID, Spent: sh.Spent.String(), Remainder: remainder.String(), Status: spendStatus,
 		}})
 	}
 
@@ -142,7 +148,7 @@ func (n *NRN) EndRental(holdID, spendHoldID string, now time.Time) error {
 		if spendBond != nil && spendBond.Status == bondStatusPending {
 			spendBond.Status = bondStatusRefunded
 		}
-		sh.Status = spendStatusSettled
+		sh.Status = spendStatus
 	}
 	return nil
 }

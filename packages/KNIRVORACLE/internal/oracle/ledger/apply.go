@@ -229,7 +229,7 @@ func Apply(s *State, r Record) error {
 			HoldID: h.HoldID, ConnectionID: h.ConnectionID, Operator: h.Operator,
 			Cap: h.Cap, Spent: "0", RootRegistryID: h.RootRegistryID,
 			ExpiresAtUnix: h.ExpiresAtUnix, EscrowAddr: h.EscrowAddr, Status: h.Status,
-			Captures: map[string]string{}, RefundAddr: h.RefundAddr,
+			Captures: map[string]string{}, RefundAddr: h.RefundAddr, Class: h.Class,
 		}
 
 	case KindSpendCapture:
@@ -292,6 +292,73 @@ func Apply(s *State, r Record) error {
 			sh.Status = SpendStatusCapturedPartial
 		}
 		s.SpendHolds[c.HoldID] = sh
+
+	case KindSpendReserve:
+		var rv SpendReserve
+		if err := json.Unmarshal(r.Payload, &rv); err != nil {
+			return fmt.Errorf("spend_reserve: %w", err)
+		}
+		sh, ok := s.SpendHolds[rv.HoldID]
+		if !ok {
+			return fmt.Errorf("spend_reserve: unknown hold %q", rv.HoldID)
+		}
+		if _, dup := sh.Reserved[rv.CallID]; dup {
+			return fmt.Errorf("spend_reserve: call %q already reserved on hold %q", rv.CallID, rv.HoldID)
+		}
+		// Same accounting as a capture, without any move: the cost counts in Spent
+		// and stays in the escrow until the batch settle (T-235 K3).
+		sh.Spent = addDecimal(sh.Spent, rv.Cost)
+		if sh.Captures == nil {
+			sh.Captures = map[string]string{}
+		}
+		sh.Captures[rv.CallID] = rv.Cost
+		if rv.ReceiptID != "" {
+			if sh.Receipts == nil {
+				sh.Receipts = map[string]string{}
+			}
+			sh.Receipts[rv.ReceiptID] = rv.CallID
+		}
+		if sh.Reserved == nil {
+			sh.Reserved = map[string]ReservationState{}
+		}
+		sh.Reserved[rv.CallID] = ReservationState{Cost: rv.Cost, ReceiptID: rv.ReceiptID, MaturesAtUnix: rv.MaturesAtUnix}
+		if sh.Spent == sh.Cap {
+			sh.Status = SpendStatusCapturedFull
+		} else {
+			sh.Status = SpendStatusCapturedPartial
+		}
+		s.SpendHolds[rv.HoldID] = sh
+
+	case KindSpendDispute:
+		var dp SpendDispute
+		if err := json.Unmarshal(r.Payload, &dp); err != nil {
+			return fmt.Errorf("spend_dispute: %w", err)
+		}
+		sh, ok := s.SpendHolds[dp.HoldID]
+		if !ok {
+			return fmt.Errorf("spend_dispute: unknown hold %q", dp.HoldID)
+		}
+		res, ok := sh.Reserved[dp.CallID]
+		if !ok || res.ReceiptID != dp.ReceiptID {
+			return fmt.Errorf("spend_dispute: no reservation for call %q receipt %q on hold %q", dp.CallID, dp.ReceiptID, dp.HoldID)
+		}
+		if res.Disputed {
+			return fmt.Errorf("spend_dispute: call %q on hold %q already disputed", dp.CallID, dp.HoldID)
+		}
+		res.Disputed = true
+		sh.Reserved[dp.CallID] = res
+		sh.Spent = subDecimal(sh.Spent, res.Cost)
+		// A closing hold stays closing (the refund is the batch's TokenTransfer and
+		// the final status, if any, is its SpendSettle); an open hold's status
+		// follows Spent as after a capture.
+		if sh.Status != SpendStatusClosing {
+			if sh.Spent == sh.Cap {
+				sh.Status = SpendStatusCapturedFull
+			} else {
+				sh.Status = SpendStatusCapturedPartial
+			}
+		}
+		s.SpendHolds[dp.HoldID] = sh
 
 	case KindSpendSettle:
 		var st SpendSettle

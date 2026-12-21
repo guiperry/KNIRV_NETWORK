@@ -26,13 +26,19 @@ import (
 
 	signing "github.com/guiperry/knirv-sdk-go/signing"
 	"github.com/knirvcorp/knirvoracle/internal/oracle/token"
+	"go.uber.org/zap"
 )
 
 // spendHoldStatus maps a token-level spend-hold error to an HTTP status.
 func spendHoldStatus(err error) int {
 	switch {
-	case errors.Is(err, token.ErrSpendHoldUnknown):
+	case errors.Is(err, token.ErrSpendHoldUnknown),
+		errors.Is(err, token.ErrSpendDisputeUnknown):
 		return http.StatusNotFound
+	case errors.Is(err, token.ErrSpendDisputeUnauthorized):
+		return http.StatusForbidden
+	case errors.Is(err, token.ErrDisputeWindowClosed):
+		return http.StatusConflict
 	case errors.Is(err, token.ErrSpendHoldExhausted),
 		errors.Is(err, token.ErrSpendCaptureConflict),
 		errors.Is(err, token.ErrSpendReceiptReused),
@@ -157,4 +163,75 @@ func (r *OracleRoutes) handleSpendClose(w http.ResponseWriter, req *http.Request
 		return
 	}
 	respondJSON(w, http.StatusOK, map[string]string{"status": "settled", "hold_id": body.HoldID})
+}
+
+// handleSpendDispute releases one two-phase reservation inside its dispute
+// window (T-235 K2, design v2-R4). The internal service token is required for
+// both kinds. A "payer" dispute must also carry the payer's SDK-signed envelope
+// over the canonical SpendDisputeRequest; the Oracle verifies it and the signer
+// must be the hold's operator, so the token alone can never file one. A
+// "reconciler" dispute is the Proctor's finding; it can only lower what the
+// Proctor is paid, and its finding id is logged.
+func (r *OracleRoutes) handleSpendDispute(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !r.checkInternalServiceToken(w, req) {
+		return
+	}
+	var body struct {
+		Kind       string `json:"kind"`
+		HoldID     string `json:"hold_id"`
+		ReceiptID  string `json:"receipt_id"`
+		CallID     string `json:"call_id"`
+		ReasonCode string `json:"reason_code"`
+		FindingID  string `json:"finding_id"`
+		Signature  string `json:"signature"`
+	}
+	dec := json.NewDecoder(req.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		http.Error(w, fmt.Sprintf("Invalid request: %v", err), http.StatusBadRequest)
+		return
+	}
+	dreq := token.SpendDisputeRequest{HoldID: body.HoldID, ReceiptID: body.ReceiptID, CallID: body.CallID, ReasonCode: body.ReasonCode}
+	tok := r.oracle.GetNRNToken()
+	var err error
+	switch body.Kind {
+	case token.SpendDisputeKindPayer:
+		if strings.TrimSpace(body.Signature) == "" {
+			http.Error(w, "a payer dispute requires the payer's signature", http.StatusBadRequest)
+			return
+		}
+		var signed signing.SignedMessage
+		if uerr := json.Unmarshal([]byte(body.Signature), &signed); uerr != nil {
+			http.Error(w, fmt.Sprintf("Invalid signature: %v", uerr), http.StatusBadRequest)
+			return
+		}
+		err = tok.DisputeByPayer(dreq, signed, time.Now())
+	case token.SpendDisputeKindReconciler:
+		if body.Signature != "" {
+			http.Error(w, "a reconciler dispute carries no signature", http.StatusBadRequest)
+			return
+		}
+		if body.FindingID == "" {
+			http.Error(w, "finding_id is required", http.StatusBadRequest)
+			return
+		}
+		if r.logger != nil {
+			r.logger.Info("spend dispute: reconciler finding",
+				zap.String("finding_id", body.FindingID), zap.String("hold_id", body.HoldID),
+				zap.String("receipt_id", body.ReceiptID), zap.String("reason_code", body.ReasonCode))
+		}
+		err = tok.DisputeByReconciler(dreq, time.Now())
+	default:
+		http.Error(w, `kind must be "payer" or "reconciler"`, http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Spend dispute failed: %v", err), spendHoldStatus(err))
+		return
+	}
+	respondJSON(w, http.StatusOK, map[string]string{"status": "disputed", "hold_id": body.HoldID, "receipt_id": body.ReceiptID})
 }

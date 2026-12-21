@@ -74,6 +74,18 @@ type SpendState struct {
 	// captured, so a replayed or promoted root refuses a reused receipt too.
 	Receipts   map[string]string `json:"receipts,omitempty"`
 	RefundAddr string            `json:"refund_addr,omitempty"`
+	// Class is the hold's purpose (T-235 v2.1-R6); empty in pre-K2 state.
+	Class string `json:"class,omitempty"`
+	// Reserved holds the two-phase captures (T-235 K2), keyed by call id.
+	Reserved map[string]ReservationState `json:"reserved,omitempty"`
+}
+
+// ReservationState is one two-phase capture inside a spend hold (T-235 K2).
+type ReservationState struct {
+	Cost          string `json:"cost"`
+	ReceiptID     string `json:"receipt_id"`
+	MaturesAtUnix uint64 `json:"matures_at_unix"`
+	Disputed      bool   `json:"disputed,omitempty"`
 }
 
 // NewState returns an empty state with every map allocated.
@@ -141,6 +153,13 @@ func (s *State) Clone() *State {
 				rs[rk] = rv
 			}
 			vv.Receipts = rs
+		}
+		if v.Reserved != nil {
+			rv := make(map[string]ReservationState, len(v.Reserved))
+			for rk, rr := range v.Reserved {
+				rv[rk] = rr
+			}
+			vv.Reserved = rv
 		}
 		out.SpendHolds[k] = vv
 	}

@@ -61,7 +61,24 @@ const (
 	spendStatusCapturedPartial = ledger.SpendStatusCapturedPartial
 	spendStatusCapturedFull    = ledger.SpendStatusCapturedFull
 	spendStatusSettled         = ledger.SpendStatusSettled
+	spendStatusClosing         = ledger.SpendStatusClosing
 )
+
+// spendHoldDone reports whether a hold refuses captures, tickets and a close:
+// settled, or closing with reservations still in their dispute window.
+func spendHoldDone(status string) bool {
+	return status == spendStatusSettled || status == spendStatusClosing
+}
+
+// reservation is one two-phase capture (T-235 K2): the cost is counted in Spent
+// and stays in the escrow until it matures (paid by the K3 batch settle) or is
+// disputed inside its window (released).
+type reservation struct {
+	Cost          *big.Int
+	ReceiptID     string
+	MaturesAtUnix uint64
+	Disputed      bool
+}
 
 // spendHold is the in-memory per-Connection spend-hold state. It generalises the
 // bond escrow (bond.go) to a *partial* capture reservoir: the operator escrows the
@@ -90,6 +107,24 @@ type spendHold struct {
 	// from a starter allowance names that allowance account here, so closing it
 	// can never turn the allowance into a transferable balance (P-14).
 	RefundTo types.Address
+	// Class is the hold's purpose (ledger.SpendClass*). It is part of the replay
+	// identity: a re-open under another class is refused (T-235 v2.1-R6).
+	Class string
+	// Reserved holds the two-phase captures by call id (T-235 K2).
+	Reserved map[string]*reservation
+}
+
+// outstandingLocked sums the reservations that are neither disputed nor paid.
+// Callers hold n.mu. (K3 adds paid reservations; until then every undisputed
+// reservation is outstanding.)
+func (sh *spendHold) outstandingLocked() *big.Int {
+	sum := big.NewInt(0)
+	for _, r := range sh.Reserved {
+		if !r.Disputed {
+			sum.Add(sum, r.Cost)
+		}
+	}
+	return sum
 }
 
 // refundAddr returns the account the uncaptured remainder is returned to.
@@ -143,6 +178,17 @@ func spendSplit(cost *big.Int) (burn, publisher, host, proctor *big.Int) {
 // different caps, only the one whose amount was really escrowed can register; the
 // registered Cap therefore never exceeds the escrow.
 func (n *NRN) SpendHold(connectionID, holdID string, hold knirvsigning.BondHold, signed knirvsigning.SignedMessage, now time.Time) error {
+	return n.SpendHoldForClass(connectionID, holdID, ledger.SpendClassConnection, hold, signed, now)
+}
+
+// SpendHoldForClass is SpendHold with the hold's class named by the caller's
+// route, never by a request body: /spend/hold passes SpendClassConnection and
+// the rental route SpendClassStemRental. A re-open of an existing hold under
+// another class is refused with ErrSpendHoldMismatch (T-235 v2.1-R6).
+func (n *NRN) SpendHoldForClass(connectionID, holdID, class string, hold knirvsigning.BondHold, signed knirvsigning.SignedMessage, now time.Time) error {
+	if class != ledger.SpendClassConnection && class != ledger.SpendClassStemRental {
+		return fmt.Errorf("spend hold: %w (class %q)", ErrSpendClassInvalid, class)
+	}
 	if connectionID == "" {
 		return fmt.Errorf("spend hold: connection id is required")
 	}
@@ -169,12 +215,13 @@ func (n *NRN) SpendHold(connectionID, holdID string, hold knirvsigning.BondHold,
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if existing, exists := n.spendHolds[holdID]; exists {
-		if existing.Status == spendStatusSettled {
+		if spendHoldDone(existing.Status) {
 			return fmt.Errorf("spend hold: %w (%s)", ErrSpendHoldClosed, holdID)
 		}
 		// Bond Hold already ignored the re-open (no funds moved). Only an exact
-		// replay for the same Connection, operator and cap is accepted.
-		if existing.ConnectionID != connectionID || existing.Operator != operator || existing.Cap.Cmp(amount) != 0 {
+		// replay for the same Connection, operator, cap and class is accepted.
+		if existing.ConnectionID != connectionID || existing.Operator != operator || existing.Cap.Cmp(amount) != 0 ||
+			existing.Class != class {
 			return fmt.Errorf("spend hold: %w (%s)", ErrSpendHoldMismatch, holdID)
 		}
 		// The open hold was funded from a starter allowance, not by this path.
@@ -195,6 +242,7 @@ func (n *NRN) SpendHold(connectionID, holdID string, hold knirvsigning.BondHold,
 		HoldID: holdID, ConnectionID: connectionID, Operator: operator.String(),
 		Cap: amount.String(), RootRegistryID: hold.RootRegistryID,
 		ExpiresAtUnix: hold.ExpiresAtUnix, EscrowAddr: escrow.String(), Status: spendStatusPending,
+		Class: class,
 	}); err != nil {
 		return fmt.Errorf("spend hold: record: %w", err)
 	}
@@ -209,6 +257,7 @@ func (n *NRN) SpendHold(connectionID, holdID string, hold knirvsigning.BondHold,
 		EscrowAddr:     escrow,
 		Status:         spendStatusPending,
 		Captures:       map[string]*big.Int{},
+		Class:          class,
 	}
 	return nil
 }
@@ -247,7 +296,7 @@ func (n *NRN) capture(holdID, callID, receiptID string, cost *big.Int, now time.
 	if !ok {
 		return fmt.Errorf("spend capture: %w (%s)", ErrSpendHoldUnknown, holdID)
 	}
-	if sh.Status == spendStatusSettled {
+	if spendHoldDone(sh.Status) {
 		return fmt.Errorf("spend capture: %w", ErrSpendHoldClosed)
 	}
 	if sh.ExpiresAtUnix != 0 && uint64(now.Unix()) > sh.ExpiresAtUnix {
@@ -269,6 +318,11 @@ func (n *NRN) capture(holdID, callID, receiptID string, cost *big.Int, now time.
 			return nil
 		}
 		return fmt.Errorf("spend capture: %w (call %q)", ErrSpendCaptureConflict, callID)
+	}
+
+	// Two-phase capture (T-235 K2): reserve inside the hold and pay nothing.
+	if n.spendDisputeWindowSecs != 0 {
+		return n.reserveLocked(sh, callID, receiptID, cost, now)
 	}
 
 	burn, publisher, host, proctor := spendSplit(cost)
@@ -325,11 +379,14 @@ func (n *NRN) capture(holdID, callID, receiptID string, cost *big.Int, now time.
 	return nil
 }
 
-// CloseSpendHold settles a spend hold: it refunds the uncaptured remainder from
-// the escrow back to the operator (reusing the refund shape of bond.go:225) and
-// marks the hold settled. The already-captured portion was distributed to the §7
-// split at Capture time, so it is never touched here. A hold funded from a starter
-// allowance refunds to that allowance account instead of the operator.
+// CloseSpendHold closes a spend hold: it refunds the uncaptured remainder
+// (Cap - Spent) from the escrow to the operator, or to the starter allowance that
+// funded it (P-14). One-phase captures were paid out at capture time and are not
+// touched. Two-phase reservations (T-235 K2) count in Spent, so they stay in the
+// escrow: a hold with any outstanding reservation becomes spend-closing, not
+// settled, until each one is disputed (refunded then) or paid by the batch settle
+// (K3). The refund transfer and the status change are ONE ledger batch, so a
+// crash cannot leave the money moved without the status or the reverse.
 func (n *NRN) CloseSpendHold(holdID string, now time.Time) error {
 	if holdID == "" {
 		return fmt.Errorf("spend close: hold id is required")
@@ -340,30 +397,34 @@ func (n *NRN) CloseSpendHold(holdID string, now time.Time) error {
 	if !ok {
 		return fmt.Errorf("spend close: %w (%s)", ErrSpendHoldUnknown, holdID)
 	}
-	if sh.Status == spendStatusSettled {
+	if spendHoldDone(sh.Status) {
 		return fmt.Errorf("spend close: %w", ErrSpendHoldClosed)
 	}
 	remainder := new(big.Int).Sub(sh.Cap, sh.Spent)
 	refundTo := sh.refundAddr()
+	status := spendStatusSettled
+	if sh.outstandingLocked().Sign() > 0 {
+		status = spendStatusClosing
+	}
+	var entries []ledger.BatchEntry
 	if remainder.Sign() > 0 {
 		if err := n.checkMoveLocked(sh.EscrowAddr, refundTo, remainder); err != nil {
 			return fmt.Errorf("spend close: %w", err)
 		}
-		if err := n.recordBatch([]ledger.BatchEntry{
-			{Kind: ledger.KindTokenTransfer, Payload: ledger.TokenTransfer{
-				From: sh.EscrowAddr.String(), To: refundTo.String(), Amount: remainder.String(),
-			}},
-		}); err != nil {
-			return fmt.Errorf("spend close: record: %w", err)
-		}
-		n.moveLocked(sh.EscrowAddr, refundTo, remainder)
+		entries = append(entries, ledger.BatchEntry{Kind: ledger.KindTokenTransfer, Payload: ledger.TokenTransfer{
+			From: sh.EscrowAddr.String(), To: refundTo.String(), Amount: remainder.String(),
+		}})
 	}
-	if err := n.record(ledger.KindSpendSettle, ledger.SpendSettle{
-		HoldID: holdID, Spent: sh.Spent.String(), Remainder: remainder.String(), Status: spendStatusSettled,
-	}); err != nil {
-		return fmt.Errorf("spend close: record settle: %w", err)
+	entries = append(entries, ledger.BatchEntry{Kind: ledger.KindSpendSettle, Payload: ledger.SpendSettle{
+		HoldID: holdID, Spent: sh.Spent.String(), Remainder: remainder.String(), Status: status,
+	}})
+	if err := n.recordBatch(entries); err != nil {
+		return fmt.Errorf("spend close: record: %w", err)
 	}
-	sh.Status = spendStatusSettled
+	if remainder.Sign() > 0 {
+		_ = n.moveLocked(sh.EscrowAddr, refundTo, remainder)
+	}
+	sh.Status = status
 	return nil
 }
 
@@ -411,11 +472,28 @@ func (n *NRN) HydrateSpendHolds(spends map[string]ledger.SpendState) error {
 				return fmt.Errorf("hydrate spend hold %q refund address: %w", holdID, err)
 			}
 		}
+		class := st.Class
+		if class == "" {
+			// Written before T-235 K2: every such hold was opened as a Connection hold.
+			class = ledger.SpendClassConnection
+		}
+		var reserved map[string]*reservation
+		if len(st.Reserved) > 0 {
+			reserved = make(map[string]*reservation, len(st.Reserved))
+			for callID, rs := range st.Reserved {
+				cost, ok := new(big.Int).SetString(rs.Cost, 10)
+				if !ok {
+					return fmt.Errorf("hydrate spend hold %q reservation %q: not a decimal integer", holdID, callID)
+				}
+				reserved[callID] = &reservation{Cost: cost, ReceiptID: rs.ReceiptID, MaturesAtUnix: rs.MaturesAtUnix, Disputed: rs.Disputed}
+			}
+		}
 		restored[holdID] = &spendHold{
 			HoldID: holdID, ConnectionID: st.ConnectionID, Operator: operator,
 			Cap: capAmount, Spent: spent, RootRegistryID: st.RootRegistryID,
 			ExpiresAtUnix: st.ExpiresAtUnix, EscrowAddr: escrow, Status: st.Status,
 			Captures: captures, Receipts: receipts, RefundTo: refundTo,
+			Class: class, Reserved: reserved,
 		}
 	}
 	n.mu.Lock()
@@ -435,6 +513,18 @@ type SpendHoldView struct {
 	ExpiresAtUnix  uint64
 	Status         string
 	Captures       map[string]*big.Int
+	// Class is the hold's purpose (ledger.SpendClass*).
+	Class string
+	// Reserved is a copy of the two-phase captures by call id (T-235 K2).
+	Reserved map[string]ReservationView
+}
+
+// ReservationView is a read-only copy of one two-phase capture.
+type ReservationView struct {
+	Cost          *big.Int
+	ReceiptID     string
+	MaturesAtUnix uint64
+	Disputed      bool
 }
 
 // GetSpendHold returns a read-only view of a spend hold by id.
@@ -452,10 +542,17 @@ func (n *NRN) GetSpendHold(holdID string) (*SpendHoldView, error) {
 	for k, v := range sh.Captures {
 		caps[k] = new(big.Int).Set(v)
 	}
+	var reserved map[string]ReservationView
+	if len(sh.Reserved) > 0 {
+		reserved = make(map[string]ReservationView, len(sh.Reserved))
+		for k, r := range sh.Reserved {
+			reserved[k] = ReservationView{Cost: new(big.Int).Set(r.Cost), ReceiptID: r.ReceiptID, MaturesAtUnix: r.MaturesAtUnix, Disputed: r.Disputed}
+		}
+	}
 	return &SpendHoldView{
 		HoldID: sh.HoldID, ConnectionID: sh.ConnectionID, Operator: sh.Operator,
 		Cap: new(big.Int).Set(sh.Cap), Spent: new(big.Int).Set(sh.Spent),
 		RootRegistryID: sh.RootRegistryID, ExpiresAtUnix: sh.ExpiresAtUnix,
-		Status: sh.Status, Captures: caps,
+		Status: sh.Status, Captures: caps, Class: sh.Class, Reserved: reserved,
 	}, nil
 }

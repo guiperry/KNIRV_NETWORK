@@ -31,12 +31,17 @@ type NRN struct {
 	rootRegistryID string
 	// bondHolds tracks in-memory bond escrow state; it is reconstructed from the
 	// ledger on replay, so a restart sees the same holds as the live process.
-	bondHolds  map[string]*bondHold
-	mu          sync.RWMutex
+	bondHolds map[string]*bondHold
+	mu        sync.RWMutex
 
 	// spendHolds tracks per-Connection NRN spend holds (M4). Like bondHolds it is
 	// the in-memory read model reconstructed from the ledger on replay.
 	spendHolds map[string]*spendHold
+	// spendDisputeWindowSecs switches spend captures to the two-phase path
+	// (T-235 K2) when it is non-zero: a capture then reserves and pays nothing
+	// until it matures. It is set only by SetDisputeWindow, which refuses 0, so a
+	// token that was never configured keeps the one-phase capture.
+	spendDisputeWindowSecs uint64
 
 	// starterAmount is the developer starter allowance (P-14) in base units. It
 	// comes from configuration (SetStarterAllowance); while it is nil no grant is
