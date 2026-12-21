@@ -44,4 +44,7 @@ func TestDVESubmitReplyCarriesDistinctDVECount(t *testing.T) {
 	if repeat.DistinctDVECount != 2 {
 		t.Fatalf("repeat reply distinct = %d, want 2", repeat.DistinctDVECount)
 	}
+	if repeat.FailureCount != 2 {
+		t.Fatalf("same-DVE repeat inside window: failure_count = %d, want 2 (unchanged)", repeat.FailureCount)
+	}
 }
