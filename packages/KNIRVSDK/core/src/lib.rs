@@ -28,6 +28,8 @@ pub mod signing;
 pub mod transaction;
 pub mod transmission;
 pub mod types;
+#[cfg(all(feature = "secrets", feature = "module-manifest"))]
+pub mod unlock;
 pub mod uri;
 #[cfg(feature = "vault")]
 pub mod vault;
