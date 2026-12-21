@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/guiperry/knirv-sdk-go/signing"
@@ -37,6 +38,14 @@ const (
 	// needs owner confirmation.
 	GrantDomain  = signing.ChainDomain
 	GrantPurpose = "stem-grant"
+
+	// CapabilityRecordWrite and CapabilityRecordRead are the capability ids that
+	// let a Stem write records into, and read records from, the owner's Cortex
+	// (T-287 F2). They are named here so every checker uses the same strings. No
+	// owner grant UI offers them yet, so until one does every Stem record path
+	// fails closed.
+	CapabilityRecordWrite = "record:write"
+	CapabilityRecordRead  = "record:read"
 )
 
 var (
@@ -56,6 +65,9 @@ var (
 	ErrEnvelopeExpiry = errors.New("stemgrant: the signed envelope's expiry must equal the grant's expires_at")
 	// ErrExpiryWindow: the grant window (expires_at - issued_at) must be in (0, 30 days] (OQ-32).
 	ErrExpiryWindow = errors.New("stemgrant: the grant window must be in (0, 30 days] (OQ-32)")
+	// ErrRecordWriter is returned for a record_writer that is not a lower-case
+	// SDK bech32 account address with the default prefix.
+	ErrRecordWriter = errors.New("stemgrant: record_writer is not a lower-case SDK account address")
 )
 
 // reasonLog records why a STORED record was refused for an expiry mismatch. The
@@ -73,7 +85,8 @@ type Scope struct {
 }
 
 // Grant mirrors CapabilityGrant in cortex.proto (grant_id, cortex_id, stem_id,
-// scopes, capability_ids, expires_at, spending_cap_nrn) plus the v2 device_id.
+// scopes, capability_ids, expires_at, spending_cap_nrn) plus the v2 device_id
+// and record_writer.
 // device_id is omitempty so a v1 grant's canonical bytes are unchanged.
 type Grant struct {
 	GrantID        string   `json:"grant_id"`
@@ -84,6 +97,52 @@ type Grant struct {
 	CapabilityIDs  []string `json:"capability_ids"`
 	ExpiresAtUnix  uint64   `json:"expires_at"`
 	SpendingCapNRN *uint64  `json:"spending_cap_nrn,omitempty"`
+	// RecordWriter is the SDK account address (signing.Address, default prefix,
+	// lower-case bech32) of the per-Connection key the Stem signs records with
+	// (T-287 v2.1). The owner signs it inside the grant; the private key never
+	// leaves the Stem. omitempty keeps CanonicalGrant and CanonicalGrantV2
+	// byte-identical for every grant without a writer, so existing signatures
+	// still verify. Empty means the Stem may not write records.
+	RecordWriter string `json:"record_writer,omitempty"`
+}
+
+// HasCapability reports whether the grant lists the capability id exactly.
+func (g Grant) HasCapability(id string) bool {
+	for _, c := range g.CapabilityIDs {
+		if c == id {
+			return true
+		}
+	}
+	return false
+}
+
+// NormalizeRecordWriter returns the form of a writer address the owner signs:
+// lower-case, and decoding as an SDK account address with the default prefix.
+// Use it before SignGrant; VerifyStoredGrant refuses any other form, because the
+// signed bytes cannot be normalised after signing. It is for UI and Stem input:
+// a MIXED-case address (which BIP-173 decoding refuses) is accepted here after
+// lower-casing, and the owner then signs the lower-case form.
+func NormalizeRecordWriter(addr string) (string, error) {
+	lower := strings.ToLower(strings.TrimSpace(addr))
+	if err := validateRecordWriter(lower); err != nil {
+		return "", err
+	}
+	return lower, nil
+}
+
+// validateRecordWriter accepts "" (no writer) or a lower-case address that
+// decodes with the SDK default prefix.
+func validateRecordWriter(w string) error {
+	if w == "" {
+		return nil
+	}
+	if w != strings.ToLower(w) {
+		return fmt.Errorf("%w: not lower-case", ErrRecordWriter)
+	}
+	if _, err := signing.DecodeAddress(w, signing.DefaultAddressPrefix); err != nil {
+		return fmt.Errorf("%w: %v", ErrRecordWriter, err)
+	}
+	return nil
 }
 
 // Record is the stored form: the grant plus the owner's signed envelope. The
@@ -125,6 +184,9 @@ const MaxGrantWindowSeconds int64 = 30 * 24 * 60 * 60
 // expiry must equal the grant's expires_at, which must be set
 // (ErrEnvelopeExpiry): a shorter or a longer envelope is refused at write.
 func SignGrant(ownerPriv []byte, chainID, nonce string, g Grant, issuedAt, expiresAt time.Time) (Record, error) {
+	if err := validateRecordWriter(g.RecordWriter); err != nil {
+		return Record{}, err
+	}
 	if !deviceIDPattern.MatchString(g.DeviceID) {
 		return Record{}, ErrDeviceID
 	}
@@ -206,6 +268,11 @@ func VerifyStoredGrant(rec Record, ownerPub []byte, chainID string, now time.Tim
 	}
 	if err := signing.VerifyMessagePayload(rec.OwnerSignature, GrantDomain, GrantPurpose, chainID, payload, now); err != nil {
 		return fmt.Errorf("%w: %v", ErrBadSignature, err)
+	}
+	// A signed but malformed writer is refused too: no checker may compare a
+	// record signature against an address that cannot be an SDK signer.
+	if err := validateRecordWriter(rec.Grant.RecordWriter); err != nil {
+		return err
 	}
 	return nil
 }

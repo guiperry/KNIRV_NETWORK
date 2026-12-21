@@ -330,6 +330,10 @@ message AgentCompilationResult {
 
 // F4 grant object: what a Stem may touch, spend and read. Additive; no
 // enforcement is defined by this message.
+//
+// Field numbers are frozen (spec §4.3 additive rule): never reuse a number. If a
+// field is ever removed, add its number and name to a `reserved` line here.
+// Field 9 (record_writer) was added by T-287 R0b.
 message CapabilityGrant {
   string grant_id = 1;
   string cortex_id = 2;
@@ -344,6 +348,11 @@ message CapabilityGrant {
   // Spending cap in NRN for this grant (spec §6.1, line 157; line 195). Separate
   // from capability_ids. Enforcement is not defined by this message.
   optional uint64 spending_cap_nrn = 8;
+  // SDK account address (bech32, default prefix "knirv", lower-case) of the
+  // per-Connection key a Stem signs Cortex records with (T-287 F2). Signed by
+  // the owner inside the grant; empty means the Stem may not write records.
+  // Mirrors stemgrant.Grant.RecordWriter (json "record_writer", omitempty).
+  string record_writer = 9;
 }
 
 // Scopes of an F4 grant: resource pointers (knirv:// URIs) and record types.
