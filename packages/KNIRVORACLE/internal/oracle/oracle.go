@@ -1350,6 +1350,16 @@ func (o *Oracle) hydrateLedgerState(state *ledger.State) error {
 	if err := o.nrnToken.HydrateStarterAllowances(state.Starters); err != nil {
 		return err
 	}
+	// Restore the enrolled relay-ticket attesters and the consumed signed-request
+	// nonces (T-232 I1a), so a restarted or promoted Oracle keeps both.
+	if err := o.nrnToken.HydrateBootnodeAttesters(state.Attesters); err != nil {
+		return err
+	}
+	// T-354: and the revoked ones, so a revocation survives a restart or promotion.
+	if err := o.nrnToken.HydrateRevokedAttesters(state.RevokedAttesters); err != nil {
+		return err
+	}
+	o.nrnToken.HydrateSignedNonces(state.SignedNonces)
 	return o.governanceSystem.Hydrate(state.Governance)
 }
 

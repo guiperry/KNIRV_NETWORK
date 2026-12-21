@@ -399,6 +399,78 @@ func Apply(s *State, r Record) error {
 			AllowanceAddr: a.AllowanceAddr, Funder: a.Funder, Amount: a.Amount,
 		}
 
+	case KindBootnodeAttester:
+		var a BootnodeAttester
+		if err := json.Unmarshal(r.Payload, &a); err != nil {
+			return fmt.Errorf("bootnode_attester: %w", err)
+		}
+		if a.Address == "" || a.PublicKey == "" || a.EnrollNonce == "" {
+			return fmt.Errorf("bootnode_attester: address, public key and enroll nonce are required")
+		}
+		// T-354: a revoked address never enrolls again.
+		if _, revoked := s.RevokedAttesters[a.Address]; revoked {
+			return fmt.Errorf("bootnode_attester: %q is revoked", a.Address)
+		}
+		// One enrollment enrolls once: the live path refuses a used nonce before
+		// it writes, so a second record with the same nonce was not written by it.
+		for _, have := range s.Attesters {
+			if have.EnrollNonce == a.EnrollNonce {
+				return fmt.Errorf("bootnode_attester: enroll nonce %q already used", a.EnrollNonce)
+			}
+		}
+		if s.Attesters == nil {
+			s.Attesters = map[string]BootnodeAttester{}
+		}
+		s.Attesters[a.Address] = a
+
+	case KindBootnodeRevoke:
+		var rv BootnodeRevocation
+		if err := json.Unmarshal(r.Payload, &rv); err != nil {
+			return fmt.Errorf("bootnode_attester_revoke: %w", err)
+		}
+		if rv.Address == "" || rv.RevokeNonce == "" {
+			return fmt.Errorf("bootnode_attester_revoke: address and revoke nonce are required")
+		}
+		// The live path writes one record per address: a second one was not written by it.
+		if _, revoked := s.RevokedAttesters[rv.Address]; revoked {
+			return fmt.Errorf("bootnode_attester_revoke: %q already revoked", rv.Address)
+		}
+		if s.RevokedAttesters == nil {
+			s.RevokedAttesters = map[string]BootnodeRevocation{}
+		}
+		delete(s.Attesters, rv.Address)
+		s.RevokedAttesters[rv.Address] = rv
+
+	case KindSignedNonce:
+		var sn SignedNonce
+		if err := json.Unmarshal(r.Payload, &sn); err != nil {
+			return fmt.Errorf("signed_nonce: %w", err)
+		}
+		if len(sn.Keys) == 0 || sn.ExpiresAtUnix == 0 {
+			return fmt.Errorf("signed_nonce: keys and expiry are required")
+		}
+		// Check everything before changing anything: a key is still consumed
+		// while its window has not closed at the record's write time.
+		for _, k := range sn.Keys {
+			if k == "" {
+				return fmt.Errorf("signed_nonce: empty key")
+			}
+			if exp, used := s.SignedNonces[k]; used && exp >= sn.NowUnix {
+				return fmt.Errorf("signed_nonce: %q already consumed", k)
+			}
+		}
+		if s.SignedNonces == nil {
+			s.SignedNonces = map[string]uint64{}
+		}
+		for k, exp := range s.SignedNonces {
+			if exp < sn.NowUnix {
+				delete(s.SignedNonces, k)
+			}
+		}
+		for _, k := range sn.Keys {
+			s.SignedNonces[k] = sn.ExpiresAtUnix
+		}
+
 	default:
 		return fmt.Errorf("ledger: unknown record kind %q (refusing to guess)", r.Kind)
 	}

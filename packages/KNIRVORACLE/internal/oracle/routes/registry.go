@@ -79,6 +79,15 @@ func (r *OracleRoutes) routeTable() []routeDef {
 		// Spend-backed resource ticket (M4b): root-signed against an open hold,
 		// stamped with the root epoch. Signs, so standby refuses it.
 		{"/oracle/v3/spend/ticket", classMutating, false, r.handleSpendTicket},
+		// T-232 I1a: the same ticket from two SDK signatures (payer + attesting
+		// node), with no internal token. Public; signs, so standby refuses it.
+		{"/oracle/v3/spend/ticket/signed", classMutating, false, r.handleSpendTicketSigned},
+		// T-232 I1a (OQ-47 B): record a root-approved boot-node enrollment as a
+		// relay-ticket attester. Public: the root's countersignature is the proof.
+		{"/oracle/v3/bootnode/attester", classMutating, false, r.handleBootnodeAttester},
+		// T-354: revoke an enrolled attester for good. Public: the root key's
+		// signature on the revocation is the proof. Writes, so standby refuses it.
+		{"/oracle/v3/bootnode/attester/revoke", classMutating, false, r.handleBootnodeAttesterRevoke},
 
 		// Lease (rental) endpoints (M8-1): open a lease (renter-signed deposit hold,
 		// optional spend hold, persisted record), end it (deposit back to the renter,

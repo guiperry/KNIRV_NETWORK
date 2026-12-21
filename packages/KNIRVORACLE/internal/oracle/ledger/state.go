@@ -47,6 +47,14 @@ type State struct {
 	Bonds         map[string]BondState                  `json:"bonds,omitempty"`
 	SpendHolds    map[string]SpendState                 `json:"spend_holds,omitempty"`
 	Starters      map[string]StarterState               `json:"starter_allowances,omitempty"`
+	// Attesters are the root-approved boot nodes, keyed by address (T-232 I1a).
+	Attesters map[string]BootnodeAttester `json:"bootnode_attesters,omitempty"`
+	// SignedNonces maps a consumed signed-request nonce key to the unix time its
+	// message window closes (T-232 I1a E3).
+	SignedNonces map[string]uint64 `json:"signed_nonces,omitempty"`
+	// RevokedAttesters are boot nodes the root revoked, keyed by address (T-354).
+	// A revoked address is never an attester again.
+	RevokedAttesters map[string]BootnodeRevocation `json:"revoked_bootnode_attesters,omitempty"`
 }
 
 // StarterState is the durable mark that a developer was seeded with a starter
@@ -91,15 +99,19 @@ type ReservationState struct {
 // NewState returns an empty state with every map allocated.
 func NewState() *State {
 	return &State{
-		Balances:   map[string]string{},
-		Nonces:     map[string]uint64{},
-		Registered: map[string]bool{},
-		Validators: map[string]ValidatorState{},
-		Proposals:  map[string]json.RawMessage{},
-		Votes:      map[string]map[string]json.RawMessage{},
-		Bonds:      map[string]BondState{},
-		SpendHolds: map[string]SpendState{},
-		Starters:   map[string]StarterState{},
+		Balances:     map[string]string{},
+		Nonces:       map[string]uint64{},
+		Registered:   map[string]bool{},
+		Validators:   map[string]ValidatorState{},
+		Proposals:    map[string]json.RawMessage{},
+		Votes:        map[string]map[string]json.RawMessage{},
+		Bonds:        map[string]BondState{},
+		SpendHolds:   map[string]SpendState{},
+		Starters:     map[string]StarterState{},
+		Attesters:    map[string]BootnodeAttester{},
+		SignedNonces: map[string]uint64{},
+
+		RevokedAttesters: map[string]BootnodeRevocation{},
 	}
 }
 
@@ -166,6 +178,18 @@ func (s *State) Clone() *State {
 	out.Starters = make(map[string]StarterState, len(s.Starters))
 	for k, v := range s.Starters {
 		out.Starters[k] = v
+	}
+	out.Attesters = make(map[string]BootnodeAttester, len(s.Attesters))
+	for k, v := range s.Attesters {
+		out.Attesters[k] = v
+	}
+	out.SignedNonces = make(map[string]uint64, len(s.SignedNonces))
+	for k, v := range s.SignedNonces {
+		out.SignedNonces[k] = v
+	}
+	out.RevokedAttesters = make(map[string]BootnodeRevocation, len(s.RevokedAttesters))
+	for k, v := range s.RevokedAttesters {
+		out.RevokedAttesters[k] = v
 	}
 	return out
 }

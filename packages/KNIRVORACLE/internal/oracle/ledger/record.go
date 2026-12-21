@@ -43,6 +43,18 @@ const (
 	// KindStarterAllowance seeds a developer's one-time starter allowance (pivot
 	// §7, P-14). One record moves the amount and marks the developer as seeded.
 	KindStarterAllowance = "starter_allowance"
+
+	// T-232 I1a (OQ-47 B): KindBootnodeAttester records a boot node whose
+	// enrollment the root approved, so its node key may attest relay-ticket
+	// requests. KindSignedNonce consumes the nonces of a doubly signed request
+	// durably, so a restarted or promoted Oracle refuses a replay.
+	KindBootnodeAttester = "bootnode_attester"
+	KindSignedNonce      = "signed_nonce"
+
+	// T-354 (T-232 I1a H3): KindBootnodeRevoke removes an enrolled boot node from
+	// the attesters for good. The root key signs the revocation; the address
+	// stays revoked, so no enrollment (old or new) of that key enrolls again.
+	KindBootnodeRevoke = "bootnode_attester_revoke"
 )
 
 // Genesis is written once, when the log is empty.
@@ -277,4 +289,39 @@ type StarterAllowance struct {
 	Funder        string `json:"funder"`
 	AllowanceAddr string `json:"allowance_addr"`
 	Amount        string `json:"amount"`
+}
+
+// BootnodeAttester records one root-approved boot node (T-232 I1a, OQ-47 B).
+// The Oracle writes it only after it verified the node's BootnodeEnrollment
+// (challenge signed by the node key, approval countersigned by the root key).
+// Address is the node key's knirv address; PublicKey is the compressed key in
+// lower-case hex. EnrollNonce is the enrollment's nonce, consumed once.
+type BootnodeAttester struct {
+	Address        string `json:"address"`
+	PublicKey      string `json:"public_key"`
+	Operator       string `json:"operator"`
+	RegistrationID string `json:"registration_id,omitempty"`
+	EnrollNonce    string `json:"enroll_nonce"`
+	EnrolledAtUnix uint64 `json:"enrolled_at_unix"`
+}
+
+// BootnodeRevocation records a root-signed revocation of a boot-node attester
+// (T-354). Address is the revoked node key's knirv address; RevokeNonce is the
+// root-signed message's nonce; Reason is the root's free text (may be empty).
+type BootnodeRevocation struct {
+	Address       string `json:"address"`
+	RevokeNonce   string `json:"revoke_nonce"`
+	Reason        string `json:"reason,omitempty"`
+	RevokedAtUnix uint64 `json:"revoked_at_unix"`
+}
+
+// SignedNonce consumes the nonces of one doubly signed request (T-232 I1a E3).
+// Each key is "<purpose>|<signer address>|<nonce>" and is kept until its
+// message window closes. NowUnix is the write time: applying the record also
+// drops every stored nonce whose window closed before it, so the set stays
+// bounded and replay stays deterministic.
+type SignedNonce struct {
+	Keys          []string `json:"keys"`
+	ExpiresAtUnix uint64   `json:"expires_at_unix"`
+	NowUnix       uint64   `json:"now_unix"`
 }

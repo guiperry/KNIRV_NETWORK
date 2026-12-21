@@ -51,6 +51,16 @@ type NRN struct {
 	starterAmount *big.Int
 	starterGrants map[types.Address]*big.Int
 
+	// attesters are the root-approved boot nodes that may attest relay-ticket
+	// requests (T-232 I1a, OQ-47 B), keyed by address; signedNonces maps each
+	// consumed signed-request nonce key to the unix time its window closes.
+	// Both are rebuilt from the ledger on replay. See attester.go.
+	attesters    map[string]ledger.BootnodeAttester
+	signedNonces map[string]uint64
+	// revokedAttesters are the boot nodes the root revoked (T-354), keyed by
+	// address. Rebuilt from the ledger (HydrateRevokedAttesters).
+	revokedAttesters map[string]ledger.BootnodeRevocation
+
 	// recorder, when set, is called with one semantic event per mutation
 	// before the in-memory state changes. The Oracle wires it to the durable
 	// ledger; a token used without a ledger (tests, tools) leaves it nil.
