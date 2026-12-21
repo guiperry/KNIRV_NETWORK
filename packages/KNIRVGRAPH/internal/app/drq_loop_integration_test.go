@@ -23,6 +23,10 @@ import (
 	"github.com/KNIRV/KNIRV_NETWORK/KNIRVGRAPH/internal/drq"
 )
 
+// backendBuildTimeout bounds the go build of the real backend validation server.
+// It is below the package test alarm (20m) so a stalled build fails with a message.
+const backendBuildTimeout = 10 * time.Minute
+
 // validationContractSHA256 pins the shared validation contract fixture bytes.
 // Canonical source: KNIRVSDK/core/validation_contract.json. The copies in
 // internal/app/testdata (this package) and backend_server's internal/web/testdata are
@@ -155,10 +159,18 @@ func buildBackendValidationServer(t *testing.T) string {
 	}
 	dir := backendServerDir(t)
 	out := filepath.Join(t.TempDir(), "validation_contract_server")
-	cmd := exec.Command("go", "build", "-o", out, "./cmd/validation_contract_server")
+	// Bounded: an unbounded go build stalled the whole test for the 20m package alarm
+	// (T-627 gate). A build that exceeds its budget fails the test; it is not skipped.
+	ctx, cancel := context.WithTimeout(context.Background(), backendBuildTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", out, "./cmd/validation_contract_server")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=auto")
+	cmd.WaitDelay = 30 * time.Second
 	if combined, err := cmd.CombinedOutput(); err != nil {
+		if ctx.Err() != nil {
+			t.Fatalf("build backend validation server exceeded its %s budget: %v\n%s", backendBuildTimeout, ctx.Err(), combined)
+		}
 		t.Fatalf("build backend validation server: %v\n%s", err, combined)
 	}
 	return out
