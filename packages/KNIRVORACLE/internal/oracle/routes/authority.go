@@ -84,7 +84,7 @@ func decodeAuthorityRecord(w wireAuthorityRecord) (*authority.Record, error) {
 	if rec.SessionCert.SessionPub, err = hexN("session_cert.session_pub", c.SessionPub, 0); err != nil {
 		return nil, err
 	}
-	if rec.SessionCert.Signature, err = hexN("session_cert.sig_by_longterm", c.Signature, 0); err != nil {
+	if rec.SessionCert.Signature, err = hexN("session_cert.sig_by_longterm", c.Signature, 64); err != nil {
 		return nil, err
 	}
 	return rec, nil
