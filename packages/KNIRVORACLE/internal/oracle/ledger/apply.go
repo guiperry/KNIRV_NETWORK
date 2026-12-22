@@ -372,6 +372,47 @@ func Apply(s *State, r Record) error {
 		sh.Status = st.Status
 		s.SpendHolds[st.HoldID] = sh
 
+	case KindSpendTicketIndex:
+		var ti SpendTicketIndex
+		if err := json.Unmarshal(r.Payload, &ti); err != nil {
+			return fmt.Errorf("spend_ticket_index: %w", err)
+		}
+		if ti.TicketID == "" || ti.HoldID == "" || ti.ExpiresAtUnix == 0 {
+			return fmt.Errorf("spend_ticket_index: ticket id, hold id and expiry are required")
+		}
+		if _, ok := s.SpendHolds[ti.HoldID]; !ok {
+			return fmt.Errorf("spend_ticket_index: unknown hold %q", ti.HoldID)
+		}
+		// A ticket id is indexed once. The live path refuses a reused id before it
+		// writes, so a second index record means the log was not written by it.
+		if _, dup := s.SpendTickets[ti.TicketID]; dup {
+			return fmt.Errorf("spend_ticket_index: ticket %q is already indexed", ti.TicketID)
+		}
+		s.SpendTickets[ti.TicketID] = SpendTicketState{
+			TicketID: ti.TicketID, HoldID: ti.HoldID, ConnectionID: ti.ConnectionID,
+			Resource: ti.Resource, Action: ti.Action, MaxSpendBaseUnits: ti.MaxSpendBaseUnits,
+			ExpiresAtUnix: ti.ExpiresAtUnix, State: SpendTicketStateIssuing,
+		}
+
+	case KindSpendTicketSigned:
+		var sg SpendTicketSigned
+		if err := json.Unmarshal(r.Payload, &sg); err != nil {
+			return fmt.Errorf("spend_ticket_signed: %w", err)
+		}
+		st, ok := s.SpendTickets[sg.TicketID]
+		if !ok {
+			return fmt.Errorf("spend_ticket_signed: unknown ticket %q", sg.TicketID)
+		}
+		if st.State != SpendTicketStateIssuing {
+			return fmt.Errorf("spend_ticket_signed: ticket %q is %s, not %s", sg.TicketID, st.State, SpendTicketStateIssuing)
+		}
+		if sg.SignatureSHA256 == "" {
+			return fmt.Errorf("spend_ticket_signed: signature digest is required")
+		}
+		st.State = SpendTicketStateIssued
+		st.SignatureSHA256 = sg.SignatureSHA256
+		s.SpendTickets[sg.TicketID] = st
+
 	case KindStarterAllowance:
 		var a StarterAllowance
 		if err := json.Unmarshal(r.Payload, &a); err != nil {
@@ -533,10 +574,10 @@ func zeroIfEmpty(v string) string {
 	return v
 }
 
-// ensureOptionalMaps gives the omitempty maps (Bonds, SpendHolds, Starters) an
-// empty value when a decoded state left them nil, so the first record that
-// writes one never panics. The state root is unchanged: omitempty encodes a nil
-// map and an empty map the same way (both are left out).
+// ensureOptionalMaps gives the omitempty maps (Bonds, SpendHolds, Starters,
+// SpendTickets) an empty value when a decoded state left them nil, so the first
+// record that writes one never panics. The state root is unchanged: omitempty
+// encodes a nil map and an empty map the same way (both are left out).
 func ensureOptionalMaps(s *State) {
 	if s.Bonds == nil {
 		s.Bonds = map[string]BondState{}
@@ -546,5 +587,8 @@ func ensureOptionalMaps(s *State) {
 	}
 	if s.Starters == nil {
 		s.Starters = map[string]StarterState{}
+	}
+	if s.SpendTickets == nil {
+		s.SpendTickets = map[string]SpendTicketState{}
 	}
 }

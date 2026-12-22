@@ -35,7 +35,8 @@ func spendTicketStatus(err error) int {
 	case errors.Is(err, token.ErrSpendHoldClosed),
 		errors.Is(err, token.ErrSpendTicketNoOpenHold),
 		errors.Is(err, token.ErrSpendTicketOverHold),
-		errors.Is(err, token.ErrSpendHoldMismatch):
+		errors.Is(err, token.ErrSpendHoldMismatch),
+		errors.Is(err, token.ErrSpendTicketIDUsed):
 		return http.StatusConflict
 	case errors.Is(err, token.ErrSpendTicketFieldWidth):
 		// Well formed, but above what the signed ticket field can carry.

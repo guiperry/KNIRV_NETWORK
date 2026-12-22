@@ -3,6 +3,7 @@ package token
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -87,7 +88,10 @@ func TestIssueSpendTicketAlwaysSignsPositiveMaxSpendWithinRemainder(t *testing.T
 	roots := [][]byte{signer.PublicKey()}
 
 	for i, maxSpend := range []uint64{1, 500, 1_000} {
-		rec, err := env.nrn.IssueSpendTicket(ctx, signer, ritChain, spendTicketEpoch, holdID, spendTicketRequest(maxSpend), now, time.Minute)
+		// T-235 K1a: ticket ids are single use, so each ticket gets its own id.
+		req := spendTicketRequest(maxSpend)
+		req.TicketID = fmt.Sprintf("tkt-positive-%d", i)
+		rec, err := env.nrn.IssueSpendTicket(ctx, signer, ritChain, spendTicketEpoch, holdID, req, now, time.Minute)
 		if err != nil {
 			t.Fatalf("max spend %d: %v", maxSpend, err)
 		}

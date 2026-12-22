@@ -7,9 +7,15 @@ package token
 // epoch). Signing goes through IssueResourceTicket and the RemoteSigner seam;
 // there is no second signing path.
 //
-// The hold check is a point-in-time read. It does not reserve the ticket's max
-// spend: Capture stays the only enforcement of the no-overspend guarantee (under
-// n.mu), so a ticket can never move more than the hold still holds.
+// The hold check does not reserve the ticket's max spend: Capture stays the only
+// enforcement of the no-overspend guarantee (under n.mu), so a ticket can never
+// move more than the hold still holds.
+//
+// T-235 K1a (issued-ticket index): the hold checks and the "issuing" index row
+// are done under n.mu (write lock) in one critical section; n.mu is released
+// before the RemoteSigner call, and taken again to record the "issued" mark. A
+// signer failure, or a failure to record the mark, returns an error and leaves
+// the row "issuing": that ticket is never returned and can never back a capture.
 
 import (
 	"context"
@@ -20,6 +26,7 @@ import (
 	"time"
 
 	knirvsigning "github.com/guiperry/knirv-sdk-go/signing"
+	"github.com/knirvcorp/knirvoracle/internal/oracle/ledger"
 )
 
 // Spend-ticket errors.
@@ -57,43 +64,79 @@ func (n *NRN) IssueSpendTicket(ctx context.Context, signer knirvsigning.RemoteSi
 		return none, err
 	}
 
-	n.mu.RLock()
+	expiresAt, err := n.indexSpendTicket(holdID, &req, now, ttl)
+	if err != nil {
+		return none, err
+	}
+	req.RootEpoch = rootEpoch
+	// n.mu is not held here: the root signer may be remote and slow, and captures
+	// and settles must never wait on it.
+	rec, err := IssueResourceTicket(ctx, signer, chainID, req, now, expiresAt)
+	if err != nil {
+		return none, err
+	}
+	if err := n.markSpendTicketSigned(req.TicketID, rec.Signed.Signature); err != nil {
+		return none, err
+	}
+	return rec, nil
+}
+
+// indexSpendTicket runs the hold checks and records the "issuing" index row in
+// one critical section under n.mu (T-235 K1a). It binds req to the hold's
+// Connection and returns the ticket expiry (ttl, never past the hold's expiry).
+func (n *NRN) indexSpendTicket(holdID string, req *knirvsigning.ResourceTicket, now time.Time, ttl time.Duration) (time.Time, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	sh, ok := n.spendHolds[holdID]
 	if !ok {
-		n.mu.RUnlock()
-		return none, fmt.Errorf("spend ticket: %w (%s)", ErrSpendHoldUnknown, holdID)
+		return time.Time{}, fmt.Errorf("spend ticket: %w (%s)", ErrSpendHoldUnknown, holdID)
 	}
-	status := sh.Status
-	connectionID := sh.ConnectionID
-	holdExpiry := sh.ExpiresAtUnix
-	remaining := new(big.Int).Sub(sh.Cap, sh.Spent)
-	n.mu.RUnlock()
-
-	switch status {
+	switch sh.Status {
 	case spendStatusPending, spendStatusCapturedPartial:
 	case spendStatusSettled, spendStatusClosing:
-		return none, fmt.Errorf("spend ticket: %w", ErrSpendHoldClosed)
+		return time.Time{}, fmt.Errorf("spend ticket: %w", ErrSpendHoldClosed)
 	default:
-		return none, fmt.Errorf("spend ticket: %w (hold %q is %s)", ErrSpendTicketNoOpenHold, holdID, status)
+		return time.Time{}, fmt.Errorf("spend ticket: %w (hold %q is %s)", ErrSpendTicketNoOpenHold, holdID, sh.Status)
 	}
+	holdExpiry := sh.ExpiresAtUnix
 	nowUnix := uint64(now.Unix())
 	if holdExpiry != 0 && nowUnix >= holdExpiry {
-		return none, fmt.Errorf("spend ticket: %w (hold %q expired)", ErrSpendTicketNoOpenHold, holdID)
+		return time.Time{}, fmt.Errorf("spend ticket: %w (hold %q expired)", ErrSpendTicketNoOpenHold, holdID)
 	}
-	if remaining.Cmp(new(big.Int).SetUint64(req.MaxSpendNRN)) < 0 {
-		return none, fmt.Errorf("spend ticket: %w (hold %q has %s left)", ErrSpendTicketOverHold, holdID, remaining.String())
+	maxSpend := new(big.Int).SetUint64(req.MaxSpendNRN)
+	remaining := new(big.Int).Sub(sh.Cap, sh.Spent)
+	if remaining.Cmp(maxSpend) < 0 {
+		return time.Time{}, fmt.Errorf("spend ticket: %w (hold %q has %s left)", ErrSpendTicketOverHold, holdID, remaining.String())
 	}
-	if req.ConnectionID != "" && req.ConnectionID != connectionID {
-		return none, fmt.Errorf("spend ticket: %w (connection %q)", ErrSpendHoldMismatch, req.ConnectionID)
+	if req.ConnectionID != "" && req.ConnectionID != sh.ConnectionID {
+		return time.Time{}, fmt.Errorf("spend ticket: %w (connection %q)", ErrSpendHoldMismatch, req.ConnectionID)
+	}
+	if _, used := n.spendTickets[req.TicketID]; used {
+		return time.Time{}, fmt.Errorf("%w (%s)", ErrSpendTicketIDUsed, req.TicketID)
 	}
 
-	req.ConnectionID = connectionID
-	req.RootEpoch = rootEpoch
+	req.ConnectionID = sh.ConnectionID
 	expiresAt := now.Add(ttl)
 	if holdExpiry != 0 && uint64(expiresAt.Unix()) > holdExpiry {
 		expiresAt = time.Unix(int64(holdExpiry), 0)
 	}
-	return IssueResourceTicket(ctx, signer, chainID, req, now, expiresAt)
+	row := ledger.SpendTicketIndex{
+		TicketID: req.TicketID, HoldID: holdID, ConnectionID: sh.ConnectionID,
+		Resource: req.Resource, Action: req.Action, MaxSpendBaseUnits: maxSpend.String(),
+		ExpiresAtUnix: uint64(expiresAt.Unix()),
+	}
+	if err := n.record(ledger.KindSpendTicketIndex, row); err != nil {
+		return time.Time{}, fmt.Errorf("spend ticket: index record: %w", err)
+	}
+	if n.spendTickets == nil {
+		n.spendTickets = map[string]*spendTicket{}
+	}
+	n.spendTickets[req.TicketID] = &spendTicket{
+		TicketID: row.TicketID, HoldID: row.HoldID, ConnectionID: row.ConnectionID,
+		Resource: row.Resource, Action: row.Action, MaxSpend: maxSpend,
+		ExpiresAtUnix: row.ExpiresAtUnix, State: ledger.SpendTicketStateIssuing,
+	}
+	return expiresAt, nil
 }
 
 // checkSpendTicketRequest validates the caller-supplied ticket fields.

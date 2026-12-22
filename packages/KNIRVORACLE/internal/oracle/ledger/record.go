@@ -40,6 +40,13 @@ const (
 	KindSpendReserve = "spend_reserve"
 	KindSpendDispute = "spend_dispute"
 
+	// Issued spend-ticket index (T-235 K1a). The root writes the index row before
+	// it signs a spend ticket and the signed mark after, so a replayed or promoted
+	// root knows every ticket id it issued, what it was bound to, and whether the
+	// signature ever completed. A ticket id is indexed at most once.
+	KindSpendTicketIndex  = "spend_ticket_index"
+	KindSpendTicketSigned = "spend_ticket_signed"
+
 	// KindStarterAllowance seeds a developer's one-time starter allowance (pivot
 	// §7, P-14). One record moves the amount and marks the developer as seeded.
 	KindStarterAllowance = "starter_allowance"
@@ -244,6 +251,34 @@ type SpendCapture struct {
 	PubAddr    string `json:"pub_addr"`
 	HostAddr   string `json:"host_addr"`
 	ProcAddr   string `json:"proc_addr"`
+}
+
+// Issued spend-ticket states (T-235 K1a). A row is "issuing" from the index record
+// until the signed record marks it "issued". Only an issued row can back a capture;
+// a row left issuing (signer failure, crash between the two records) never can.
+const (
+	SpendTicketStateIssuing = "issuing"
+	SpendTicketStateIssued  = "issued"
+)
+
+// SpendTicketIndex records, before the root signs, the spend ticket it is about
+// to sign: its id, the hold and Connection it is bound to, the resource and
+// action, the max spend in base units (decimal string) and the ticket expiry.
+type SpendTicketIndex struct {
+	TicketID          string `json:"ticket_id"`
+	HoldID            string `json:"hold_id"`
+	ConnectionID      string `json:"connection_id"`
+	Resource          string `json:"resource"`
+	Action            string `json:"action"`
+	MaxSpendBaseUnits string `json:"max_spend_base_units"`
+	ExpiresAtUnix     uint64 `json:"expires_at_unix"`
+}
+
+// SpendTicketSigned marks an indexed ticket as signed. SignatureSHA256 is the
+// hex sha256 of the root signature bytes, so the log never stores the signature.
+type SpendTicketSigned struct {
+	TicketID        string `json:"ticket_id"`
+	SignatureSHA256 string `json:"signature_sha256"`
 }
 
 // SpendSettle closes a spend hold: it marks the hold settled after the uncaptured

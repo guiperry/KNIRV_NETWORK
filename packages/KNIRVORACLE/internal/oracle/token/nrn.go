@@ -43,6 +43,11 @@ type NRN struct {
 	// token that was never configured keeps the one-phase capture.
 	spendDisputeWindowSecs uint64
 
+	// spendTickets is the issued spend-ticket index (T-235 K1a), keyed by ticket
+	// id and rebuilt from the ledger on replay (HydrateSpendTickets). See
+	// spend_ticket_index.go.
+	spendTickets map[string]*spendTicket
+
 	// starterAmount is the developer starter allowance (P-14) in base units. It
 	// comes from configuration (SetStarterAllowance); while it is nil no grant is
 	// made. starterGrants marks each developer already seeded and the amount it

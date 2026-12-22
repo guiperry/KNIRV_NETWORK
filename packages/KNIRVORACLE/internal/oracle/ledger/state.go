@@ -55,6 +55,22 @@ type State struct {
 	// RevokedAttesters are boot nodes the root revoked, keyed by address (T-354).
 	// A revoked address is never an attester again.
 	RevokedAttesters map[string]BootnodeRevocation `json:"revoked_bootnode_attesters,omitempty"`
+	// SpendTickets is the issued spend-ticket index (T-235 K1a), keyed by ticket id.
+	SpendTickets map[string]SpendTicketState `json:"spend_tickets,omitempty"`
+}
+
+// SpendTicketState is the durable index row of one spend ticket the root issued
+// (T-235 K1a). State is SpendTicketStateIssuing until the signed record arrives.
+type SpendTicketState struct {
+	TicketID          string `json:"ticket_id"`
+	HoldID            string `json:"hold_id"`
+	ConnectionID      string `json:"connection_id"`
+	Resource          string `json:"resource"`
+	Action            string `json:"action"`
+	MaxSpendBaseUnits string `json:"max_spend_base_units"`
+	ExpiresAtUnix     uint64 `json:"expires_at_unix"`
+	State             string `json:"state"`
+	SignatureSHA256   string `json:"signature_sha256,omitempty"`
 }
 
 // StarterState is the durable mark that a developer was seeded with a starter
@@ -112,6 +128,7 @@ func NewState() *State {
 		SignedNonces: map[string]uint64{},
 
 		RevokedAttesters: map[string]BootnodeRevocation{},
+		SpendTickets:     map[string]SpendTicketState{},
 	}
 }
 
@@ -190,6 +207,10 @@ func (s *State) Clone() *State {
 	out.RevokedAttesters = make(map[string]BootnodeRevocation, len(s.RevokedAttesters))
 	for k, v := range s.RevokedAttesters {
 		out.RevokedAttesters[k] = v
+	}
+	out.SpendTickets = make(map[string]SpendTicketState, len(s.SpendTickets))
+	for k, v := range s.SpendTickets {
+		out.SpendTickets[k] = v
 	}
 	return out
 }

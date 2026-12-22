@@ -252,6 +252,16 @@ func (n *NRN) IssueRelayTicketSigned(ctx context.Context, signer knirvsigning.Re
 		Audience:     RelayTicketAudience,
 		MaxUses:      relayTicketMaxUses,
 	}
+	keys := []string{
+		PurposeRelayTicketRequest + "|" + payerAddr + "|" + payEnv.Nonce,
+		PurposeSpendTicketAttest + "|" + attesterAddr + "|" + attEnv.Nonce,
+	}
+	// A consumed pair is refused before any ticket is indexed or signed. The ticket id
+	// is derived from the payer message, so a replay would otherwise hit the id check
+	// first and return ErrSpendTicketIDUsed. consumeSignedNonces re-checks under the lock.
+	if err := n.checkSignedNoncesFree(keys, now); err != nil {
+		return none, err
+	}
 	rec, err := n.IssueSpendTicketBig(ctx, signer, chainID, rootEpoch, att.HoldID, ticket, maxSpend, now, knirvsigning.MaxResourceTicketLifetime)
 	if err != nil {
 		return none, err
@@ -261,10 +271,6 @@ func (n *NRN) IssueRelayTicketSigned(ctx context.Context, signer knirvsigning.Re
 	if attEnv.ExpiresAtUnix > expires {
 		expires = attEnv.ExpiresAtUnix
 	}
-	keys := []string{
-		PurposeRelayTicketRequest + "|" + payerAddr + "|" + payEnv.Nonce,
-		PurposeSpendTicketAttest + "|" + attesterAddr + "|" + attEnv.Nonce,
-	}
 	// T-354 r2 (n1): the final revocation check runs under the same lock as the
 	// nonce record. A revoke that landed while the ticket was being signed refuses
 	// here, the nonces are not consumed and the ticket is never returned.
@@ -272,4 +278,18 @@ func (n *NRN) IssueRelayTicketSigned(ctx context.Context, signer knirvsigning.Re
 		return none, err
 	}
 	return rec, nil
+}
+
+// checkSignedNoncesFree refuses a request whose nonce window is still consumed.
+// It reads under the read lock and mutates nothing.
+func (n *NRN) checkSignedNoncesFree(keys []string, now time.Time) error {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	nowUnix := uint64(now.Unix())
+	for _, k := range keys {
+		if exp, used := n.signedNonces[k]; used && exp >= nowUnix {
+			return fmt.Errorf("%w: %s", ErrSignedNonceUsed, k)
+		}
+	}
+	return nil
 }

@@ -1345,6 +1345,11 @@ func (o *Oracle) hydrateLedgerState(state *ledger.State) error {
 	if err := o.nrnToken.HydrateSpendHolds(state.SpendHolds); err != nil {
 		return err
 	}
+	// Restore the issued spend-ticket index (T-235 K1a), so a restarted or
+	// promoted root refuses a reused ticket id and knows which tickets it signed.
+	if err := o.nrnToken.HydrateSpendTickets(state.SpendTickets); err != nil {
+		return err
+	}
 	// Restore which developers already hold a starter allowance (P-14), so a
 	// restarted or promoted Oracle never seeds the same developer twice.
 	if err := o.nrnToken.HydrateStarterAllowances(state.Starters); err != nil {
