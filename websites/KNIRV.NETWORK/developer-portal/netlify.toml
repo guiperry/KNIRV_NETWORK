@@ -39,6 +39,14 @@
     Referrer-Policy = "strict-origin-when-cross-origin"
     Content-Security-Policy = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; font-src 'self' https://cdnjs.cloudflare.com; img-src 'self' data: https:; connect-src 'self' https:; frame-src 'self' https:;"
 
+# Cortex Forge embed page (T-228). Strict: scripts from this origin only, no inline script,
+# the only frame source is the approved Forge origin, and nothing may frame this page.
+[[headers]]
+  for = "/cortex-forge.html"
+  [headers.values]
+    X-Frame-Options = "SAMEORIGIN"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' https://cdnjs.cloudflare.com; font-src 'self' https://cdnjs.cloudflare.com; img-src 'self' data:; connect-src 'self'; frame-src https://forge.knirv.com; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'"
+
 [[headers]]
   for = "*.js"
   [headers.values]

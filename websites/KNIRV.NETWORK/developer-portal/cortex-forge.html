@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Create a Cortex - KNIRV Developer Portal</title>
+    <meta name="description" content="Create a Cortex identity in the KNIRV Cortex Forge, embedded from FORGE.KNIRV.COM.">
+    <link rel="shortcut icon" href="favicon.png">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="css/portal.css">
+</head>
+<body data-cortex-forge-page="create">
+    <div class="dashboard-container">
+        <nav class="sidebar">
+            <div class="dashboard-title">
+                <h1>KNIRV Developer Portal</h1>
+                <p style="color: var(--transparent-white-7); font-size: 0.9rem;">Cortex identity</p>
+                <a href="index.html" style="color: var(--bright-blue); font-size: 0.8rem; text-decoration: none; margin-top: 5px; display: block;">
+                    <i class="fas fa-arrow-left" style="margin-right: 5px;"></i>Back to Developer Portal
+                </a>
+            </div>
+            <a href="cortex-forge.html" class="nav-item active">
+                <i class="fas fa-key"></i><span>Create a Cortex</span>
+            </a>
+        </nav>
+
+        <main class="main-content">
+            <div class="top-nav">
+                <div>
+                    <h1 class="page-title">Create a Cortex</h1>
+                    <p class="page-header-subtitle">The Cortex Forge runs at FORGE.KNIRV.COM and is shown here. This portal can ask the Forge to create a Cortex and can show a status. It cannot read anything inside the Forge.</p>
+                </div>
+            </div>
+
+            <section class="card" style="margin-bottom: 16px;">
+                <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center;">
+                    <button type="button" id="cf-create" class="btn btn-primary">Create a new Cortex</button>
+                    <button type="button" id="cf-status" class="btn">Check status</button>
+                    <span id="cf-status-line" role="status" aria-live="polite" style="font-size: 0.9rem;"></span>
+                </div>
+                <p id="cf-unavailable" hidden style="color: var(--transparent-white-7); font-size: 0.85rem; margin-top: 10px;">
+                    The Forge did not respond. Check that FORGE.KNIRV.COM is reachable, then try again.
+                </p>
+            </section>
+
+            <iframe
+                id="cf-frame"
+                title="Cortex Forge (FORGE.KNIRV.COM)"
+                src="https://forge.knirv.com/"
+                referrerpolicy="strict-origin-when-cross-origin"
+                loading="eager"
+                style="width: 100%; min-height: 720px; border: 0; border-radius: 8px;"></iframe>
+        </main>
+    </div>
+
+    <script src="js/cortex-forge-embed.js"></script>
+    <script src="js/cortex-forge-page.js"></script>
+</body>
+</html>
