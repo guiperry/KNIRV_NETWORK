@@ -1,0 +1,206 @@
+/* Mobile-first approach for RightSideBar */
+.rightSidebar {
+  width: 250px; /* Fixed width for debugging */
+  background-color: var(--bgSecondary);
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 1.25rem;
+  position: fixed;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 60; /* Higher than left sidebar */
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  transform: translateX(0); /* Always visible for debugging */
+}
+
+/* Desktop behavior */
+@media (min-width: 769px) {
+  .rightSidebar {
+    width: 250px;
+    transform: translateX(0); /* Always visible on desktop */
+    z-index: 60;
+  }
+}
+
+.settingsSection, .modelSection {
+  margin-bottom: 1.5rem;
+}
+
+.settingsSection h3, .modelSection h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--softTextColor);
+  margin-bottom: 0.5rem;
+}
+
+.modelOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.modelButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--bgPrimary);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--softTextColor);
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  cursor: pointer;
+  transition: background-color 0.2s, border-color 0.2s;
+}
+
+.modelButton:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.profileButton {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background-color: var(--bgPrimary);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--softTextColor);
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  cursor: pointer;
+  width: 100%;
+  transition: background-color 0.2s;
+}
+
+.profileButton:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.userProfileIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--softTextColor);
+}
+
+/* Mobile header */
+.mobileHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0 1rem 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  margin-bottom: 1rem;
+}
+
+.mobileHeader h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--softTextColor);
+}
+
+.mobileCloseButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  color: var(--softTextColor);
+  cursor: pointer;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  transition: background-color 0.2s;
+  opacity: 0.7;
+}
+
+.mobileCloseButton:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+  opacity: 1;
+}
+
+/* Desktop title - hidden on mobile */
+.desktopTitle {
+  display: block;
+}
+
+.notesSection h3 {
+  display: block;
+}
+
+/* Hide mobile header on desktop */
+@media (min-width: 769px) {
+  .mobileHeader {
+    display: none;
+  }
+}
+
+/* Open state for mobile */
+.open {
+  transform: translateX(0) !important; /* Override the default transform when open */
+}
+
+/* Mobile-specific responsive adjustments */
+@media (max-width: 768px) {
+  .rightSidebar {
+    transform: translateX(100%); /* Hidden by default on mobile */
+  }
+
+  .desktopTitle {
+    display: none;
+  }
+}
+
+.notesSection {
+  margin-top: 1.5rem;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: visible; /* Changed from hidden for debugging */
+}
+
+.notesSection h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--softTextColor);
+  margin-bottom: 0.5rem;
+}
+
+.obsidianButton {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background-color: var(--bgSecondary);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  color: var(--textColor);
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  cursor: pointer;
+  margin-bottom: 0.5rem;
+  transition: all 0.2s;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.obsidianButton:hover {
+  background-color: var(--softBg);
+  border-color: rgba(0, 0, 0, 0.2);
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.buttonIcon {
+  font-size: 1rem;
+}
+
+.emptyNotes {
+  color: var(--softTextColor);
+  opacity: 0.7;
+  font-size: 0.875rem;
+  text-align: center;
+  margin-top: 1rem;
+}

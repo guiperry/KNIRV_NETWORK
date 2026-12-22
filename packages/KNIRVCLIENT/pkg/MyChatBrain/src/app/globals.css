@@ -1,0 +1,159 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--textColor);
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+.dark {
+  --bg: #131314;
+  --bgPrimary: #131314;
+  --bgSecondary: #1e1f20;
+  --textColor: #e6e6e6;
+  --softBg: #1f273a;
+  --softTextColor: #a6a6a6;
+}
+
+.light {
+  --bg: white;
+  --bgPrimary: white;
+  --bgSecondary: #f1f5f9;
+  --textColor: #333333;
+  --softBg: #f0f0f0;
+  --softTextColor: #626262;
+}
+
+:root {
+  min-height: 100vh;
+}
+
+/* Hide scrollbar for Chrome, Safari and Opera */
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: rgba(155, 155, 155, 0.5);
+  border-radius: 20px;
+}
+
+/* Hide scrollbar for IE, Edge and Firefox */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(155, 155, 155, 0.5) transparent;
+}
+
+/* Initial loading indicator styles */
+#initial-loader {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #1a1a1a;
+  z-index: 9999;
+  transition: opacity 0.3s ease;
+}
+
+.dark #initial-loader {
+  background-color: #1a1a1a;
+}
+
+.light #initial-loader {
+  background-color: #f5f5f5;
+}
+
+.loader-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.loader-logo {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #a78bfa, #ec4899);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 1.5rem;
+  overflow: hidden;
+}
+
+.brain-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.loader-title {
+  font-size: 2rem;
+  font-weight: 700;
+  margin-bottom: 1rem;
+  background: linear-gradient(to right, #a78bfa, #ec4899);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.loader-message {
+  font-size: 1.25rem;
+  color: #e5e5e5;
+  margin-bottom: 2rem;
+}
+
+.light .loader-message {
+  color: #333;
+}
+
+.loader-bar {
+  width: 300px;
+  height: 6px;
+  background-color: rgba(255, 255, 255, 0.1);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.light .loader-bar {
+  background-color: rgba(0, 0, 0, 0.1);
+}
+
+.loader-progress {
+  height: 100%;
+  width: 30%;
+  background: linear-gradient(to right, #a78bfa, #ec4899);
+  border-radius: 3px;
+  animation: loading 2s infinite ease-in-out;
+  transform-origin: left center;
+}
+
+@keyframes loading {
+  0% { transform: translateX(-100%); }
+  50% { transform: translateX(100%); }
+  100% { transform: translateX(300%); }
+}
+
+#initial-loader.hidden {
+  opacity: 0;
+  pointer-events: none;
+}

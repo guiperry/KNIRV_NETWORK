@@ -1,0 +1,76 @@
+/* Mobile-first approach */
+.container {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100vh;
+  position: relative;
+}
+
+/* Main content area - full width on mobile, adjusted for sidebars on larger screens */
+.mainContent {
+  flex: 1;
+  width: 100%;
+  min-height: 100vh;
+  position: relative;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  order: 2; /* Place main content in middle on mobile */
+}
+
+/* Desktop layout adjustments */
+@media (min-width: 769px) {
+  .container {
+    flex-direction: row;
+  }
+
+  .mainContent {
+    margin-left: 60px; /* Width of collapsed sidebar */
+    width: calc(100% - 310px); /* Account for both sidebars: 60px left + 250px right */
+    order: unset;
+  }
+}
+
+/* Not Found Page Styles */
+.notFoundContainer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100vh;
+  width: 100%;
+  background-color: var(--bg-primary, #1a1a1a);
+  color: var(--text-color, #ffffff);
+}
+
+.notFoundContent {
+  text-align: center;
+  padding: 2rem;
+  max-width: 500px;
+}
+
+.notFoundContent h1 {
+  font-size: 2.5rem;
+  margin-bottom: 1rem;
+}
+
+.notFoundContent p {
+  font-size: 1.2rem;
+  margin-bottom: 2rem;
+  color: var(--text-secondary, #a0aec0);
+}
+
+.backButton {
+  padding: 0.75rem 1.5rem;
+  background-color: var(--primary-color, #8b5cf6);
+  color: white;
+  border: none;
+  border-radius: 0.5rem;
+  font-size: 1rem;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.backButton:hover {
+  background-color: var(--primary-hover, #7c3aed);
+}
