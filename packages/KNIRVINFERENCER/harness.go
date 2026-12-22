@@ -20,15 +20,15 @@ import (
 type Kind string
 
 const (
-	KindDecide       Kind = "decide"        // closed-set supervision advice          -> HEART
-	KindAnalyze      Kind = "analyze"       // read and reason over text               -> HEART, llama, external
-	KindGenerate     Kind = "generate"      // produce text                            -> HEART, llama, external
-	KindValidate     Kind = "validate"      // check a prediction against domain rules -> HASHER
-	KindServerTask   Kind = "server_task"   // operational prompts, dream passes       -> hands, then llama (base)
-	KindExecuteSkill Kind = "execute_skill" // run a skill's ULoRA on llama            -> llama + adapter
-	KindPlan         Kind = "plan"          // multi-step planning                     -> external orchestrator
-	KindVerify       Kind = "verify"        // check claims against evidence           -> HASHER
-	KindVision       Kind = "vision"        // vision / multimodal (VLM)               -> HEAD
+	KindDecide         Kind = "decide"          // closed-set supervision advice          -> HEART
+	KindAnalyze        Kind = "analyze"         // read and reason over text               -> HEART, llama, external
+	KindGenerate       Kind = "generate"        // produce text                            -> HEART, llama, external
+	KindValidate       Kind = "validate"        // check a prediction against domain rules -> HASHER
+	KindServerTask     Kind = "server_task"     // operational prompts, dream passes       -> hands, then llama (base)
+	KindExecuteSkill   Kind = "execute_skill"   // run a skill's ULoRA on llama            -> llama + adapter
+	KindPlan           Kind = "plan"            // multi-step planning                     -> external orchestrator
+	KindVerify         Kind = "verify"          // check claims against evidence           -> HASHER
+	KindVision         Kind = "vision"          // vision / multimodal (VLM)               -> HEAD
 	KindMirrorGenerate Kind = "mirror_generate" // HEAD + HEART candidates, arbitrated   -> HEAD (coordinates)
 )
 
@@ -164,15 +164,15 @@ type Harness struct {
 // order they are tried. Changing it is a code change on purpose.
 func DefaultRoutes() map[Kind][]string {
 	return map[Kind][]string{
-		KindDecide:       {"heart"},
-		KindAnalyze:      {"heart", "llama", "external"},
-		KindGenerate:     {"heart", "llama", "external"},
-		KindValidate:     {"hasher"},
-		KindVerify:       {"hasher"},
-		KindServerTask:   {"hands", "llama"},
-		KindExecuteSkill: {"llama"},
-		KindPlan:         {"external"},
-		KindVision:       {"head"},
+		KindDecide:         {"heart"},
+		KindAnalyze:        {"heart", "llama", "external"},
+		KindGenerate:       {"heart", "llama", "external"},
+		KindValidate:       {"hasher"},
+		KindVerify:         {"hasher"},
+		KindServerTask:     {"hands", "llama"},
+		KindExecuteSkill:   {"llama"},
+		KindPlan:           {"external"},
+		KindVision:         {"head"},
 		KindMirrorGenerate: {"head"},
 	}
 }
