@@ -137,13 +137,29 @@ func (tm *TunnelManager) getResourceGate() *resourceGateState {
 // before calling it). With a gate it returns nil only when the message carries a
 // resource ticket the gate admits at cost 0; any other outcome is an error and the
 // caller must refuse and close the connection. A refusal records nothing in the
-// gate.
+// gate, except a lease refused by the live check after the gate admitted it
+// (relay_lease.go).
+//
+// A message with a LeaseID (T-232 W4) is a lease request: it is refused while
+// lease admission is off (the default), and otherwise its ticket must cover the
+// lease resource and action instead of the relay scope (relay_lease.go).
 func (tm *TunnelManager) AdmitRelayResource(msg *RelayMessage, now time.Time) error {
 	st := tm.getResourceGate()
 	if st == nil {
 		return ErrRelayGateMissing
 	}
-	if msg == nil || msg.ResourceAuth == nil {
+	if msg == nil {
+		return ErrRelayResourceMissing
+	}
+	resource, action := st.adm.Resource, st.adm.Action
+	var ls *leaseState
+	if msg.LeaseID != "" {
+		var err error
+		if ls, resource, action, err = tm.leaseScope(msg); err != nil {
+			return err
+		}
+	}
+	if msg.ResourceAuth == nil {
 		return ErrRelayResourceMissing
 	}
 	a := msg.ResourceAuth
@@ -151,7 +167,13 @@ func (tm *TunnelManager) AdmitRelayResource(msg *RelayMessage, now time.Time) er
 	if a.HolderProof != nil {
 		proof = &HolderProof{Nonce: a.HolderProof.Nonce, Signed: a.HolderProof.Signed}
 	}
-	return st.gate.Admit(a.Ticket, st.adm.Resource, st.adm.Action, st.adm.Audience, a.ConnectionID, now, proof)
+	if err := st.gate.Admit(a.Ticket, resource, action, st.adm.Audience, a.ConnectionID, now, proof); err != nil {
+		return err
+	}
+	if ls != nil && ls.checker != nil {
+		return ls.checker.checkActive(msg.LeaseID)
+	}
+	return nil
 }
 
 // relayTicketIDForLog returns the request's ticket id for a log line, capped. The
@@ -193,6 +215,12 @@ func resourceRefusalClass(err error) string {
 		return "holder"
 	case errors.Is(err, ErrResourceTicketNoRoots):
 		return "no_roots"
+	case errors.Is(err, ErrLeaseAdmissionOff):
+		return "lease_off"
+	case errors.Is(err, ErrLeaseSelectorInvalid):
+		return "lease_selector"
+	case errors.Is(err, ErrLeaseNotActive):
+		return "lease_inactive"
 	default:
 		return "invalid"
 	}

@@ -110,6 +110,10 @@ type RelayMessage struct {
 	// ResourceAuth is the signed resource ticket (Q509 Unit A). It is REQUIRED:
 	// without it the gate refuses the relay (ErrRelayResourceMissing).
 	ResourceAuth *RelayResourceAuth `json:"resourceAuth,omitempty"`
+	// LeaseID selects a Stem lease (T-232 W4). It is a selector, not a
+	// credential: the signed ticket must name the lease resource. Refused while
+	// lease admission is off (the default).
+	LeaseID string `json:"leaseId,omitempty"`
 }
 
 // RelayBindMessage is the first line a dev's second, dedicated connection to

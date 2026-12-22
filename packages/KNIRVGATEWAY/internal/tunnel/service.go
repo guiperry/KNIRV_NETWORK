@@ -50,6 +50,7 @@ func NewService(config *Config, logger *zap.Logger) *Service {
 	registryManager := NewRegistryManager(logger)
 	registryManager.SetLeaseTTL(leaseTTLFromEnv(logger))
 	tunnelManager := NewTunnelManager(logger)
+	applyLeaseAdmission(tunnelManager, config.LeaseAdmission, logger)
 
 	handler := NewHandler(registryManager, tunnelManager, config, logger)
 	controlListener := NewControlListener(config.ControlListenerPort, registryManager, tunnelManager, config, logger)
@@ -239,4 +240,17 @@ func (s *Service) pruneInactiveConnections() {
 		zap.Int("active", activeCount),
 		zap.Int("pruned", prunedCount),
 		zap.Int("skipped", skippedCount))
+}
+
+// applyLeaseAdmission installs the lease admission setting (T-232 W4). An
+// unusable setting is logged and lease admission stays off (fail closed).
+func applyLeaseAdmission(tm *TunnelManager, a LeaseAdmission, logger *zap.Logger) {
+	if err := tm.SetLeaseAdmission(a); err != nil {
+		logger.Error("Relay lease admission configuration refused; lease admission stays off", zap.Error(err))
+		return
+	}
+	if a.Enabled {
+		logger.Warn("Relay lease admission is ON: it is safe only with the Oracle lease check (O-L1) live",
+			zap.Bool("live_check", a.CheckURL != ""))
+	}
 }

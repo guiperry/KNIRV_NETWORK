@@ -94,6 +94,13 @@ func New(cfg *config.Config, webguiStaticDir string, logger *zap.Logger, db ...*
 		ServerPublicHost:    cfg.PublicHost,
 		RelayServerPeerID:   "",
 		BackendSocketPath:   cfg.BackendSocketPath,
+		LeaseAdmission: tunnel.LeaseAdmission{
+			Enabled:        cfg.GatewayLeaseAdmission,
+			ResourcePrefix: cfg.GatewayLeaseResourcePrefix,
+			Action:         cfg.GatewayLeaseAction,
+			CheckURL:       cfg.GatewayLeaseCheckURL,
+			CheckToken:     cfg.InternalAuthToken,
+		},
 	}
 	tunnelSvc := tunnel.NewService(tunnelConfig, logger)
 	tunnelHdlr := tunnelSvc.GetHandler()

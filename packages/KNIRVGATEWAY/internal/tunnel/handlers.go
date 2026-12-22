@@ -30,6 +30,9 @@ type Config struct {
 	ServerPublicHost    string
 	RelayServerPeerID   string
 	BackendSocketPath   string
+	// LeaseAdmission is the relay lease admission setting (T-232 W4). The zero
+	// value is off: a relay message carrying a leaseId is refused.
+	LeaseAdmission LeaseAdmission
 }
 
 // NewHandler creates a new tunnel handler

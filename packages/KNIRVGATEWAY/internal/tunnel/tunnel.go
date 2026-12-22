@@ -32,6 +32,10 @@ type TunnelManager struct {
 	// never cleared (SetResourceTicketGate refuses nil). Guarded by mu.
 	resourceGate *resourceGateState
 
+	// lease is the lease admission configuration (T-232 W4; relay_lease.go).
+	// nil = off, the default. Guarded by mu.
+	lease *leaseState
+
 	mu     sync.RWMutex
 	logger *zap.Logger
 }

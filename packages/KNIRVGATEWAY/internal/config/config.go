@@ -49,6 +49,16 @@ type Config struct {
 	TunnelRegistryRelayPort   int
 	TunnelRegistrySTUNPort    int
 
+	// GatewayLeaseAdmission switches relay lease admission on (T-232 W4,
+	// KNIRV_GATEWAY_LEASE_ADMISSION). Default false: a relay message carrying a
+	// leaseId is refused. Set it true only once the Oracle lease check (O-L1) is
+	// live. The prefix, action and live-check URL are optional; the live check
+	// authenticates with InternalAuthToken (KNIRV_INTERNAL_AUTH_TOKEN).
+	GatewayLeaseAdmission      bool
+	GatewayLeaseResourcePrefix string
+	GatewayLeaseAction         string
+	GatewayLeaseCheckURL       string
+
 	// CloudflaredTokenFile is the absolute path to a file that holds the
 	// cloudflared tunnel token (TUNNEL_TOKEN_FILE). Empty = unset.
 	CloudflaredTokenFile string
@@ -224,6 +234,10 @@ func Load() (*Config, error) {
 		TunnelRegistryControlPort:  getEnvInt("TUNNEL_REGISTRY_CONTROL_PORT", 13003),
 		TunnelRegistryRelayPort:    getEnvInt("TUNNEL_REGISTRY_PUBLIC_RELAY_PORT", 13004),
 		TunnelRegistrySTUNPort:     getEnvInt("TUNNEL_REGISTRY_STUN_PORT", 13005),
+		GatewayLeaseAdmission:      getEnvBool("KNIRV_GATEWAY_LEASE_ADMISSION", false),
+		GatewayLeaseResourcePrefix: getEnv("KNIRV_GATEWAY_LEASE_RESOURCE_PREFIX", ""),
+		GatewayLeaseAction:         getEnv("KNIRV_GATEWAY_LEASE_ACTION", ""),
+		GatewayLeaseCheckURL:       getEnv("KNIRV_GATEWAY_LEASE_CHECK_URL", ""),
 		CloudflaredTokenFile:       getEnv("TUNNEL_TOKEN_FILE", ""),
 		OperatorRegistryEnabled:    getEnvBool("OPERATOR_REGISTRY_ENABLED", false), // Disabled by default
 		OperatorRegistryPort:       getEnvInt("OPERATOR_REGISTRY_PORT", 3006),
