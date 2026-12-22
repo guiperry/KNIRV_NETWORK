@@ -21,10 +21,19 @@ async function readOptional(file) {
   }
 }
 
-if (process.env.JWT_SECRET) process.exit(0);
+// A short or placeholder value (for example "your-secret-key") is not a per-install
+// secret; treat it as unset so it is replaced below.
+const MIN_SECRET_LENGTH = 32;
+const isUsable = (value) => typeof value === 'string' && value.trim().length >= MIN_SECRET_LENGTH;
 
-const envText = (await readOptional(envFile)) ?? '';
-if (/^JWT_SECRET=\S/m.test(envText)) process.exit(0);
+if (isUsable(process.env.JWT_SECRET)) process.exit(0);
+
+let envText = (await readOptional(envFile)) ?? '';
+const existing = envText.match(/^JWT_SECRET=(.*)$/m);
+if (existing) {
+  if (isUsable(existing[1])) process.exit(0);
+  envText = envText.replace(/^JWT_SECRET=.*(\r?\n)?/gm, '');
+}
 
 let secret = (await readOptional(secretFile))?.trim();
 if (!secret) {

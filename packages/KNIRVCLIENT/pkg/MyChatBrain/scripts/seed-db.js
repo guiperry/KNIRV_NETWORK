@@ -19,10 +19,15 @@ async function seedDatabase() {
     // Check if admin user already exists
     const existingAdmin = await dbHelper.getUserByUsername('admin');
 
-    if (!existingAdmin) {
+    // C7.2: no built-in admin password. The owner sets CHATBRAIN_ADMIN_PASSWORD.
+    const initialPassword = process.env.CHATBRAIN_ADMIN_PASSWORD;
+
+    if (!existingAdmin && !initialPassword) {
+      console.warn('No admin account created: set CHATBRAIN_ADMIN_PASSWORD for the first start.');
+    } else if (!existingAdmin) {
       // Hash the password
       const salt = await bcrypt.genSalt(10);
-      const hashedPassword = await bcrypt.hash('admin123', salt);
+      const hashedPassword = await bcrypt.hash(initialPassword, salt);
 
       // Create admin user with ID 1
       const adminUser = {
@@ -37,9 +42,7 @@ async function seedDatabase() {
       // Insert directly
       await collections.users.insert(adminUser);
 
-      console.log('Admin user created successfully');
-      console.log('Username: admin');
-      console.log('Password: admin123');
+      console.log('Admin user created successfully (username: admin, password from CHATBRAIN_ADMIN_PASSWORD)');
     } else {
       console.log('Admin user already exists');
     }

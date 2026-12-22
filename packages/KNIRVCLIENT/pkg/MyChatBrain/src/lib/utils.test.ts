@@ -1,5 +1,5 @@
 import os from 'os';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   cn,
   tw,
@@ -107,6 +107,18 @@ describe('utils', () => {
   });
 
   describe('getEmbeddings', () => {
+    const prevHostedEmbedder = process.env.CHATBRAIN_HOSTED_EMBEDDER;
+    beforeEach(() => {
+      process.env.CHATBRAIN_HOSTED_EMBEDDER = 'true';
+    });
+    afterEach(() => {
+      if (prevHostedEmbedder === undefined) {
+        delete process.env.CHATBRAIN_HOSTED_EMBEDDER;
+      } else {
+        process.env.CHATBRAIN_HOSTED_EMBEDDER = prevHostedEmbedder;
+      }
+    });
+
     it('should return embeddings from Google AI', async () => {
       const mockEmbedContent = vi.fn().mockResolvedValue({
         embedding: { values: [1, 2, 3] },

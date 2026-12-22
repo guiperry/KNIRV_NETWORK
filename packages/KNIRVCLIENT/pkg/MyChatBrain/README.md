@@ -157,10 +157,10 @@ npm run dev
 
 6. Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-### Default Admin Credentials
+### Admin Credentials
 
 - Username: admin
-- Password: admin123
+- Password: set `CHATBRAIN_ADMIN_PASSWORD` before the first start (no built-in password)
 
 ## Database
 

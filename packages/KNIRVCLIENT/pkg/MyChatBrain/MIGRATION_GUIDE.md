@@ -139,10 +139,10 @@ The following collections are now available:
 
 ```
 Username: admin
-Password: admin123
+Password: value of CHATBRAIN_ADMIN_PASSWORD (set before the first start)
 ```
 
-**⚠️ IMPORTANT**: Change the admin password immediately in production!
+**⚠️ IMPORTANT**: Choose a strong `CHATBRAIN_ADMIN_PASSWORD`; there is no built-in default.
 
 ### 7. API Reference
 
