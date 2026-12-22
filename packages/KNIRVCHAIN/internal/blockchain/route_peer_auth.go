@@ -193,6 +193,23 @@ func internalTokenRequired(w http.ResponseWriter, r *http.Request, route string)
 	return false
 }
 
+// clientWriteRefused fails closed for write routes on a Client-role child:
+// with KNIRV_INTERNAL_AUTH_TOKEN unset it answers 503 and returns true. Peer
+// roles are untouched (fail-open, see the file header). When the token is set,
+// the existing peer gates decide.
+func clientWriteRefused(w http.ResponseWriter, clientRole bool, route string) bool {
+	if !clientRole || configuredInternalAuthToken() != "" {
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	json.NewEncoder(w).Encode(map[string]string{
+		"error": "internal auth token not configured on client role",
+		"route": route,
+	})
+	return true
+}
+
 // validateReflectionAddress accepts only an http(s) URL or a host:port pair.
 // It refuses empty input, control characters, userinfo, non-http schemes,
 // invalid or zero ports, and link-local (169.254.0.0/16, fe80::/10) and

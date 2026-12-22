@@ -46,6 +46,7 @@ type BlockchainServer struct {
 	db                 *LevelDB
 	sequenceMu         sync.Mutex // serialises intake sequence checks with pool admission
 	discoveryManager   DiscoveryService
+	clientRole         bool // Client-role child: write routes fail closed without the internal token
 	p2pPort            int
 	testMode           bool                 // Flag indicating if running in test mode
 	consensusManager   *P2PConsensusManager // Reference to consensus manager for network pause checking
@@ -95,6 +96,12 @@ func (bcs *BlockchainServer) ListenAddr() string {
 		return ""
 	}
 	return bcs.server.Addr
+}
+
+// SetClientRole marks this server as a Client-role child. Client-role write
+// routes fail closed (503) while KNIRV_INTERNAL_AUTH_TOKEN is unset.
+func (bcs *BlockchainServer) SetClientRole(on bool) {
+	bcs.clientRole = on
 }
 
 // SetDiscoveryManager attaches a discovery manager after construction.
@@ -804,6 +811,9 @@ func (bcs *BlockchainServer) handleAddReflection(w http.ResponseWriter, r *http.
 	}
 	// Peer gate (route_peer_auth.go): when the internal token is configured,
 	// adding a reflection requires X-KNIRV-Internal-Token.
+	if clientWriteRefused(w, bcs.clientRole, "add_reflection") {
+		return
+	}
 	warnIfInternalTokenUnset("add_reflection")
 	if tok := configuredInternalAuthToken(); tok != "" && !internalTokenMatches(r, tok) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -844,6 +854,9 @@ func (bcs *BlockchainServer) handleReceiveBlock(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	if clientWriteRefused(w, bcs.clientRole, "block") {
+		return
+	}
 	// Peer gate (route_peer_auth.go): read the capped raw body and verify the
 	// HMAC over it before any decoding.
 	warnIfInternalTokenUnset("block")
@@ -942,6 +955,9 @@ func (bcs *BlockchainServer) HandleReceiveTransaction(w http.ResponseWriter, r *
 		return
 	}
 
+	if clientWriteRefused(w, bcs.clientRole, "transaction") {
+		return
+	}
 	// Peer gate (route_peer_auth.go): capped raw body, HMAC verified before decode.
 	warnIfInternalTokenUnset("transaction")
 	body, err := readCappedBody(w, r, maxPeerTxBodyBytes)
@@ -1142,11 +1158,21 @@ func (bcs *BlockchainServer) handleHealth(w http.ResponseWriter, r *http.Request
 	if deadLoops == nil {
 		deadLoops = []string{}
 	}
+	// Sync state for the Client service manager (T-660). peer_count is not
+	// reported yet: DiscoveryService has no cheap connected-peer count.
+	var height uint64
+	chainID := ""
+	if bcs.BlockchainPtr != nil {
+		height = bcs.BlockchainPtr.GetHeight()
+		chainID = bcs.BlockchainPtr.ChainID
+	}
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"status":     status,
 		"port":       strconv.Itoa(int(bcs.port)),
 		"degraded":   safego.Degraded(),
 		"dead_loops": deadLoops,
+		"chain_id":   chainID,
+		"height":     height,
 	})
 }
 

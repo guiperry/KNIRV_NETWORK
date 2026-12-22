@@ -770,7 +770,7 @@ func main() {
 		if *walletPortFlag != 0 {
 			cfg.WalletPort = uint64(*walletPortFlag)
 		}
-		if flagsSet["shared_shared_database_path"] && *dbPathFlag != "" {
+		if flagsSet["shared_database_path"] && *dbPathFlag != "" {
 			cfg.BlockchainDatabasePath = *dbPathFlag
 		}
 		if flagsSet["miners_address"] && *minerAddressFlag != "" {
@@ -1529,6 +1529,7 @@ func startNodeWithComponents(
 
 		// Blockchain HTTP Server
 		blockchainSrv := NewBlockchainServer(uint64(cfg.Port), cfg.SocketPath, bc, db, discoveryMgr, int(cfg.P2PPort))
+		blockchainSrv.SetClientRole(nodeRole == config.RoleClient)
 
 		// Prepare the server first to initialize the server field
 		actualHTTPPort, err := blockchainSrv.Prepare()
@@ -1561,11 +1562,13 @@ func startNodeWithComponents(
 			log.Printf("[%s] Blockchain Server initialized to listen on socket %s.", cfg.ChainID, cfg.SocketPath)
 		} else {
 			// Set the listen address for BlockchainServer
-			if cfg.ReverseProxy.Enabled {
-				blockchainSrv.SetListenAddr(fmt.Sprintf("127.0.0.1:%d", cfg.Port)) // Listen on localhost if proxy is active
-			} else {
-				blockchainSrv.SetListenAddr(fmt.Sprintf("127.0.0.1:%d", cfg.Port)) // Loopback only; the public path is KNIRVGATEWAY
+			// Loopback by default (KNIRV_CHAIN_BIND); the public path is KNIRVGATEWAY.
+			// Port range is checked inside resolveChainBindAddr (fail closed); cfg.Port is not validated upstream.
+			listenAddr, bindErr := resolveChainBindAddr(cfg.Port)
+			if bindErr != nil {
+				log.Fatalf("[%s] %v", cfg.ChainID, bindErr)
 			}
+			blockchainSrv.SetListenAddr(listenAddr)
 			log.Printf("[%s] Blockchain Server initialized to listen on %s.", cfg.ChainID, blockchainSrv.ListenAddr())
 		}
 
