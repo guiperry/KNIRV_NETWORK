@@ -56,6 +56,10 @@ type GovernanceSystem struct {
 	// depositConfigured is the base-unit proposal deposit set by
 	// SetProposalDepositNRN (nil when never set); Hydrate uses it the same way.
 	depositConfigured *big.Int
+
+	// maxTransferConfigured is the base-unit maximum transfer set by
+	// SetMaxTransferNRN (nil when never set); Hydrate uses it the same way.
+	maxTransferConfigured *big.Int
 }
 
 // NewGovernanceSystem creates a new governance system
@@ -430,6 +434,9 @@ func (gs *GovernanceSystem) validateNetworkParameters(params *NetworkParameters)
 	}
 	if params.MinValidatorStake == nil || params.MinValidatorStake.Sign() <= 0 {
 		return fmt.Errorf("minimum validator stake must be positive")
+	}
+	if params.MaxTransferAmount == nil || params.MaxTransferAmount.Sign() <= 0 {
+		return fmt.Errorf("maximum transfer amount must be positive")
 	}
 
 	return nil

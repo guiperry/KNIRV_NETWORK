@@ -241,16 +241,25 @@ type SpendCapture struct {
 	Cost   string `json:"cost"`
 	// ReceiptID is the delivery receipt id the capture was accepted against. It is
 	// empty for a capture recorded before receipt gating. A replay binds it to CallID.
-	ReceiptID  string `json:"receipt_id,omitempty"`
-	EscrowAddr string `json:"escrow_addr"`
-	Burn       string `json:"burn"`
-	Publisher  string `json:"publisher"`
-	Host       string `json:"host"`
-	Proctor    string `json:"proctor"`
-	BurnAddr   string `json:"burn_addr"`
-	PubAddr    string `json:"pub_addr"`
-	HostAddr   string `json:"host_addr"`
-	ProcAddr   string `json:"proc_addr"`
+	ReceiptID string `json:"receipt_id,omitempty"`
+	// TicketID, ResourceID, ResourceSeq and RecordSHA256 are set only for a
+	// capture accepted against a signed delivery receipt (T-235 K1): the issued
+	// ticket the receipt delivered against, and the resource directory record
+	// that named the provider's listener key. Replay raises the ticket's captured
+	// total and the resource's highest seen record seq from them.
+	TicketID     string `json:"ticket_id,omitempty"`
+	ResourceID   string `json:"resource_id,omitempty"`
+	ResourceSeq  uint64 `json:"resource_seq,omitempty"`
+	RecordSHA256 string `json:"record_sha256,omitempty"`
+	EscrowAddr   string `json:"escrow_addr"`
+	Burn         string `json:"burn"`
+	Publisher    string `json:"publisher"`
+	Host         string `json:"host"`
+	Proctor      string `json:"proctor"`
+	BurnAddr     string `json:"burn_addr"`
+	PubAddr      string `json:"pub_addr"`
+	HostAddr     string `json:"host_addr"`
+	ProcAddr     string `json:"proc_addr"`
 }
 
 // Issued spend-ticket states (T-235 K1a). A row is "issuing" from the index record

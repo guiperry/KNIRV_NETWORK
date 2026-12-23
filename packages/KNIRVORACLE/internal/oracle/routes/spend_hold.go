@@ -39,7 +39,18 @@ func spendHoldStatus(err error) int {
 		return http.StatusForbidden
 	case errors.Is(err, token.ErrDisputeWindowClosed):
 		return http.StatusConflict
-	case errors.Is(err, token.ErrSpendHoldExhausted),
+	case errors.Is(err, token.ErrSpendReceiptSignature),
+		errors.Is(err, token.ErrSpendReceiptRecord),
+		errors.Is(err, token.ErrSpendReceiptProvider),
+		errors.Is(err, token.ErrSpendReceiptRollback),
+		errors.Is(err, token.ErrSpendReceiptTicket),
+		errors.Is(err, token.ErrSpendTicketUnknown),
+		errors.Is(err, token.ErrSpendTicketNotIssued):
+		return http.StatusForbidden
+	case errors.Is(err, token.ErrProviderKeySourceUnset):
+		return http.StatusServiceUnavailable
+	case errors.Is(err, token.ErrSpendReceiptOverTicket),
+		errors.Is(err, token.ErrSpendHoldExhausted),
 		errors.Is(err, token.ErrSpendCaptureConflict),
 		errors.Is(err, token.ErrSpendReceiptReused),
 		errors.Is(err, token.ErrSpendHoldClosed):
@@ -105,6 +116,12 @@ func (r *OracleRoutes) handleSpendCapture(w http.ResponseWriter, req *http.Reque
 		CallID    string `json:"call_id"`
 		ReceiptID string `json:"receipt_id"`
 		Cost      string `json:"cost"`
+		// Receipt is the provider-signed delivery receipt (T-235 K1) and
+		// DirectoryRecord the resource's owner-signed directory record. With a
+		// receipt, call_id, receipt_id and cost must be absent: the signed
+		// payload is the only source of them.
+		Receipt         *signing.SignedMessage `json:"receipt"`
+		DirectoryRecord json.RawMessage        `json:"directory_record"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		http.Error(w, fmt.Sprintf("Invalid request: %v", err), http.StatusBadRequest)
@@ -112,6 +129,19 @@ func (r *OracleRoutes) handleSpendCapture(w http.ResponseWriter, req *http.Reque
 	}
 	if body.HoldID == "" {
 		http.Error(w, "hold_id is required", http.StatusBadRequest)
+		return
+	}
+	if body.Receipt != nil {
+		if body.CallID != "" || body.ReceiptID != "" || body.Cost != "" {
+			http.Error(w, "a signed receipt carries the call id, receipt id and cost; send none of them", http.StatusBadRequest)
+			return
+		}
+		callID, err := r.oracle.GetNRNToken().CaptureWithSignedReceipt(body.HoldID, *body.Receipt, body.DirectoryRecord, time.Now())
+		if err != nil {
+			http.Error(w, fmt.Sprintf("Spend capture failed: %v", err), spendHoldStatus(err))
+			return
+		}
+		respondJSON(w, http.StatusOK, map[string]string{"status": "captured", "hold_id": body.HoldID, "call_id": callID})
 		return
 	}
 	if body.CallID == "" {

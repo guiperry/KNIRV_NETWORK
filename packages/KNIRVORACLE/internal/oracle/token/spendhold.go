@@ -280,6 +280,13 @@ func (n *NRN) SpendHoldForClass(connectionID, holdID, class string, hold knirvsi
 // delivery receipt id first; the route calls only that (routes/spend_hold.go,
 // handleSpendCapture). receiptID is empty only for a caller inside this package.
 func (n *NRN) capture(holdID, callID, receiptID string, cost *big.Int, now time.Time) error {
+	return n.captureBound(holdID, callID, receiptID, cost, now, nil)
+}
+
+// captureBound is capture with an optional signed-receipt binding (T-235 K1).
+// With a binding, the ticket and resource-seq checks run in the same critical
+// section as the no-overspend gate, and one durable record carries both.
+func (n *NRN) captureBound(holdID, callID, receiptID string, cost *big.Int, now time.Time, bind *signedCaptureBinding) error {
 	if holdID == "" {
 		return fmt.Errorf("spend capture: hold id is required")
 	}
@@ -308,6 +315,13 @@ func (n *NRN) capture(holdID, callID, receiptID string, cost *big.Int, now time.
 			return err
 		}
 	}
+	// A signed receipt is checked against its issued ticket and the resource's
+	// record seq before the hold gate; both gates are under this same lock.
+	if bind != nil {
+		if err := bind.checkLocked(n, sh, cost); err != nil {
+			return err
+		}
+	}
 	// No-overspend guard: the whole check + claim is under the lock so it is atomic.
 	if new(big.Int).Add(sh.Spent, cost).Cmp(sh.Cap) > 0 {
 		return fmt.Errorf("spend capture: %w (hold %q)", ErrSpendHoldExhausted, holdID)
@@ -321,7 +335,7 @@ func (n *NRN) capture(holdID, callID, receiptID string, cost *big.Int, now time.
 	}
 
 	// Two-phase capture (T-235 K2): reserve inside the hold and pay nothing.
-	if n.spendDisputeWindowSecs != 0 {
+	if len(n.spendDisputeWindows) != 0 {
 		return n.reserveLocked(sh, callID, receiptID, cost, now)
 	}
 
@@ -341,6 +355,8 @@ func (n *NRN) capture(holdID, callID, receiptID string, cost *big.Int, now time.
 	if err := n.recordBatch([]ledger.BatchEntry{
 		{Kind: ledger.KindSpendCapture, Payload: ledger.SpendCapture{
 			HoldID: holdID, CallID: callID, Cost: cost.String(), ReceiptID: receiptID,
+			TicketID: bind.ticketIDOrEmpty(), ResourceID: bind.resourceIDOrEmpty(),
+			ResourceSeq: bind.seqOrZero(), RecordSHA256: bind.digestOrEmpty(),
 			EscrowAddr: sh.EscrowAddr.String(),
 			Burn:       burn.String(), Publisher: publisher.String(), Host: host.String(), Proctor: proctor.String(),
 			BurnAddr: burnAddr.String(), PubAddr: pubAddr.String(), HostAddr: hostAddr.String(), ProcAddr: procAddr.String(),
@@ -363,6 +379,7 @@ func (n *NRN) capture(holdID, callID, receiptID string, cost *big.Int, now time.
 	if burn.Sign() > 0 {
 		n.totalSupply.Sub(n.totalSupply, burn)
 	}
+	bind.applyLocked(n, cost)
 	sh.Spent = new(big.Int).Add(sh.Spent, cost)
 	sh.Captures[callID] = new(big.Int).Set(cost)
 	if receiptID != "" {

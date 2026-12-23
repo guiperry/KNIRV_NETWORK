@@ -36,9 +36,10 @@ func exportedCaptureMethods(t *testing.T, name string, src any) []string {
 	return out
 }
 
-// Q509: the production package exports exactly one capture, CaptureWithReceipt (the
-// verified spend path). The receipt-less Capture is gone from the production API;
-// tests reach the shared body through a test-only helper (spendhold_capture_helper_test.go).
+// Q509 (OQ-543 owner option A): the production package exports exactly two captures,
+// CaptureWithReceipt (legacy bare receipt id) and CaptureWithSignedReceipt (verified
+// provider-signed path). No receipt-less exported Capture; tests reach the shared body
+// through a test-only helper (spendhold_capture_helper_test.go).
 func TestOnlyCaptureWithReceiptIsExportedInProduction(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -58,7 +59,7 @@ func TestOnlyCaptureWithReceiptIsExportedInProduction(t *testing.T) {
 		t.Fatal("no production files scanned: the check did not run")
 	}
 	sort.Strings(got)
-	if want := []string{"CaptureWithReceipt"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"CaptureWithReceipt", "CaptureWithSignedReceipt"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("exported NRN capture methods in production = %v, want %v", got, want)
 	}
 }

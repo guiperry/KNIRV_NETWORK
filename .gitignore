@@ -206,3 +206,4 @@ packages/KNIRVCLIENT/build/knirv-client-linux-arm64
 packages/KNIRVCLIENT/build/knirv-client-windows-amd64.exe
 packages/KNIRVCLIENT/build/checksums.sha256
 packages/KNIRVCLIENT/bin/knirvagent.wasm
+/packages/KNIRVULORA/.venv/lib

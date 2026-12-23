@@ -17,8 +17,8 @@
       "artifact_version": "2.0.0",
       "module_kind": "crypto",
       "abi_version": 1,
-      "byte_length": 394098,
-      "sha256": "4050374d4979868b9f05499576849aeab57f38f4ed832276b21f221c9f0e3c4d",
+      "byte_length": 434013,
+      "sha256": "582377b53bbedde1a18df353c90630cbee4720c207713bba4f259d9434246185",
       "capabilities": [
         "crypto.vault"
       ]

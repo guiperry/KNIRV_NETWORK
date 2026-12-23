@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "source_digest": "14b87a8ef39bb6d331a04f9d7619e87873b5f99d6512a76247df1e59700023d2",
+  "source_digest": "7ee3cd470e6bc3a09b21f0dd04c1b6fd298d55c77e0815c3b295ba56f90077e4",
   "modules": [
     {
       "id": "controller-relay",
@@ -18,8 +18,8 @@
       "artifact_version": "2.0.0",
       "module_kind": "crypto",
       "abi_version": 1,
-      "byte_length": 394098,
-      "sha256": "4050374d4979868b9f05499576849aeab57f38f4ed832276b21f221c9f0e3c4d",
+      "byte_length": 434013,
+      "sha256": "582377b53bbedde1a18df353c90630cbee4720c207713bba4f259d9434246185",
       "capabilities": [
         "crypto.vault"
       ]

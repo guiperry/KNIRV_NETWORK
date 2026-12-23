@@ -185,9 +185,19 @@ pub struct MessageEnvelope {
     pub expires_at_unix: u64,
     pub payload: Option<Vec<u8>>,
 }
+fn null_as_empty_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SignedMessageEnvelope {
     pub envelope: String,
+    /// Go marshals an unsigned message's nil signature as JSON `null`; read it as empty so
+    /// the verifier reports "unsigned" instead of a parse error.
+    #[serde(default, deserialize_with = "null_as_empty_string")]
     pub signature: String,
     pub public_key: String,
     pub address: String,
@@ -1852,6 +1862,300 @@ pub fn verify_resource_ticket_v2(
     now_unix: i64,
 ) -> Result<()> {
     verify_resource_ticket_v2_detail(record, trusted_roots, chain_id, min_epoch, now_unix).map_err(ticket_error)
+}
+
+// ---------------------------------------------------------------------------
+// Delivery receipts (T-235 K0). Mirrors go-package/signing/receipt.go: the same
+// canonical bytes, purpose, window and failure codes.
+// testvectors/signing/delivery_receipt_v1.json is verified by Go, Rust and TypeScript.
+// ---------------------------------------------------------------------------
+
+/// Schema tag of a delivery receipt.
+pub const DELIVERY_RECEIPT_SCHEMA: &str = "knirv.delivery_receipt.v1";
+/// Delivery receipt purpose under CHAIN_DOMAIN. Same spelling as the Go binding's
+/// `DeliveryReceiptPurpose`. Not listed in `RESERVED_DOMAIN_PURPOSES`: the label
+/// still needs owner confirmation there.
+pub const PURPOSE_DELIVERY_RECEIPT: &str = "delivery-receipt";
+/// How long after `delivered_at` the envelope stays valid (Go: `MaxDeliveryReceiptAge`).
+pub const MAX_DELIVERY_RECEIPT_AGE_SECONDS: i64 = 24 * 60 * 60;
+/// Cap on the `amount_base_units` decimal string (Go: `MaxAmountDigits`).
+pub const MAX_RECEIPT_AMOUNT_DIGITS: usize = 78;
+/// How far ahead of the verifier's clock a delivery time may be (Go: `receiptClockSkew`).
+pub const DELIVERY_RECEIPT_CLOCK_SKEW_SECONDS: i64 = 30;
+
+/// The signed payload of a delivery receipt. Field order and JSON names are the Go
+/// struct's.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DeliveryReceipt {
+    pub schema: String,
+    pub receipt_id: String,
+    pub ticket_id: String,
+    pub connection_id: String,
+    pub resource: String,
+    pub action: String,
+    pub call_id: String,
+    pub amount_base_units: String,
+    #[serde(rename = "delivered_at")]
+    pub delivered_at_unix: i64,
+    pub provider: String,
+}
+
+/// The transported form: the receipt and the provider's signed envelope. The
+/// envelope payload must equal `canonical_delivery_receipt(&receipt)`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeliveryReceiptRecord {
+    pub receipt: DeliveryReceipt,
+    pub signed: SignedMessageEnvelope,
+}
+
+/// Why a delivery receipt was refused. `code()` is the stable name shared with the
+/// Go and TypeScript verifiers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeliveryReceiptFailure {
+    /// Go: `ErrReceiptSchema`.
+    Schema,
+    /// Go: `ErrReceiptNoProvider`.
+    NoProvider,
+    /// Go: `ErrReceiptUnsigned`.
+    Unsigned,
+    /// Go: `ErrReceiptID`.
+    ReceiptId,
+    /// Go: `ErrReceiptFields`.
+    Fields,
+    /// Go: `ErrReceiptAmount`.
+    Amount,
+    /// Go: `ErrReceiptWrongProvider`.
+    WrongProvider,
+    /// Go: `ErrReceiptFuture`.
+    Future,
+    /// Go: `ErrReceiptExpired`.
+    Expired,
+    /// Go: `ErrReceiptBadSignature`.
+    BadSignature,
+}
+
+impl DeliveryReceiptFailure {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Schema => "receipt_schema",
+            Self::NoProvider => "receipt_no_provider",
+            Self::Unsigned => "receipt_unsigned",
+            Self::ReceiptId => "receipt_id",
+            Self::Fields => "receipt_fields",
+            Self::Amount => "receipt_amount",
+            Self::WrongProvider => "receipt_wrong_provider",
+            Self::Future => "receipt_future",
+            Self::Expired => "receipt_expired",
+            Self::BadSignature => "receipt_bad_signature",
+        }
+    }
+
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Schema => "signing: unknown delivery receipt schema",
+            Self::NoProvider => "signing: no expected provider key supplied (fail closed)",
+            Self::Unsigned => "signing: delivery receipt has no signature",
+            Self::ReceiptId => "signing: delivery receipt has no valid receipt id",
+            Self::Fields => "signing: delivery receipt is missing a required field",
+            Self::Amount => "signing: delivery receipt amount is not a canonical decimal string",
+            Self::WrongProvider => "signing: delivery receipt signer is not the expected provider key",
+            Self::Future => "signing: delivery receipt delivery time is in the future",
+            Self::Expired => "signing: delivery receipt is older than the maximum age",
+            Self::BadSignature => "signing: delivery receipt signature does not verify over this receipt",
+        }
+    }
+}
+
+impl std::fmt::Display for DeliveryReceiptFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+fn receipt_error(failure: DeliveryReceiptFailure) -> Error {
+    Error::Validation(failure.message().into())
+}
+
+/// Lower-case hex of `bytes` (Go: `hex.EncodeToString`).
+fn receipt_hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(DIGITS[usize::from(byte >> 4)] as char);
+        out.push(DIGITS[usize::from(byte & 0x0f)] as char);
+    }
+    out
+}
+
+/// The bytes the provider signs for `receipt`: Go's `json.Marshal` of its
+/// `DeliveryReceipt` struct (fixed field order, no omitted members, Go string escaping).
+pub fn canonical_delivery_receipt(receipt: &DeliveryReceipt) -> Vec<u8> {
+    let mut out = String::with_capacity(384);
+    out.push('{');
+    ticket_text(&mut out, "schema", &receipt.schema);
+    ticket_text(&mut out, "receipt_id", &receipt.receipt_id);
+    ticket_text(&mut out, "ticket_id", &receipt.ticket_id);
+    ticket_text(&mut out, "connection_id", &receipt.connection_id);
+    ticket_text(&mut out, "resource", &receipt.resource);
+    ticket_text(&mut out, "action", &receipt.action);
+    ticket_text(&mut out, "call_id", &receipt.call_id);
+    ticket_text(&mut out, "amount_base_units", &receipt.amount_base_units);
+    ticket_number(&mut out, "delivered_at", receipt.delivered_at_unix);
+    ticket_text(&mut out, "provider", &receipt.provider);
+    out.push('}');
+    out.into_bytes()
+}
+
+/// ASCII digits only, 1..=78 long, no leading zero unless the value is exactly "0"
+/// (Go: `canonicalAmount`).
+fn canonical_receipt_amount(amount: &str) -> bool {
+    let bytes = amount.as_bytes();
+    if bytes.is_empty() || bytes.len() > MAX_RECEIPT_AMOUNT_DIGITS {
+        return false;
+    }
+    if !bytes.iter().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    amount == "0" || bytes[0] != b'0'
+}
+
+/// The checks that do not depend on a signature (Go: `validateReceiptShape`).
+fn validate_receipt_shape(receipt: &DeliveryReceipt) -> std::result::Result<(), DeliveryReceiptFailure> {
+    if receipt.schema != DELIVERY_RECEIPT_SCHEMA {
+        return Err(DeliveryReceiptFailure::Schema);
+    }
+    if receipt.receipt_id.is_empty()
+        || receipt.receipt_id.len() > 128
+        || receipt.receipt_id.chars().any(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
+    {
+        return Err(DeliveryReceiptFailure::ReceiptId);
+    }
+    if receipt.ticket_id.is_empty()
+        || receipt.connection_id.is_empty()
+        || receipt.resource.is_empty()
+        || receipt.action.is_empty()
+        || receipt.call_id.is_empty()
+        || receipt.provider.is_empty()
+        || receipt.delivered_at_unix <= 0
+    {
+        return Err(DeliveryReceiptFailure::Fields);
+    }
+    if !canonical_receipt_amount(&receipt.amount_base_units) {
+        return Err(DeliveryReceiptFailure::Amount);
+    }
+    Ok(())
+}
+
+/// The time check (Go: `CheckDeliveryReceiptWindow`): refuses a delivery time more than
+/// `skew_seconds` ahead of `now_unix`, or a receipt at or past the maximum age.
+pub fn check_delivery_receipt_window(
+    receipt: &DeliveryReceipt,
+    now_unix: i64,
+    skew_seconds: i64,
+) -> std::result::Result<(), DeliveryReceiptFailure> {
+    if receipt.delivered_at_unix > now_unix.saturating_add(skew_seconds) {
+        return Err(DeliveryReceiptFailure::Future);
+    }
+    if i128::from(now_unix) >= i128::from(receipt.delivered_at_unix) + i128::from(MAX_DELIVERY_RECEIPT_AGE_SECONDS) {
+        return Err(DeliveryReceiptFailure::Expired);
+    }
+    Ok(())
+}
+
+/// The envelope a provider must sign for `receipt` (Go: `DeliveryReceiptEnvelope`).
+/// The envelope nonce is the receipt id; its window is `delivered_at` .. +max age.
+pub fn delivery_receipt_envelope(chain_id: &str, receipt: &DeliveryReceipt) -> Result<MessageEnvelope> {
+    validate_receipt_shape(receipt).map_err(receipt_error)?;
+    let issued_at_unix = u64::try_from(receipt.delivered_at_unix)
+        .map_err(|_| Error::Validation("signing: delivery receipt delivered_at must not be negative".into()))?;
+    let expires_at_unix = issued_at_unix
+        .checked_add(MAX_DELIVERY_RECEIPT_AGE_SECONDS as u64)
+        .ok_or_else(|| Error::Validation("signing: delivery receipt delivered_at is too large".into()))?;
+    Ok(MessageEnvelope {
+        schema_version: Some(MESSAGE_SCHEMA_VERSION.into()),
+        domain: CHAIN_DOMAIN.into(),
+        purpose: PURPOSE_DELIVERY_RECEIPT.into(),
+        chain_id: chain_id.into(),
+        nonce: receipt.receipt_id.clone(),
+        issued_at_unix,
+        expires_at_unix,
+        payload: Some(canonical_delivery_receipt(receipt)),
+    })
+}
+
+/// Sign `receipt` with a provider key held in this process (Go: `SignDeliveryReceipt`).
+/// `receipt.provider` must be the hex of the public key behind `private_key`.
+pub fn sign_delivery_receipt(
+    private_key: &[u8; 32],
+    chain_id: &str,
+    receipt: &DeliveryReceipt,
+) -> Result<DeliveryReceiptRecord> {
+    let envelope = delivery_receipt_envelope(chain_id, receipt)?;
+    let signed = sign_message_envelope(private_key, &envelope)?;
+    let signer = BASE64
+        .decode(&signed.public_key)
+        .map_err(|_| Error::Validation("signing: sign delivery receipt: bad signer key".into()))?;
+    if receipt.provider != receipt_hex(&signer) {
+        return Err(receipt_error(DeliveryReceiptFailure::WrongProvider));
+    }
+    Ok(DeliveryReceiptRecord {
+        receipt: receipt.clone(),
+        signed,
+    })
+}
+
+/// Check a record against the provider key the caller trusts for this resource
+/// (Go: `VerifyDeliveryReceipt`) and say which check failed. Fail closed, in this
+/// order: schema, expected key present, signature present, receipt shape, signer ==
+/// `expected_provider` == `receipt.provider`, delivery time not in the future, receipt
+/// not older than the maximum age, and the envelope signature over exactly the
+/// canonical bytes of this receipt. `expected_provider` is never read from the receipt.
+pub fn verify_delivery_receipt_detail(
+    record: &DeliveryReceiptRecord,
+    expected_provider: &[u8],
+    chain_id: &str,
+    now_unix: i64,
+) -> std::result::Result<(), DeliveryReceiptFailure> {
+    let receipt = &record.receipt;
+    if receipt.schema != DELIVERY_RECEIPT_SCHEMA {
+        return Err(DeliveryReceiptFailure::Schema);
+    }
+    if expected_provider.is_empty() {
+        return Err(DeliveryReceiptFailure::NoProvider);
+    }
+    if record.signed.signature.is_empty() || record.signed.envelope.is_empty() {
+        return Err(DeliveryReceiptFailure::Unsigned);
+    }
+    validate_receipt_shape(receipt)?;
+    let signer_matches = match BASE64.decode(&record.signed.public_key) {
+        Ok(public_key) => public_key.as_slice() == expected_provider,
+        Err(_) => false,
+    };
+    if !signer_matches || receipt.provider != receipt_hex(expected_provider) {
+        return Err(DeliveryReceiptFailure::WrongProvider);
+    }
+    check_delivery_receipt_window(receipt, now_unix, DELIVERY_RECEIPT_CLOCK_SKEW_SECONDS)?;
+    let now = u64::try_from(now_unix).map_err(|_| DeliveryReceiptFailure::BadSignature)?;
+    verify_message_payload(
+        &record.signed,
+        CHAIN_DOMAIN,
+        PURPOSE_DELIVERY_RECEIPT,
+        chain_id,
+        &canonical_delivery_receipt(receipt),
+        now,
+    )
+    .map_err(|_| DeliveryReceiptFailure::BadSignature)
+}
+
+/// `verify_delivery_receipt_detail` reported as the crate error, with the Go error text.
+pub fn verify_delivery_receipt(
+    record: &DeliveryReceiptRecord,
+    expected_provider: &[u8],
+    chain_id: &str,
+    now_unix: i64,
+) -> Result<()> {
+    verify_delivery_receipt_detail(record, expected_provider, chain_id, now_unix).map_err(receipt_error)
 }
 
 // ---------------------------------------------------------------------------

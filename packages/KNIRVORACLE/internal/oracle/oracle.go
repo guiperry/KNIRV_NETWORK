@@ -218,6 +218,12 @@ type OracleConfig struct {
 	// hand-built config) keeps that default. Existing proposals are untouched.
 	ProposalDepositNRN uint64 `json:"proposal_deposit_nrn,omitempty"`
 
+	// MaxTransferNRN is the maximum transfer amount in whole NRN (Q506 diff 3):
+	// MaxTransferNRN x 10^Decimals() base units, via math/big. DefaultOracleConfig
+	// sets governance.DefaultMaxTransferNRN (1,000,000); zero (a hand-built config)
+	// keeps that default. MinTransferAmount is unchanged.
+	MaxTransferNRN uint64 `json:"max_transfer_nrn,omitempty"`
+
 	// Subscription-plan checkout (KNIRV.COM Pro plan). See payment.Config for
 	// how these are used — this is a distinct flow from the fiat->NRN
 	// disbursement fields above.
@@ -291,6 +297,7 @@ func DefaultOracleConfig() *OracleConfig {
 		// Minimum validator stake in whole NRN (Q506 follow-up).
 		MinValidatorStakeNRN: governance.DefaultMinValidatorStakeNRN,
 		ProposalDepositNRN:   governance.DefaultProposalDepositNRN,
+		MaxTransferNRN:       governance.DefaultMaxTransferNRN,
 
 		// xiond is supervised by KNIRVSERVER and exposed through KNIRVGATEWAY.
 		XionRPC: "http://127.0.0.1:8080/xion/rpc",
@@ -371,6 +378,14 @@ func NewOracle(config *OracleConfig, logger *zap.Logger) (*Oracle, error) {
 	if err := governanceSystem.SetProposalDepositNRN(proposalDepositNRN, nrnToken.Decimals()); err != nil {
 		cancel()
 		return nil, fmt.Errorf("invalid proposal deposit: %w", err)
+	}
+	maxTransferNRN := config.MaxTransferNRN
+	if maxTransferNRN == 0 {
+		maxTransferNRN = governance.DefaultMaxTransferNRN
+	}
+	if err := governanceSystem.SetMaxTransferNRN(maxTransferNRN, nrnToken.Decimals()); err != nil {
+		cancel()
+		return nil, fmt.Errorf("invalid max transfer amount: %w", err)
 	}
 	if err := governanceSystem.SetChainID(config.ChainID); err != nil {
 		cancel()

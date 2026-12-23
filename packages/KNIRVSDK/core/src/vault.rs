@@ -1604,6 +1604,23 @@ mod cortex_tests {
 
     #[cfg(feature = "secrets")]
     #[test]
+    fn cortex_open_refuses_a_consistent_key_of_another_account() {
+        let mut vault = Vault::new();
+        session(&mut vault, "s", MNEMONIC);
+        session(&mut vault, "other", OTHER_MNEMONIC);
+        // Internally consistent (public matches private, ID matches public) but the
+        // key of another account, wrapped under this session's seed key. Only the
+        // final N5 check can refuse it, so this test kills mutant m2.
+        let private = account_key(vault.seed("other").unwrap(), 0).unwrap();
+        let public = public_key(&*private).unwrap();
+        let content = encode_cortex_content(&cortex_id(&public), &private[..], &public);
+        let wrapped = wrap_for(&vault, &content);
+        let err = try_open(&mut vault, "s", PASS, &wrapped).unwrap_err();
+        assert!(err.contains("not this session's account key"), "{err}");
+    }
+
+    #[cfg(feature = "secrets")]
+    #[test]
     fn cortex_open_refuses_a_mismatched_public_key() {
         let mut vault = Vault::new();
         session(&mut vault, "s", MNEMONIC);

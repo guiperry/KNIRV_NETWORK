@@ -60,15 +60,34 @@ var (
 var disputeReasonPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
 // SetDisputeWindow switches the token to two-phase capture with the given
-// dispute window. It refuses a window that is not a positive whole number of
-// seconds. Call it once at startup, before any capture.
+// dispute window for every hold class. It refuses a window that is not a
+// positive whole number of seconds. Call it once at startup, before any capture.
 func (n *NRN) SetDisputeWindow(window time.Duration) error {
+	for _, class := range []string{ledger.SpendClassConnection, ledger.SpendClassStemRental} {
+		if err := n.SetDisputeWindowForClass(class, window); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetDisputeWindowForClass sets the dispute window for one hold class (T-235 K2;
+// SUP 09:00: 1 h for routing = connection, 24 h for skills and rentals =
+// stem_rental). The values are configuration: nothing here has a default. It
+// refuses a non-positive or sub-second window and an unknown class.
+func (n *NRN) SetDisputeWindowForClass(class string, window time.Duration) error {
+	if class != ledger.SpendClassConnection && class != ledger.SpendClassStemRental {
+		return fmt.Errorf("%w (class %q)", ErrSpendClassInvalid, class)
+	}
 	if window <= 0 || window%time.Second != 0 {
 		return fmt.Errorf("%w (got %s)", ErrDisputeWindowInvalid, window)
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.spendDisputeWindowSecs = uint64(window / time.Second)
+	if n.spendDisputeWindows == nil {
+		n.spendDisputeWindows = map[string]uint64{}
+	}
+	n.spendDisputeWindows[class] = uint64(window / time.Second)
 	return nil
 }
 
@@ -80,7 +99,12 @@ func (n *NRN) reserveLocked(sh *spendHold, callID, receiptID string, cost *big.I
 		// A reservation is disputed by its receipt id, so it must have one.
 		return fmt.Errorf("spend capture: %w", ErrSpendReceiptRequired)
 	}
-	matures := uint64(now.Unix()) + n.spendDisputeWindowSecs
+	windowSecs := n.spendDisputeWindows[sh.Class]
+	if windowSecs == 0 {
+		// No window for this class: refuse rather than pick a default.
+		return fmt.Errorf("spend capture: %w (no dispute window for class %q)", ErrDisputeWindowInvalid, sh.Class)
+	}
+	matures := uint64(now.Unix()) + windowSecs
 	if err := n.record(ledger.KindSpendReserve, ledger.SpendReserve{
 		HoldID: sh.HoldID, CallID: callID, ReceiptID: receiptID,
 		Cost: cost.String(), MaturesAtUnix: matures,

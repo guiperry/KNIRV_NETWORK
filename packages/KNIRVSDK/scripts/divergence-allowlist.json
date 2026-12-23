@@ -3,34 +3,6 @@
   "description": "Deliberate exceptions to the core-is-the-only-implementation rule. Each entry must name the file, the rule, and (optionally) the enclosing function, and must give a reason and a tracking note. check-sdk-divergence.mjs fails when an entry matches nothing, so fixed items must be removed here.",
   "entries": [
     {
-      "file": "go-package/dveevidence/sign.go",
-      "function": "NewSigner",
-      "rule": "R-NATIVE-CRYPTO",
-      "reason": "Ed25519 keygen for evidence-bundle signing. Verification and key parsing now run in the core (evidence.ed25519_verify, evidence.ed25519_public_key); keygen and signing are still Go-side because the core has no signing op and the claim bytes must match Go json.Marshal.",
-      "tracking": "owner decision: add ed25519 keygen and sign ops to core/src/evidence.rs (verify already moved)"
-    },
-    {
-      "file": "go-package/dveevidence/sign.go",
-      "function": "SignerFromSeed",
-      "rule": "R-NATIVE-CRYPTO",
-      "reason": "Ed25519 key derivation from a seed (same gap as NewSigner).",
-      "tracking": "owner decision: same item as NewSigner (signing side; verification already in core)"
-    },
-    {
-      "file": "go-package/dveevidence/sign.go",
-      "function": "Signer.PublicKeyID",
-      "rule": "R-NATIVE-CRYPTO",
-      "reason": "Key identifier is SHA-256 of the Ed25519 public key; belongs with the signing move.",
-      "tracking": "owner decision: same item as NewSigner (signing side; verification already in core)"
-    },
-    {
-      "file": "go-package/dveevidence/sign.go",
-      "function": "Signer.Sign",
-      "rule": "R-NATIVE-CRYPTO",
-      "reason": "Ed25519 signing of the evidence claim (same gap as NewSigner).",
-      "tracking": "owner decision: same item as NewSigner (signing side; verification already in core)"
-    },
-    {
       "file": "go-package/dveevidence/hashcrypto.go",
       "function": "sha256Hex",
       "rule": "R-NATIVE-CRYPTO",

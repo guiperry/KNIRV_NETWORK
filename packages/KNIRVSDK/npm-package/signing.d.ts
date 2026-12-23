@@ -283,7 +283,7 @@ export declare const MAX_RESOURCE_TICKET_LIFETIME_SECONDS = 300;
 export declare const RESOURCE_TICKET_CLOCK_SKEW_SECONDS = 30;
 /** Stable refusal codes shared with the Go errors (ErrTicket*) and the Rust
  * `ResourceTicketFailure`. Wire contract for the shared vectors; do not rename. */
-export type ResourceTicketCode = 'ticket_schema' | 'ticket_unsigned' | 'ticket_wrong_signer' | 'ticket_bad_signature' | 'ticket_no_expiry' | 'ticket_lifetime' | 'ticket_expired' | 'ticket_future' | 'ticket_epoch' | 'ticket_no_trust_root' | 'ticket_id';
+export type ResourceTicketCode = 'ticket_schema' | 'ticket_unsigned' | 'ticket_wrong_signer' | 'ticket_bad_signature' | 'ticket_no_expiry' | 'ticket_lifetime' | 'ticket_expired' | 'ticket_future' | 'ticket_epoch' | 'ticket_no_trust_root' | 'ticket_id' | 'ticket_max_spend';
 /** A resource ticket was refused; `code` says which check failed. */
 export declare class ResourceTicketError extends Error {
     readonly code: ResourceTicketCode;
@@ -345,6 +345,54 @@ export declare function verifyResourceTicket(record: ResourceTicketRecord, trust
 /** verifyResourceTicket as a verdict: a refusal is returned with its stable code
  * instead of thrown. Malformed input and an uninitialised core still throw. */
 export declare function verifyResourceTicketDetail(record: ResourceTicketRecord, trustedRoots: Uint8Array[], chainId: string, minEpoch: Uint64, now: Date): Promise<{
+    valid: true;
+} | {
+    valid: false;
+    code: ResourceTicketCode;
+    message: string;
+}>;
+export declare const RESOURCE_TICKET_SCHEMA_V2 = "knirv.resource_ticket.v2";
+/** Longest accepted decimal form of v2 `max_spend_nrn`. */
+export declare const RESOURCE_TICKET_MAX_SPEND_DIGITS = 20;
+/**
+ * The v2 signed payload, in its transported JSON shape. Same fields as
+ * `ResourceTicket`, except `max_spend_nrn` is a decimal string, not an integer.
+ */
+export interface ResourceTicketV2 {
+    schema: string;
+    ticket_id: string;
+    resource: string;
+    action: string;
+    cortex_id?: string;
+    grant_id?: string;
+    connection_id?: string;
+    holder_pubkey: string;
+    audience: string;
+    max_spend_nrn: string;
+    max_uses: Uint64;
+    root_epoch: Uint64;
+    issued_at: Uint64;
+    expires_at: Uint64;
+}
+/** The transported v2 form: the ticket and the root's signed envelope. */
+export interface ResourceTicketRecordV2 {
+    ticket: ResourceTicketV2;
+    signed: SignedMessageEnvelope;
+}
+/** True when `value` is 1 to 20 ASCII digits with no leading zero (zero is refused). */
+export declare function validMaxSpendNrn(value: string): boolean;
+/** The bytes the root signs for a v2 `ticket` (Go: json.Marshal of ResourceTicketV2). */
+export declare function canonicalResourceTicketV2(ticket: ResourceTicketV2): Uint8Array;
+/**
+ * Verifies a v2 record against the trusted root keys and throws a ResourceTicketError
+ * naming the failed check. Fail closed, in this order: non-empty trust set, schema,
+ * ticket id, signature present, signer in the trust set, max_spend_nrn format, expiry
+ * present, lifetime cap, root epoch at or above `minEpoch`, not expired, not issued in
+ * the future, and the envelope signature over the canonical bytes of this ticket.
+ */
+export declare function verifyResourceTicketV2(record: ResourceTicketRecordV2, trustedRoots: Uint8Array[], chainId: string, minEpoch: Uint64, now: Date): Promise<void>;
+/** verifyResourceTicketV2 as a verdict: a refusal comes back with its stable code. */
+export declare function verifyResourceTicketV2Detail(record: ResourceTicketRecordV2, trustedRoots: Uint8Array[], chainId: string, minEpoch: Uint64, now: Date): Promise<{
     valid: true;
 } | {
     valid: false;

@@ -1,9 +1,0 @@
-node_modules
-dist
-coverage
-test-results
-src/core/agent-core-compiler/build
-src/wasm-pkg
-*.wasm
-*.d.ts
-package-lock.json

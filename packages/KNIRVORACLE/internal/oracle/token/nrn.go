@@ -37,16 +37,26 @@ type NRN struct {
 	// spendHolds tracks per-Connection NRN spend holds (M4). Like bondHolds it is
 	// the in-memory read model reconstructed from the ledger on replay.
 	spendHolds map[string]*spendHold
-	// spendDisputeWindowSecs switches spend captures to the two-phase path
-	// (T-235 K2) when it is non-zero: a capture then reserves and pays nothing
-	// until it matures. It is set only by SetDisputeWindow, which refuses 0, so a
-	// token that was never configured keeps the one-phase capture.
-	spendDisputeWindowSecs uint64
+	// spendDisputeWindows switches spend captures to the two-phase path (T-235
+	// K2) when it is non-empty: a capture then reserves and pays nothing until it
+	// matures. The window is per hold class (routing = connection, skills and
+	// rentals = stem_rental; SUP 09:00). It is set only by SetDisputeWindow and
+	// SetDisputeWindowForClass, which refuse 0, so a token that was never
+	// configured keeps the one-phase capture. A class with no window refuses the
+	// capture (fail closed); there is no default.
+	spendDisputeWindows map[string]uint64
 
 	// spendTickets is the issued spend-ticket index (T-235 K1a), keyed by ticket
 	// id and rebuilt from the ledger on replay (HydrateSpendTickets). See
 	// spend_ticket_index.go.
 	spendTickets map[string]*spendTicket
+
+	// resourceSeqs is the highest directory record seq accepted per resource
+	// (T-235 K1 anti-rollback), rebuilt from the ledger (HydrateResourceSeqs).
+	// receiptPolicy is the signed-receipt policy (SetSpendReceiptPolicy). See
+	// spendreceipt_signed.go.
+	resourceSeqs  map[string]resourceSeq
+	receiptPolicy receiptPolicy
 
 	// starterAmount is the developer starter allowance (P-14) in base units. It
 	// comes from configuration (SetStarterAllowance); while it is nil no grant is

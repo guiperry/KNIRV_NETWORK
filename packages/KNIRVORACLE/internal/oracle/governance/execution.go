@@ -296,6 +296,9 @@ func (gs *GovernanceSystem) executeCrossChainConfigProposal(proposal *Proposal) 
 			return fmt.Errorf("invalid max_transfer format")
 		}
 
+		if maxTransfer.Sign() <= 0 {
+			return fmt.Errorf("max_transfer must be positive")
+		}
 		if minTransfer.Cmp(maxTransfer) > 0 {
 			return fmt.Errorf("min_transfer cannot exceed max_transfer")
 		}

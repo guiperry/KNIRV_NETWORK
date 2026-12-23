@@ -275,6 +275,13 @@ func LoadConfigFromEnv() (*OracleConfig, error) {
 		}
 		config.ProposalDepositNRN = whole
 	}
+	if v := os.Getenv("ORACLE_MAX_TRANSFER_NRN"); v != "" {
+		whole, err := strconv.ParseUint(v, 10, 64)
+		if err != nil || whole == 0 {
+			return nil, fmt.Errorf("invalid ORACLE_MAX_TRANSFER_NRN: want a positive whole number of NRN")
+		}
+		config.MaxTransferNRN = whole
+	}
 	if v := os.Getenv("ORACLE_PAYMENT_USD_PER_TOKEN"); v != "" {
 		f, err := strconv.ParseFloat(v, 64)
 		if err != nil {

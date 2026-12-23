@@ -50,6 +50,9 @@ type spendTicket struct {
 	ExpiresAtUnix   uint64
 	State           string
 	SignatureSHA256 string
+	// Captured is the total captured against this ticket by signed receipts
+	// (T-235 K1); nil means zero.
+	Captured *big.Int
 }
 
 // SpendTicketView is a read-only copy of an issued-ticket index row.
@@ -143,10 +146,19 @@ func (n *NRN) HydrateSpendTickets(tickets map[string]ledger.SpendTicketState) er
 		default:
 			return fmt.Errorf("hydrate spend ticket %q: unknown state %q", id, st.State)
 		}
+		captured := new(big.Int)
+		if st.CapturedBaseUnits != "" {
+			c, ok := new(big.Int).SetString(st.CapturedBaseUnits, 10)
+			if !ok || c.Sign() < 0 || c.Cmp(maxSpend) > 0 {
+				return fmt.Errorf("hydrate spend ticket %q captured total: not within [0, max spend]", id)
+			}
+			captured = c
+		}
 		restored[id] = &spendTicket{
 			TicketID: st.TicketID, HoldID: st.HoldID, ConnectionID: st.ConnectionID,
 			Resource: st.Resource, Action: st.Action, MaxSpend: maxSpend,
 			ExpiresAtUnix: st.ExpiresAtUnix, State: st.State, SignatureSHA256: st.SignatureSHA256,
+			Captured: captured,
 		}
 	}
 	n.mu.Lock()

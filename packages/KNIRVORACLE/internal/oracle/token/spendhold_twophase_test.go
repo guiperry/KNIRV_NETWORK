@@ -152,8 +152,8 @@ func TestDisputeWindowZeroRefusedAtStartup(t *testing.T) {
 			t.Fatalf("SetDisputeWindow(%s) = %v, want ErrDisputeWindowInvalid", w, err)
 		}
 	}
-	if env.nrn.spendDisputeWindowSecs != 0 {
-		t.Fatalf("a refused window was stored: %d", env.nrn.spendDisputeWindowSecs)
+	if len(env.nrn.spendDisputeWindows) != 0 {
+		t.Fatalf("a refused window was stored: %v", env.nrn.spendDisputeWindows)
 	}
 }
 

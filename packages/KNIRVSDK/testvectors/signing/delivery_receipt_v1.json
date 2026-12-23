@@ -1,0 +1,985 @@
+{
+  "schema_version": "knirv.testvector.delivery_receipt.v1",
+  "description": "Delivery receipt (T-235 K0) parity vectors. Go (go-package/signing/receipt.go), Rust (core/src/signing.rs) and TypeScript (npm-package/src/signing.ts) each verify every case against expected_provider_base64 and must report the same result code. 'record' is the transported JSON form (DeliveryReceiptRecord). 'canonical_base64', where present, is the exact byte string the provider signs for that receipt.",
+  "domain": "knirv.chain",
+  "purpose": "delivery-receipt",
+  "receipt_schema": "knirv.delivery_receipt.v1",
+  "max_age_seconds": 86400,
+  "clock_skew_seconds": 30,
+  "max_amount_digits": 78,
+  "provider_private_key_hex": "2222222222222222222222222222222222222222222222222222222222222222",
+  "provider_private_key_note": "TEST KEY ONLY (go-package/signing/ticket_test.go rtKey(0x22)). Never a live key.",
+  "provider_public_key_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+  "other_public_key_base64": "AjxyrdtP3wmvlPDJTX/pKjhqfnDPih2FkWOGuyU1x7Gx",
+  "codes": [
+    "ok",
+    "receipt_schema",
+    "receipt_no_provider",
+    "receipt_unsigned",
+    "receipt_id",
+    "receipt_fields",
+    "receipt_amount",
+    "receipt_wrong_provider",
+    "receipt_future",
+    "receipt_expired",
+    "receipt_bad_signature"
+  ],
+  "cases": [
+    {
+      "name": "valid",
+      "note": "Signed by the provider key; every field set.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000010,
+      "expect": "ok",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      },
+      "canonical_base64": "eyJzY2hlbWEiOiJrbmlydi5kZWxpdmVyeV9yZWNlaXB0LnYxIiwicmVjZWlwdF9pZCI6InJjcHQtMDAwMSIsInRpY2tldF9pZCI6InRrdC0wMDAxIiwiY29ubmVjdGlvbl9pZCI6ImNvbm4tMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNhbGxfaWQiOiJjYWxsLTEiLCJhbW91bnRfYmFzZV91bml0cyI6IjE1MDAiLCJkZWxpdmVyZWRfYXQiOjE4MDAwMDAwMDAsInByb3ZpZGVyIjoiMDI0NjZkN2ZjYWU1NjNlNWNiMDlhMGQxODcwYmI1ODAzNDQ4MDQ2MTc4NzlhMTQ5NDljZjIyMjg1ZjFiYWUzZjI3In0="
+    },
+    {
+      "name": "valid_escaping",
+      "note": "Go string escaping in the canonical bytes (HTML-safe set, control characters, U+2028/9).",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000010,
+      "expect": "ok",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "a\u003cb\u003e\u0026c\u2028\u2029\b\f\n\r\t\u0001\"\\é",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZC3wJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJhXHUwMDNjYlx1MDAzZVx1MDAyNmNcdTIwMjhcdTIwMjlcYlxmXG5cclx0XHUwMDAxf1wiXFzDqSIsImFjdGlvbiI6Imludm9rZSIsImNhbGxfaWQiOiJjYWxsLTEiLCJhbW91bnRfYmFzZV91bml0cyI6IjE1MDAiLCJkZWxpdmVyZWRfYXQiOjE4MDAwMDAwMDAsInByb3ZpZGVyIjoiMDI0NjZkN2ZjYWU1NjNlNWNiMDlhMGQxODcwYmI1ODAzNDQ4MDQ2MTc4NzlhMTQ5NDljZjIyMjg1ZjFiYWUzZjI3In0=",
+          "signature": "Ub69AgsWQ/GORp5CvFt8nd42gqAClLEPHGRcVthks8Iw2YukM3EKXjgeOoXyZILlh3zztwA58RJaVPCpTBF96Q==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      },
+      "canonical_base64": "eyJzY2hlbWEiOiJrbmlydi5kZWxpdmVyeV9yZWNlaXB0LnYxIiwicmVjZWlwdF9pZCI6InJjcHQtMDAwMSIsInRpY2tldF9pZCI6InRrdC0wMDAxIiwiY29ubmVjdGlvbl9pZCI6ImNvbm4tMSIsInJlc291cmNlIjoiYVx1MDAzY2JcdTAwM2VcdTAwMjZjXHUyMDI4XHUyMDI5XGJcZlxuXHJcdFx1MDAwMX9cIlxcw6kiLCJhY3Rpb24iOiJpbnZva2UiLCJjYWxsX2lkIjoiY2FsbC0xIiwiYW1vdW50X2Jhc2VfdW5pdHMiOiIxNTAwIiwiZGVsaXZlcmVkX2F0IjoxODAwMDAwMDAwLCJwcm92aWRlciI6IjAyNDY2ZDdmY2FlNTYzZTVjYjA5YTBkMTg3MGJiNTgwMzQ0ODA0NjE3ODc5YTE0OTQ5Y2YyMjI4NWYxYmFlM2YyNyJ9"
+    },
+    {
+      "name": "valid_amount_78_digits",
+      "note": "The widest amount: 78 digits, above uint64.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "ok",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "999999999999999999999999999999999999999999999999999999999999999999999999999999",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCigN7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiOTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5IiwiZGVsaXZlcmVkX2F0IjoxODAwMDAwMDAwLCJwcm92aWRlciI6IjAyNDY2ZDdmY2FlNTYzZTVjYjA5YTBkMTg3MGJiNTgwMzQ0ODA0NjE3ODc5YTE0OTQ5Y2YyMjI4NWYxYmFlM2YyNyJ9",
+          "signature": "vfLgd89aXUxZRyiItQOP/gdgI6fwxTbvcKxQcz0gpLpS0tRqM2xcuiQV+F2PcsC5nH0Chm+gNuTRITISuNhQcA==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      },
+      "canonical_base64": "eyJzY2hlbWEiOiJrbmlydi5kZWxpdmVyeV9yZWNlaXB0LnYxIiwicmVjZWlwdF9pZCI6InJjcHQtMDAwMSIsInRpY2tldF9pZCI6InRrdC0wMDAxIiwiY29ubmVjdGlvbl9pZCI6ImNvbm4tMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNhbGxfaWQiOiJjYWxsLTEiLCJhbW91bnRfYmFzZV91bml0cyI6Ijk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OSIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ=="
+    },
+    {
+      "name": "valid_amount_zero",
+      "note": "A zero amount is canonical.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "ok",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "0",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCvQJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "gBf6KmHZfCGIXYL83iv7xeFQCRxvXf4lBZEjK7gbUUkdRix0e5rXtg0ScH8iQbPBaDN9relrqxSdj57d78rOFw==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      },
+      "canonical_base64": "eyJzY2hlbWEiOiJrbmlydi5kZWxpdmVyeV9yZWNlaXB0LnYxIiwicmVjZWlwdF9pZCI6InJjcHQtMDAwMSIsInRpY2tldF9pZCI6InRrdC0wMDAxIiwiY29ubmVjdGlvbl9pZCI6ImNvbm4tMSIsInJlc291cmNlIjoia25pcnY6Ly9jb3J0ZXgvYzEvc3RlbS9zMSIsImFjdGlvbiI6Imludm9rZSIsImNhbGxfaWQiOiJjYWxsLTEiLCJhbW91bnRfYmFzZV91bml0cyI6IjAiLCJkZWxpdmVyZWRfYXQiOjE4MDAwMDAwMDAsInByb3ZpZGVyIjoiMDI0NjZkN2ZjYWU1NjNlNWNiMDlhMGQxODcwYmI1ODAzNDQ4MDQ2MTc4NzlhMTQ5NDljZjIyMjg1ZjFiYWUzZjI3In0="
+    },
+    {
+      "name": "valid_last_second",
+      "note": "One second before the maximum age.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800086399,
+      "expect": "ok",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "valid_within_skew",
+      "note": "Delivery time exactly one skew ahead of now.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1799999970,
+      "expect": "ok",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "expired",
+      "note": "At the maximum age the receipt is expired.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800086400,
+      "expect": "receipt_expired",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "future_delivery",
+      "note": "Delivery time one second beyond the skew.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1799999969,
+      "expect": "receipt_future",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "wrong_expected_provider",
+      "note": "The receipt is validly signed by a key the caller does not trust for this resource.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AjxyrdtP3wmvlPDJTX/pKjhqfnDPih2FkWOGuyU1x7Gx",
+      "now_unix": 1800000001,
+      "expect": "receipt_wrong_provider",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "no_expected_provider",
+      "note": "The caller supplied no provider key: fail closed.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "",
+      "now_unix": 1800000001,
+      "expect": "receipt_no_provider",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "provider_field_not_signer",
+      "note": "The receipt names another key as provider; the signer is the expected key.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_wrong_provider",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "023c72addb4fdf09af94f0c94d7fe92a386a7e70cf8a1d85916386bb2535c7b1b1"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "tampered_amount",
+      "note": "Amount edited after signing.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_bad_signature",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "9999",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "rebound_ticket",
+      "note": "Ticket id edited after signing.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_bad_signature",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0002",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "rebound_connection",
+      "note": "Connection id edited after signing.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_bad_signature",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-2",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "rebound_call",
+      "note": "Call id edited after signing.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_bad_signature",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-2",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "wrong_chain",
+      "note": "Verified against another chain id.",
+      "chain_id": "other-chain",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_bad_signature",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "high_s_signature",
+      "note": "The n-s twin of the valid signature.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_bad_signature",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGX41jIbyexP7AaxCl55eHxD2NYledd9eIoJuzXVX6R8yw==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "unsigned",
+      "note": "No signature.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_unsigned",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": null,
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "unknown_schema",
+      "note": "Unknown receipt schema.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_schema",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v0",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "empty_receipt_id",
+      "note": "Empty receipt id.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_id",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "receipt_id_with_space",
+      "note": "Receipt id with a space.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_id",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt 1",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "receipt_id_129_bytes",
+      "note": "Receipt id one byte over the cap.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_id",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "missing_call_id",
+      "note": "Empty call id.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_fields",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "missing_ticket_id",
+      "note": "Empty ticket id.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_fields",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "zero_delivery_time",
+      "note": "delivered_at is zero.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_fields",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1500",
+          "delivered_at": 0,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "amount_leading_zero",
+      "note": "Leading zero.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_amount",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "01",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "amount_negative",
+      "note": "Negative sign.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_amount",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "-1",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "amount_plus_sign",
+      "note": "Plus sign.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_amount",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "+1",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "amount_decimal_point",
+      "note": "Decimal point.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_amount",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1.5",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "amount_exponent",
+      "note": "Exponent form.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_amount",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1e3",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "amount_empty",
+      "note": "Empty string.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_amount",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "amount_space",
+      "note": "Trailing space.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_amount",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "1 ",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "amount_fullwidth_digits",
+      "note": "Non-ASCII digits.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_amount",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "０１",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    },
+    {
+      "name": "amount_79_digits",
+      "note": "One digit over the cap.",
+      "chain_id": "knirv-test-1",
+      "expected_provider_base64": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+      "now_unix": 1800000001,
+      "expect": "receipt_amount",
+      "record": {
+        "receipt": {
+          "schema": "knirv.delivery_receipt.v1",
+          "receipt_id": "rcpt-0001",
+          "ticket_id": "tkt-0001",
+          "connection_id": "conn-1",
+          "resource": "knirv://cortex/c1/stem/s1",
+          "action": "invoke",
+          "call_id": "call-1",
+          "amount_base_units": "9999999999999999999999999999999999999999999999999999999999999999999999999999999",
+          "delivered_at": 1800000000,
+          "provider": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27"
+        },
+        "signed": {
+          "envelope": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5jaGFpbhoQZGVsaXZlcnktcmVjZWlwdCIMa25pcnYtdGVzdC0xKglyY3B0LTAwMDEwgKSn2gY4gMes2gZCwAJ7InNjaGVtYSI6ImtuaXJ2LmRlbGl2ZXJ5X3JlY2VpcHQudjEiLCJyZWNlaXB0X2lkIjoicmNwdC0wMDAxIiwidGlja2V0X2lkIjoidGt0LTAwMDEiLCJjb25uZWN0aW9uX2lkIjoiY29ubi0xIiwicmVzb3VyY2UiOiJrbmlydjovL2NvcnRleC9jMS9zdGVtL3MxIiwiYWN0aW9uIjoiaW52b2tlIiwiY2FsbF9pZCI6ImNhbGwtMSIsImFtb3VudF9iYXNlX3VuaXRzIjoiMTUwMCIsImRlbGl2ZXJlZF9hdCI6MTgwMDAwMDAwMCwicHJvdmlkZXIiOiIwMjQ2NmQ3ZmNhZTU2M2U1Y2IwOWEwZDE4NzBiYjU4MDM0NDgwNDYxNzg3OWExNDk0OWNmMjIyODVmMWJhZTNmMjcifQ==",
+          "signature": "oaHl0LgBlB3Tz0jtQnhjChVAQtoskpvbjnrvYBPkoGUHKc3kNhOwE/lO9aGGh4O64di3bNfLJ7G2Fyi3cJHEdg==",
+          "public_key": "AkZtf8rlY+XLCaDRhwu1gDRIBGF4eaFJSc8iKF8brj8n",
+          "address": "knirv12vfxp232rx0z9rzn0hay9jptagk8c86d5f6l06"
+        }
+      }
+    }
+  ]
+}

@@ -241,6 +241,13 @@ func Apply(s *State, r Record) error {
 		if !ok {
 			return fmt.Errorf("spend_capture: unknown hold %q", c.HoldID)
 		}
+		// A capture against a signed delivery receipt (T-235 K1) is checked
+		// against its ticket and the resource's record seq before anything moves.
+		if c.TicketID != "" {
+			if err := applySignedCaptureBinding(s, c); err != nil {
+				return err
+			}
+		}
 		// Move the captured split out of the escrow (mirrors the live path).
 		if c.Burn != "" && c.Burn != "0" {
 			if err := subFromBalance(s, c.EscrowAddr, c.Burn); err != nil {
@@ -591,4 +598,49 @@ func ensureOptionalMaps(s *State) {
 	if s.SpendTickets == nil {
 		s.SpendTickets = map[string]SpendTicketState{}
 	}
+	if s.ResourceSeqs == nil {
+		s.ResourceSeqs = map[string]ResourceSeqState{}
+	}
+}
+
+// applySignedCaptureBinding mirrors the live signed-receipt capture checks
+// (token/spendreceipt_signed.go) on replay: the ticket must be issued for this
+// hold, the captured total must stay within its max spend, and the resource's
+// record seq may not roll back. On success it raises the ticket's captured
+// total and the resource's seq.
+func applySignedCaptureBinding(s *State, c SpendCapture) error {
+	t, ok := s.SpendTickets[c.TicketID]
+	if !ok || t.State != SpendTicketStateIssued {
+		return fmt.Errorf("spend_capture: ticket %q is not issued", c.TicketID)
+	}
+	if t.HoldID != c.HoldID {
+		return fmt.Errorf("spend_capture: ticket %q belongs to hold %q, not %q", c.TicketID, t.HoldID, c.HoldID)
+	}
+	if c.ResourceID == "" || c.ResourceID != t.Resource || c.RecordSHA256 == "" {
+		return fmt.Errorf("spend_capture: ticket %q: directory record binding is incomplete", c.TicketID)
+	}
+	captured := addDecimal(t.CapturedBaseUnits, c.Cost)
+	if cmpDecimal(captured, t.MaxSpendBaseUnits) > 0 {
+		return fmt.Errorf("spend_capture: ticket %q: captured %s above max spend %s", c.TicketID, captured, t.MaxSpendBaseUnits)
+	}
+	if prev, ok := s.ResourceSeqs[c.ResourceID]; ok {
+		if c.ResourceSeq < prev.Seq || (c.ResourceSeq == prev.Seq && c.RecordSHA256 != prev.RecordSHA256) {
+			return fmt.Errorf("spend_capture: resource %q record seq %d rolls back seq %d", c.ResourceID, c.ResourceSeq, prev.Seq)
+		}
+	}
+	t.CapturedBaseUnits = captured
+	s.SpendTickets[c.TicketID] = t
+	s.ResourceSeqs[c.ResourceID] = ResourceSeqState{Seq: c.ResourceSeq, RecordSHA256: c.RecordSHA256}
+	return nil
+}
+
+// cmpDecimal compares two base-10 integer strings (empty means zero). An
+// unparsable value compares as above the other, so a corrupt record fails closed.
+func cmpDecimal(a, b string) int {
+	x, okA := new(big.Int).SetString(zeroIfEmpty(a), 10)
+	y, okB := new(big.Int).SetString(zeroIfEmpty(b), 10)
+	if !okA || !okB {
+		return 1
+	}
+	return x.Cmp(y)
 }

@@ -56,6 +56,10 @@ func ValidateReceiptID(id string) error {
 // The no-overspend gate, the §7 split and the durable record are the ones Capture
 // uses; the receipt id rides in the same capture record.
 func (n *NRN) CaptureWithReceipt(holdID, callID, receiptID string, cost *big.Int, now time.Time) error {
+	// RequireSigned closes the bare receipt-id path (T-235 K1) before anything is read.
+	if n.signedReceiptsRequired() {
+		return ErrSpendReceiptsSignedRequired
+	}
 	if err := ValidateReceiptID(receiptID); err != nil {
 		return err
 	}

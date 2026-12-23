@@ -185,6 +185,30 @@ func (gs *GovernanceSystem) Hydrate(raw json.RawMessage) error {
 		} else {
 			gs.migrateLegacyParam("proposal deposit", &gs.params.ProposalDeposit, legacyProposalDeposit(), gs.depositConfigured)
 		}
+		// Q506 diff 3: the maximum transfer amount had the same 6-decimal slip. Same
+		// rule: ONLY the exact legacy 1e12 is replaced by the configured value
+		// (once, old and new logged); any other persisted value is a governance
+		// decision and is kept, with a warning when it differs from the configured
+		// default. A persisted maximum that is absent, zero or negative is INVALID
+		// (no transfer could ever pass), not a governance decision: replace it with
+		// the configured maximum (built-in default when none is configured), log one
+		// error with old and new, keep starting. MinTransferAmount is not touched.
+		if gs.params.MaxTransferAmount == nil || gs.params.MaxTransferAmount.Sign() <= 0 {
+			replacement := gs.maxTransferConfigured
+			if replacement == nil {
+				replacement = MinValidatorStakeBaseUnits(DefaultMaxTransferNRN, DefaultNRNDecimals)
+			}
+			old := "<nil>"
+			if gs.params.MaxTransferAmount != nil {
+				old = gs.params.MaxTransferAmount.String()
+			}
+			gs.logger.Error("persisted max transfer amount is not positive; replacing it with the configured maximum",
+				zap.String("old", old),
+				zap.String("new", replacement.String()))
+			gs.params.MaxTransferAmount = new(big.Int).Set(replacement)
+		} else {
+			gs.migrateLegacyParam("max transfer amount", &gs.params.MaxTransferAmount, legacyMaxTransfer(), gs.maxTransferConfigured)
+		}
 	}
 	gs.lastFingerprint = ""
 	return nil

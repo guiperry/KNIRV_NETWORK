@@ -57,6 +57,9 @@ type State struct {
 	RevokedAttesters map[string]BootnodeRevocation `json:"revoked_bootnode_attesters,omitempty"`
 	// SpendTickets is the issued spend-ticket index (T-235 K1a), keyed by ticket id.
 	SpendTickets map[string]SpendTicketState `json:"spend_tickets,omitempty"`
+	// ResourceSeqs is the directory record anti-rollback store (T-235 K1), keyed
+	// by resource id. Omitempty, so the state root is unchanged while empty.
+	ResourceSeqs map[string]ResourceSeqState `json:"resource_seqs,omitempty"`
 }
 
 // SpendTicketState is the durable index row of one spend ticket the root issued
@@ -71,6 +74,17 @@ type SpendTicketState struct {
 	ExpiresAtUnix     uint64 `json:"expires_at_unix"`
 	State             string `json:"state"`
 	SignatureSHA256   string `json:"signature_sha256,omitempty"`
+	// CapturedBaseUnits is the total captured against this ticket by signed
+	// delivery receipts (T-235 K1), a base-10 integer; empty means zero.
+	CapturedBaseUnits string `json:"captured_base_units,omitempty"`
+}
+
+// ResourceSeqState is the highest directory record seq the Oracle has accepted
+// for one resource (T-235 K1, design v2-R2 anti-rollback), with the digest of
+// that record. A lower seq, or the same seq with another record, is refused.
+type ResourceSeqState struct {
+	Seq          uint64 `json:"seq"`
+	RecordSHA256 string `json:"record_sha256"`
 }
 
 // StarterState is the durable mark that a developer was seeded with a starter
@@ -129,6 +143,7 @@ func NewState() *State {
 
 		RevokedAttesters: map[string]BootnodeRevocation{},
 		SpendTickets:     map[string]SpendTicketState{},
+		ResourceSeqs:     map[string]ResourceSeqState{},
 	}
 }
 
@@ -211,6 +226,10 @@ func (s *State) Clone() *State {
 	out.SpendTickets = make(map[string]SpendTicketState, len(s.SpendTickets))
 	for k, v := range s.SpendTickets {
 		out.SpendTickets[k] = v
+	}
+	out.ResourceSeqs = make(map[string]ResourceSeqState, len(s.ResourceSeqs))
+	for k, v := range s.ResourceSeqs {
+		out.ResourceSeqs[k] = v
 	}
 	return out
 }

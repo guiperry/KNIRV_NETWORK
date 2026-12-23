@@ -92,3 +92,28 @@ func (gs *GovernanceSystem) migrateLegacyParam(name string, cur **big.Int, legac
 			zap.String("configured", configured.String()))
 	}
 }
+
+// DefaultMaxTransferNRN is the built-in maximum transfer amount in WHOLE NRN
+// (Q506 diff 3). The base-unit value is this times 10^Decimals(), math/big.
+const DefaultMaxTransferNRN uint64 = 1000000
+
+// legacyMaxTransfer is the old default, 1e12 base units: written as "1M NRN"
+// for a 6-decimal token, it is 10^-6 NRN at 18 decimals.
+func legacyMaxTransfer() *big.Int { return big.NewInt(1000000000000) }
+
+// SetMaxTransferNRN sets the maximum transfer amount to whole NRN at the
+// token's decimals and remembers it as the configured default. MinTransferAmount
+// and existing transfers are NOT touched. Call before Hydrate.
+func (gs *GovernanceSystem) SetMaxTransferNRN(whole uint64, decimals uint8) error {
+	if whole == 0 {
+		return fmt.Errorf("maximum transfer amount must be a positive whole number of NRN")
+	}
+	max := MinValidatorStakeBaseUnits(whole, decimals)
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	params := *gs.params
+	params.MaxTransferAmount = new(big.Int).Set(max)
+	gs.params = &params
+	gs.maxTransferConfigured = new(big.Int).Set(max)
+	return nil
+}

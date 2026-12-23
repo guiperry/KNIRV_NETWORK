@@ -49,6 +49,9 @@ export const PURPOSE_CHAIN_REGISTRATION = 'chain-registration';
 // Resource ticket purpose under CHAIN_DOMAIN (M3). Same spelling as the Go and Rust
 // constants. Not in the reserved-purpose table: the label still needs owner confirmation.
 export const PURPOSE_RESOURCE_TICKET = 'resource-ticket';
+// Delivery receipt purpose under CHAIN_DOMAIN (T-235 K0). Same spelling as the Go and Rust
+// constants; the label still needs owner confirmation.
+export const PURPOSE_DELIVERY_RECEIPT = 'delivery-receipt';
 export const ORACLE_DOMAIN = 'knirv.oracle';
 export const PURPOSE_ORACLE_MINT = 'oracle-mint';
 export const PURPOSE_ORACLE_TRANSFER = 'oracle-transfer';
@@ -567,6 +570,202 @@ export async function verifyResourceTicketV2Detail(
     return { valid: true };
   } catch (error) {
     if (error instanceof ResourceTicketError) return { valid: false, code: error.code, message: error.message };
+    throw error;
+  }
+}
+
+// ---- Delivery receipts (T-235 K0) ----
+//
+// Mirrors go-package/signing/receipt.go and core/src/signing.rs: the same canonical
+// payload bytes, the same checks in the same order, the same code for each refusal.
+// testvectors/signing/delivery_receipt_v1.json is verified by all three.
+
+export const DELIVERY_RECEIPT_SCHEMA = 'knirv.delivery_receipt.v1';
+/** How long after `delivered_at` the receipt envelope stays valid, in seconds. */
+export const MAX_DELIVERY_RECEIPT_AGE_SECONDS = 24 * 60 * 60;
+/** Cap on the `amount_base_units` decimal string. */
+export const MAX_RECEIPT_AMOUNT_DIGITS = 78;
+/** How far ahead of the verifier's clock a delivery time may be, in seconds. */
+export const DELIVERY_RECEIPT_CLOCK_SKEW_SECONDS = 30;
+
+/** Stable refusal codes shared with the Go errors (ErrReceipt*) and the Rust
+ * `DeliveryReceiptFailure`. Wire contract for the shared vectors; do not rename. */
+export type DeliveryReceiptCode =
+  | 'receipt_schema' | 'receipt_no_provider' | 'receipt_unsigned' | 'receipt_id' | 'receipt_fields'
+  | 'receipt_amount' | 'receipt_wrong_provider' | 'receipt_future' | 'receipt_expired' | 'receipt_bad_signature';
+
+const DELIVERY_RECEIPT_MESSAGES: Record<DeliveryReceiptCode, string> = {
+  receipt_schema: 'signing: unknown delivery receipt schema',
+  receipt_no_provider: 'signing: no expected provider key supplied (fail closed)',
+  receipt_unsigned: 'signing: delivery receipt has no signature',
+  receipt_id: 'signing: delivery receipt has no valid receipt id',
+  receipt_fields: 'signing: delivery receipt is missing a required field',
+  receipt_amount: 'signing: delivery receipt amount is not a canonical decimal string',
+  receipt_wrong_provider: 'signing: delivery receipt signer is not the expected provider key',
+  receipt_future: 'signing: delivery receipt delivery time is in the future',
+  receipt_expired: 'signing: delivery receipt is older than the maximum age',
+  receipt_bad_signature: 'signing: delivery receipt signature does not verify over this receipt',
+};
+
+/** A delivery receipt was refused; `code` says which check failed. */
+export class DeliveryReceiptError extends Error {
+  constructor(public readonly code: DeliveryReceiptCode, detail?: string) {
+    super(detail ? `${DELIVERY_RECEIPT_MESSAGES[code]}: ${detail}` : DELIVERY_RECEIPT_MESSAGES[code]);
+    this.name = 'DeliveryReceiptError';
+  }
+}
+
+/** The signed payload of a delivery receipt, in its transported JSON shape (the field
+ * names are the wire names). `delivered_at` accepts a safe-integer number, a bigint or
+ * a decimal string; `amount_base_units` is always a decimal string. */
+export interface DeliveryReceipt {
+  schema: string;
+  receipt_id: string;
+  ticket_id: string;
+  connection_id: string;
+  resource: string;
+  action: string;
+  call_id: string;
+  amount_base_units: string;
+  delivered_at: Uint64;
+  provider: string;
+}
+
+/** The transported form: the receipt and the provider's signed envelope. */
+export interface DeliveryReceiptRecord { receipt: DeliveryReceipt; signed: SignedMessageEnvelope; }
+
+type ReceiptFields = {
+  schema: string; receiptId: string; ticketId: string; connectionId: string; resource: string; action: string;
+  callId: string; amount: string; deliveredAt: bigint; provider: string;
+};
+
+function receiptText(value: unknown, field: string): string {
+  if (value === undefined || value === null) return ''; // Go leaves a missing field empty
+  if (typeof value !== 'string') throw new Error(`signing: delivery receipt ${field} is not a string`);
+  return value;
+}
+
+function receiptDeliveredAt(value: unknown): bigint {
+  let out: bigint;
+  if (value === undefined || value === null) out = 0n; // Go leaves a missing field at zero
+  else if (typeof value === 'bigint') out = value;
+  else if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value)) throw new Error('signing: delivery receipt delivered_at is not an exact integer');
+    out = BigInt(value);
+  } else if (typeof value === 'string' && /^-?(0|[1-9][0-9]*)$/.test(value)) out = BigInt(value);
+  else throw new Error('signing: delivery receipt delivered_at is not an integer');
+  if (out < I64_MIN || out > I64_MAX) throw new Error('signing: delivery receipt delivered_at is out of range');
+  return out;
+}
+
+function receiptFields(r: DeliveryReceipt): ReceiptFields {
+  if (r === null || typeof r !== 'object') throw new Error('signing: delivery receipt is not an object');
+  return {
+    schema: receiptText(r.schema, 'schema'), receiptId: receiptText(r.receipt_id, 'receipt_id'),
+    ticketId: receiptText(r.ticket_id, 'ticket_id'), connectionId: receiptText(r.connection_id, 'connection_id'),
+    resource: receiptText(r.resource, 'resource'), action: receiptText(r.action, 'action'),
+    callId: receiptText(r.call_id, 'call_id'), amount: receiptText(r.amount_base_units, 'amount_base_units'),
+    deliveredAt: receiptDeliveredAt(r.delivered_at), provider: receiptText(r.provider, 'provider'),
+  };
+}
+
+function canonicalReceiptFields(f: ReceiptFields): Uint8Array {
+  const members = [
+    `"schema":${goJsonString(f.schema)}`, `"receipt_id":${goJsonString(f.receiptId)}`,
+    `"ticket_id":${goJsonString(f.ticketId)}`, `"connection_id":${goJsonString(f.connectionId)}`,
+    `"resource":${goJsonString(f.resource)}`, `"action":${goJsonString(f.action)}`,
+    `"call_id":${goJsonString(f.callId)}`, `"amount_base_units":${goJsonString(f.amount)}`,
+    `"delivered_at":${f.deliveredAt}`, `"provider":${goJsonString(f.provider)}`,
+  ];
+  return new TextEncoder().encode(`{${members.join(',')}}`);
+}
+
+/** The bytes the provider signs for `receipt`: Go's json.Marshal of its DeliveryReceipt
+ * struct (fixed field order, no omitted members, Go string escaping). Throws a plain
+ * Error when a field is malformed. */
+export function canonicalDeliveryReceipt(receipt: DeliveryReceipt): Uint8Array {
+  return canonicalReceiptFields(receiptFields(receipt));
+}
+
+/** ASCII digits only, 1..78 long, no leading zero unless the value is exactly "0". */
+function canonicalReceiptAmount(amount: string): boolean {
+  if (amount.length === 0 || amount.length > MAX_RECEIPT_AMOUNT_DIGITS) return false;
+  if (!/^[0-9]+$/.test(amount)) return false;
+  return amount === '0' || amount[0] !== '0';
+}
+
+function checkReceiptShape(f: ReceiptFields): void {
+  if (f.schema !== DELIVERY_RECEIPT_SCHEMA) throw new DeliveryReceiptError('receipt_schema');
+  // The Go cap counts bytes, not UTF-16 units.
+  const idBytes = new TextEncoder().encode(f.receiptId).length;
+  if (f.receiptId === '' || idBytes > 128 || /[ \t\r\n]/.test(f.receiptId)) throw new DeliveryReceiptError('receipt_id');
+  if (f.ticketId === '' || f.connectionId === '' || f.resource === '' || f.action === '' || f.callId === ''
+    || f.provider === '' || f.deliveredAt <= 0n) throw new DeliveryReceiptError('receipt_fields');
+  if (!canonicalReceiptAmount(f.amount)) throw new DeliveryReceiptError('receipt_amount');
+}
+
+function checkReceiptWindow(f: ReceiptFields, nowUnix: bigint, skewSeconds: bigint): void {
+  if (f.deliveredAt > nowUnix + skewSeconds) throw new DeliveryReceiptError('receipt_future');
+  if (nowUnix >= f.deliveredAt + BigInt(MAX_DELIVERY_RECEIPT_AGE_SECONDS)) throw new DeliveryReceiptError('receipt_expired');
+}
+
+/** The time check: refuses a delivery time more than `skewSeconds` ahead of `now`, or a
+ * receipt at or past the maximum age. */
+export function checkDeliveryReceiptWindow(receipt: DeliveryReceipt, now: Date, skewSeconds: number = DELIVERY_RECEIPT_CLOCK_SKEW_SECONDS): void {
+  checkReceiptWindow(receiptFields(receipt), BigInt(unixSeconds(now)), BigInt(skewSeconds));
+}
+
+const bytesToHex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+/**
+ * Checks a record against the provider key the caller trusts for this resource
+ * (`expectedProvider`, a compressed secp256k1 public key from the resource directory or a
+ * static allow-list) and throws a DeliveryReceiptError naming the failed check. Fail
+ * closed, in this order: schema, expected key present, signature present, receipt shape,
+ * signer == expectedProvider == receipt.provider, delivery time not in the future, receipt
+ * not older than the maximum age, and the envelope signature over exactly the canonical
+ * bytes of this receipt. The provider key is never taken from the receipt.
+ *
+ * A receipt whose fields have the wrong JSON type or an inexact integer throws a plain
+ * Error (Go fails to decode such a record before any receipt check runs).
+ */
+export async function verifyDeliveryReceipt(record: DeliveryReceiptRecord, expectedProvider: Uint8Array, chainId: string, now: Date): Promise<void> {
+  if (record === null || typeof record !== 'object') throw new Error('signing: delivery receipt record is not an object');
+  const f = receiptFields(record.receipt);
+  if (f.schema !== DELIVERY_RECEIPT_SCHEMA) throw new DeliveryReceiptError('receipt_schema');
+  if (!expectedProvider || expectedProvider.length === 0) throw new DeliveryReceiptError('receipt_no_provider');
+  const signed = record.signed;
+  if (!signed || !signed.signature || !signed.envelope) throw new DeliveryReceiptError('receipt_unsigned');
+  checkReceiptShape(f);
+  let signer: Uint8Array | undefined;
+  try {
+    signer = fromBase64(String(signed.public_key ?? ''));
+  } catch {
+    signer = undefined;
+  }
+  if (!signer || !sameBytes(signer, expectedProvider) || f.provider !== bytesToHex(expectedProvider)) {
+    throw new DeliveryReceiptError('receipt_wrong_provider');
+  }
+  checkReceiptWindow(f, BigInt(unixSeconds(now)), BigInt(DELIVERY_RECEIPT_CLOCK_SKEW_SECONDS));
+  try {
+    await verifyMessagePayload(signed, CHAIN_DOMAIN, PURPOSE_DELIVERY_RECEIPT, chainId, canonicalReceiptFields(f), now);
+  } catch (error) {
+    // An uninitialised core is a host set-up fault, not a verdict on the receipt.
+    if (error instanceof LocalCoreNotInitializedError) throw error;
+    throw new DeliveryReceiptError('receipt_bad_signature', error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** verifyDeliveryReceipt as a verdict: a refusal is returned with its stable code
+ * instead of thrown. Malformed input and an uninitialised core still throw. */
+export async function verifyDeliveryReceiptDetail(
+  record: DeliveryReceiptRecord, expectedProvider: Uint8Array, chainId: string, now: Date,
+): Promise<{ valid: true } | { valid: false; code: DeliveryReceiptCode; message: string }> {
+  try {
+    await verifyDeliveryReceipt(record, expectedProvider, chainId, now);
+    return { valid: true };
+  } catch (error) {
+    if (error instanceof DeliveryReceiptError) return { valid: false, code: error.code, message: error.message };
     throw error;
   }
 }

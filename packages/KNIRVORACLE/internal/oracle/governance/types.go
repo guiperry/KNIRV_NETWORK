@@ -236,7 +236,7 @@ func DefaultNetworkParameters() *NetworkParameters {
 		RewardRate:         0.5,
 		IBCTimeoutBlocks:   1000,
 		MinTransferAmount:  big.NewInt(100),
-		MaxTransferAmount:  big.NewInt(1000000000000), // 1M NRN
+		MaxTransferAmount:  MinValidatorStakeBaseUnits(DefaultMaxTransferNRN, DefaultNRNDecimals), // 1,000,000 NRN
 	}
 }
 
