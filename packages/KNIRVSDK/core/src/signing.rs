@@ -185,7 +185,7 @@ pub struct MessageEnvelope {
     pub expires_at_unix: u64,
     pub payload: Option<Vec<u8>>,
 }
-fn null_as_empty_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+fn null_as_empty_string<'de, D>(deserializer: D) -> std::result::Result<String, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
