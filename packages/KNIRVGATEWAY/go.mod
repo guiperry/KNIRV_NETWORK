@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/gorilla/mux v1.8.1
 	github.com/gorilla/sessions v1.2.2
-	github.com/guiperry/knirv-sdk-go v0.1.1
+	github.com/guiperry/knirv-sdk-go v0.2.4
 	github.com/joho/godotenv v1.5.1
 	github.com/pion/turn/v2 v2.1.6
 	github.com/rs/cors v1.11.1

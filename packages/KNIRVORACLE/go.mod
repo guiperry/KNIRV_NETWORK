@@ -8,7 +8,7 @@ require (
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/ethereum/go-ethereum v1.13.15
 	github.com/gorilla/websocket v1.5.3
-	github.com/guiperry/knirv-sdk-go v0.1.1
+	github.com/guiperry/knirv-sdk-go v0.2.4
 	go.uber.org/zap v1.27.0
 	google.golang.org/grpc v1.78.0
 	google.golang.org/protobuf v1.36.11

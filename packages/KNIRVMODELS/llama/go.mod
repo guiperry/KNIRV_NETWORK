@@ -5,7 +5,7 @@ go 1.24.0
 require github.com/guiperry/knirv-sdk-go/models v0.0.0
 
 require (
-	github.com/guiperry/knirv-sdk-go v0.1.1 // indirect
+	github.com/guiperry/knirv-sdk-go v0.2.4 // indirect
 	github.com/tetratelabs/wazero v1.9.0 // indirect
 )
 

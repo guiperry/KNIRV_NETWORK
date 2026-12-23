@@ -1,0 +1,5 @@
+.env
+/config_backups/
+/build/
+*/node_modules/
+*/dist/

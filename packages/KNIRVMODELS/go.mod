@@ -113,7 +113,7 @@ require (
 )
 
 require (
-	github.com/guiperry/knirv-sdk-go v0.1.1 // indirect
+	github.com/guiperry/knirv-sdk-go v0.2.4 // indirect
 	// Wire contract shared with backend_server and KNIRVINFERENCER (KNIRVSDK nested module).
 	github.com/guiperry/knirv-sdk-go/models v0.0.0
 )

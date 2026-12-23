@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	fyne.io/fyne/v2 v2.6.1
 	github.com/gorilla/websocket v1.5.3
-	github.com/guiperry/knirv-sdk-go v0.1.1
+	github.com/guiperry/knirv-sdk-go v0.2.4
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	golang.org/x/crypto v0.53.0
 	golang.org/x/term v0.44.0

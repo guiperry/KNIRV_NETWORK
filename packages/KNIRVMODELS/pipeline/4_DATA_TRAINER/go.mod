@@ -15,7 +15,7 @@ require (
 	github.com/golang/protobuf v1.5.4 // indirect
 	github.com/google/flatbuffers v23.5.26+incompatible // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/guiperry/knirv-sdk-go v0.1.1 // indirect
+	github.com/guiperry/knirv-sdk-go v0.2.4 // indirect
 	github.com/guiperry/knirv-sdk-go/models v0.0.0 // indirect
 	github.com/guiperry/text-embedder v0.1.0
 	github.com/knirvcorp/knirvbase v1.0.7

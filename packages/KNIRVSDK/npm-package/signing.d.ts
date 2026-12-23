@@ -40,6 +40,7 @@ export declare const PURPOSE_SERVICE_MESSAGE = "service-message";
 export declare const PURPOSE_BLOCK_PROPOSER = "block-proposer";
 export declare const PURPOSE_CHAIN_REGISTRATION = "chain-registration";
 export declare const PURPOSE_RESOURCE_TICKET = "resource-ticket";
+export declare const PURPOSE_DELIVERY_RECEIPT = "delivery-receipt";
 export declare const ORACLE_DOMAIN = "knirv.oracle";
 export declare const PURPOSE_ORACLE_MINT = "oracle-mint";
 export declare const PURPOSE_ORACLE_TRANSFER = "oracle-transfer";
@@ -397,6 +398,70 @@ export declare function verifyResourceTicketV2Detail(record: ResourceTicketRecor
 } | {
     valid: false;
     code: ResourceTicketCode;
+    message: string;
+}>;
+export declare const DELIVERY_RECEIPT_SCHEMA = "knirv.delivery_receipt.v1";
+/** How long after `delivered_at` the receipt envelope stays valid, in seconds. */
+export declare const MAX_DELIVERY_RECEIPT_AGE_SECONDS: number;
+/** Cap on the `amount_base_units` decimal string. */
+export declare const MAX_RECEIPT_AMOUNT_DIGITS = 78;
+/** How far ahead of the verifier's clock a delivery time may be, in seconds. */
+export declare const DELIVERY_RECEIPT_CLOCK_SKEW_SECONDS = 30;
+/** Stable refusal codes shared with the Go errors (ErrReceipt*) and the Rust
+ * `DeliveryReceiptFailure`. Wire contract for the shared vectors; do not rename. */
+export type DeliveryReceiptCode = 'receipt_schema' | 'receipt_no_provider' | 'receipt_unsigned' | 'receipt_id' | 'receipt_fields' | 'receipt_amount' | 'receipt_wrong_provider' | 'receipt_future' | 'receipt_expired' | 'receipt_bad_signature';
+/** A delivery receipt was refused; `code` says which check failed. */
+export declare class DeliveryReceiptError extends Error {
+    readonly code: DeliveryReceiptCode;
+    constructor(code: DeliveryReceiptCode, detail?: string);
+}
+/** The signed payload of a delivery receipt, in its transported JSON shape (the field
+ * names are the wire names). `delivered_at` accepts a safe-integer number, a bigint or
+ * a decimal string; `amount_base_units` is always a decimal string. */
+export interface DeliveryReceipt {
+    schema: string;
+    receipt_id: string;
+    ticket_id: string;
+    connection_id: string;
+    resource: string;
+    action: string;
+    call_id: string;
+    amount_base_units: string;
+    delivered_at: Uint64;
+    provider: string;
+}
+/** The transported form: the receipt and the provider's signed envelope. */
+export interface DeliveryReceiptRecord {
+    receipt: DeliveryReceipt;
+    signed: SignedMessageEnvelope;
+}
+/** The bytes the provider signs for `receipt`: Go's json.Marshal of its DeliveryReceipt
+ * struct (fixed field order, no omitted members, Go string escaping). Throws a plain
+ * Error when a field is malformed. */
+export declare function canonicalDeliveryReceipt(receipt: DeliveryReceipt): Uint8Array;
+/** The time check: refuses a delivery time more than `skewSeconds` ahead of `now`, or a
+ * receipt at or past the maximum age. */
+export declare function checkDeliveryReceiptWindow(receipt: DeliveryReceipt, now: Date, skewSeconds?: number): void;
+/**
+ * Checks a record against the provider key the caller trusts for this resource
+ * (`expectedProvider`, a compressed secp256k1 public key from the resource directory or a
+ * static allow-list) and throws a DeliveryReceiptError naming the failed check. Fail
+ * closed, in this order: schema, expected key present, signature present, receipt shape,
+ * signer == expectedProvider == receipt.provider, delivery time not in the future, receipt
+ * not older than the maximum age, and the envelope signature over exactly the canonical
+ * bytes of this receipt. The provider key is never taken from the receipt.
+ *
+ * A receipt whose fields have the wrong JSON type or an inexact integer throws a plain
+ * Error (Go fails to decode such a record before any receipt check runs).
+ */
+export declare function verifyDeliveryReceipt(record: DeliveryReceiptRecord, expectedProvider: Uint8Array, chainId: string, now: Date): Promise<void>;
+/** verifyDeliveryReceipt as a verdict: a refusal is returned with its stable code
+ * instead of thrown. Malformed input and an uninitialised core still throw. */
+export declare function verifyDeliveryReceiptDetail(record: DeliveryReceiptRecord, expectedProvider: Uint8Array, chainId: string, now: Date): Promise<{
+    valid: true;
+} | {
+    valid: false;
+    code: DeliveryReceiptCode;
     message: string;
 }>;
 /** Signs a root-tx-chain registry record (secp256k1 via the Rust core). */

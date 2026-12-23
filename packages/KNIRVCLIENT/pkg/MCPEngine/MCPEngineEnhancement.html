@@ -1,0 +1,1730 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MCPEngine Enhancement Specification</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #161b22;
+      --surface2: #1c2333;
+      --border: #30363d;
+      --accent: #58a6ff;
+      --accent2: #3fb950;
+      --warn: #d29922;
+      --danger: #f85149;
+      --text: #c9d1d9;
+      --muted: #8b949e;
+      --code-bg: #0d1117;
+      --tag-blue: #1f6feb;
+      --tag-green: #238636;
+      --tag-orange: #b08800;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      font-size: 15px;
+      line-height: 1.6;
+      color: var(--text);
+      background: var(--bg);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body { max-width: 1100px; margin: 0 auto; padding: 32px 24px 80px; }
+
+    h1 { font-size: 2rem; color: #fff; border-bottom: 2px solid var(--accent); padding-bottom: 12px; margin-bottom: 8px; }
+    h2 { font-size: 1.4rem; color: var(--accent); margin: 40px 0 16px; border-left: 3px solid var(--accent); padding-left: 12px; }
+    h3 { font-size: 1.1rem; color: #e6edf3; margin: 28px 0 10px; }
+    h4 { font-size: 0.95rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin: 20px 0 8px; }
+
+    p { margin-bottom: 12px; }
+    ul, ol { margin: 8px 0 12px 24px; }
+    li { margin-bottom: 4px; }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    code {
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      font-size: 0.85em;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+      color: #e6edf3;
+    }
+
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px 20px;
+      overflow-x: auto;
+      margin: 12px 0 20px;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      font-size: 0.82em;
+      line-height: 1.7;
+      color: #e6edf3;
+    }
+
+    pre code { background: none; border: none; padding: 0; font-size: 1em; }
+
+    .meta { color: var(--muted); font-size: 0.88em; margin-bottom: 32px; }
+
+    .callout {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      border-radius: 6px;
+      padding: 14px 18px;
+      margin: 16px 0 20px;
+    }
+    .callout.warn  { border-left-color: var(--warn); }
+    .callout.ok    { border-left-color: var(--accent2); }
+    .callout.danger { border-left-color: var(--danger); }
+
+    .callout strong { color: #fff; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0 20px;
+      font-size: 0.88em;
+    }
+    th {
+      background: var(--surface2);
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-size: 0.8em;
+      padding: 10px 14px;
+      text-align: left;
+      border-bottom: 2px solid var(--border);
+    }
+    td {
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: none; }
+
+    .tag {
+      display: inline-block;
+      font-size: 0.75em;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 12px;
+      margin-right: 4px;
+      letter-spacing: 0.03em;
+    }
+    .tag.low     { background: rgba(31,111,235,0.2);  color: #79b8ff; border: 1px solid rgba(31,111,235,0.4); }
+    .tag.medium  { background: rgba(176,136,0,0.2);   color: #e3b341; border: 1px solid rgba(176,136,0,0.4); }
+    .tag.high    { background: rgba(248,81,73,0.2);   color: #ffa198; border: 1px solid rgba(248,81,73,0.4); }
+    .tag.p1      { background: rgba(63,185,80,0.2);   color: #56d364; border: 1px solid rgba(63,185,80,0.4); }
+
+    .section-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 24px;
+      margin-bottom: 32px;
+    }
+
+    .file-path {
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 0.82em;
+      color: var(--accent2);
+      background: rgba(63,185,80,0.08);
+      border: 1px solid rgba(63,185,80,0.25);
+      border-radius: 4px;
+      padding: 2px 8px;
+    }
+
+    .checklist { list-style: none; margin-left: 0; }
+    .checklist li { padding: 5px 0; display: flex; align-items: flex-start; gap: 10px; }
+    .checklist li::before { content: "☐"; color: var(--muted); flex-shrink: 0; margin-top: 1px; }
+    .checklist li.done::before { content: "✓"; color: var(--accent2); }
+
+    .toc { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 20px 24px; margin-bottom: 40px; }
+    .toc h3 { margin-top: 0; color: var(--muted); font-size: 0.85em; text-transform: uppercase; letter-spacing: 0.07em; margin-bottom: 12px; }
+    .toc ol { margin-left: 20px; }
+    .toc li { margin-bottom: 4px; font-size: 0.92em; }
+
+    .arch-diagram {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 20px;
+      font-family: "SFMono-Regular", Consolas, monospace;
+      font-size: 0.8em;
+      white-space: pre;
+      color: #e6edf3;
+      line-height: 1.8;
+      overflow-x: auto;
+    }
+
+    hr { border: none; border-top: 1px solid var(--border); margin: 40px 0; }
+  </style>
+</head>
+<body>
+
+<h1>MCPEngine Enhancement Specification</h1>
+<p class="meta">
+  Prepared: 2026-06-02 &nbsp;·&nbsp;
+  Working directory: <code>/home/gperry/Documents/GitHub/MCPEngine</code> &nbsp;·&nbsp;
+  text-embedder: <a href="https://github.com/guiperry/text-embedder">github.com/guiperry/text-embedder</a> <code>v0.1.3</code>
+</p>
+
+<!-- ─────────────────────────── TABLE OF CONTENTS ─────────────────────────── -->
+<div class="toc">
+  <h3>Table of Contents</h3>
+  <ol>
+    <li><a href="#overview">Project Overview &amp; Architecture</a></li>
+    <li><a href="#gap">The Core Gap — What is Broken Today</a></li>
+    <li><a href="#dep">Dependency Change — go.mod</a></li>
+    <li><a href="#e1">Enhancement 1 — Extend search_servers to Scan the Full Registry</a></li>
+    <li><a href="#e2">Enhancement 2 — Add get_registry_status MCP Tool</a></li>
+    <li><a href="#e3">Enhancement 3 — Add list_registry_servers with Pagination</a></li>
+    <li><a href="#e4">Enhancement 4 — In-Process Semantic Embedding Index</a></li>
+    <li><a href="#e5">Enhancement 5 — semantic_search_servers MCP Tool</a></li>
+    <li><a href="#e6">Enhancement 6 — Persist Embedding Index to Disk</a></li>
+    <li><a href="#e7">Enhancement 7 — REST Endpoint for Semantic Search</a></li>
+    <li><a href="#e8">Enhancement 8 — MCP initialize Passive Context Injection</a></li>
+    <li><a href="#e9">Enhancement 9 — MCP Resources Support</a></li>
+    <li><a href="#e10">Enhancement 10 — Registry Entry Enrichment</a></li>
+    <li><a href="#order">Implementation Order &amp; Task Checklist</a></li>
+    <li><a href="#testing">Testing Notes</a></li>
+  </ol>
+</div>
+
+<!-- ─────────────────────────── PROJECT OVERVIEW ─────────────────────────── -->
+<h2 id="overview">1. Project Overview &amp; Architecture</h2>
+
+<div class="section-card">
+  <h3>What MCPEngine Does</h3>
+  <p>
+    MCPEngine is a Go application that serves two distinct modes controlled by the <code>--mcp-server</code> CLI flag:
+  </p>
+  <ul>
+    <li><strong>API Server mode</strong> (default, port 9801): A REST + WebSocket server with a React GUI for browsing, installing, and managing MCP servers. Agents interact with this through a browser.</li>
+    <li><strong>MCP Server mode</strong> (<code>--mcp-server</code>): Runs as a JSON-RPC 2.0 server over <code>stdin/stdout</code>, implementing the Model Context Protocol so AI agents (Claude Code, Cursor, Kilo, etc.) can call tools to discover and manage MCP servers.</li>
+  </ul>
+  <p>
+    The binary self-registers with discovered AI agent configs (Claude Code, Cursor, Kilo, etc.) on first startup via <code>SelfRegister()</code>, making itself available as an MCP tool provider to those agents.
+  </p>
+
+  <h3>Current File Map</h3>
+  <table>
+    <thead><tr><th>Path</th><th>Role</th></tr></thead>
+    <tbody>
+      <tr><td><code>cmd/mcpengine/main.go</code></td><td>Entry point. Wires all services together.</td></tr>
+      <tr><td><code>internal/registry/service.go</code></td><td>Two data sources: GitHub README parser (<code>s.servers</code>) and MCP registry API paginator (<code>s.registryCache</code>).</td></tr>
+      <tr><td><code>internal/registry/handlers.go</code></td><td>REST handlers. Defines <code>mcpRegistryBase</code> constant and REST routes.</td></tr>
+      <tr><td><code>internal/mcpserver/handler.go</code></td><td>MCP stdio server. Handles JSON-RPC 2.0. Defines the 3 current tools.</td></tr>
+      <tr><td><code>internal/inference/llm_agent.go</code></td><td>LLM analysis agent (DeepSeek/Gemini) for generating installation plans from GitHub repos.</td></tr>
+      <tr><td><code>internal/inference/handlers.go</code></td><td>REST handler for <code>POST /api/v1/mcp/servers/analyze</code>.</td></tr>
+      <tr><td><code>internal/inference/cache.go</code></td><td>Disk-backed cache for installation plans.</td></tr>
+      <tr><td><code>internal/inference/types.go</code></td><td>Structs: <code>InstallationPlan</code>, <code>RepoContext</code>, <code>MCPConfigSpec</code>, etc.</td></tr>
+      <tr><td><code>internal/config/service.go</code></td><td>Per-server configuration management (JSON files on disk).</td></tr>
+      <tr><td><code>internal/configwriter/discovery.go</code></td><td>Discovers 8 AI agent config file locations (Claude Code, Cursor, Kilo, etc.).</td></tr>
+      <tr><td><code>internal/configwriter/writer.go</code></td><td>Writes/removes server entries from agent config files.</td></tr>
+      <tr><td><code>internal/installation/service.go</code></td><td>Manages installation lifecycle.</td></tr>
+      <tr><td><code>internal/lifecycle/service.go</code></td><td>Process start/stop management.</td></tr>
+      <tr><td><code>internal/monitoring/service.go</code></td><td>Health monitoring.</td></tr>
+      <tr><td><code>internal/api/server.go</code></td><td>HTTP server, route registration, CORS, self-registration.</td></tr>
+      <tr><td><code>internal/api/websocket.go</code></td><td>WebSocket hub for real-time GUI updates.</td></tr>
+      <tr><td><code>internal/paths/paths.go</code></td><td>Platform-aware cache/config directory resolution.</td></tr>
+      <tr><td><code>internal/database/database.go</code></td><td>SQLite (modernc) connection wrapper.</td></tr>
+      <tr><td><code>go.mod</code></td><td>Module: <code>mcp_engine</code>, Go 1.25.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Current Architecture Diagram</h3>
+  <div class="arch-diagram">
+AI Agent (Claude Code, Cursor, Kilo…)
+        │
+        │  stdio JSON-RPC 2.0 (MCP protocol)
+        ▼
+┌─────────────────────────────────────────────────────┐
+│  internal/mcpserver/handler.go                      │
+│  Tools:  list_servers  get_server  search_servers   │
+│           │                            │             │
+│           └────────────┬───────────────┘             │
+│                        │ GetServers(filter)           │
+│                        ▼                             │
+│  internal/registry/service.go                       │
+│  ┌──────────────────┐   ┌──────────────────────────┐│
+│  │  s.servers        │   │  s.registryCache         ││
+│  │  (map[string]     │   │  ([]map[string]interface)││
+│  │  *MCPServer)      │   │                          ││
+│  │                   │   │  ← populated by cursor   ││
+│  │  ← populated by   │   │    pagination against    ││
+│  │    GitHub README  │   │    registry.mcp.io API   ││
+│  │    parsing        │   │                          ││
+│  │  ~50–100 servers  │   │  ~3000+ servers          ││
+│  │  rich metadata    │   │  minimal metadata        ││
+│  └──────────────────┘   └──────────────────────────┘│
+│                              ↑ NEVER EXPOSED TO MCP  │
+└─────────────────────────────────────────────────────┘
+        │
+        │  REST (port 9801)
+        ▼
+  GUI / REST clients
+  GET /api/v1/mcp/servers         → s.servers only
+  GET /api/v1/mcp/servers/registry → s.registryCache (only REST, not MCP)
+  </div>
+</div>
+
+<!-- ─────────────────────────── CORE GAP ─────────────────────────── -->
+<h2 id="gap">2. The Core Gap — What Is Broken Today</h2>
+
+<div class="section-card">
+  <div class="callout danger">
+    <strong>Critical:</strong> The MCP stdio server (the only interface AI agents use) exposes exactly
+    3 tools, all of which read exclusively from <code>s.servers</code> — the small GitHub README-parsed
+    set of ~50–100 servers. The 3000+ server registry in <code>s.registryCache</code> is completely
+    invisible to every AI agent that has MCPEngine installed.
+  </div>
+
+  <h3>Specific Bugs</h3>
+  <ol>
+    <li>
+      <strong><code>list_servers</code> tool</strong> calls <code>s.registry.GetServers(registry.MCPServerFilter{})</code>
+      which reads <code>s.servers</code>. Returns ~50 servers. The 3000+ in <code>s.registryCache</code> are never returned.
+    </li>
+    <li>
+      <strong><code>search_servers</code> tool</strong> calls <code>s.registry.GetServers(filter)</code>
+      with a <code>Search</code> field — same source, same limitation.
+    </li>
+    <li>
+      <strong>No pagination</strong>: even if registry data were exposed, a flat dump of 3000 entries
+      would be unusable. There is no offset/limit mechanism on any MCP tool.
+    </li>
+    <li>
+      <strong>No semantic search</strong>: substring matching fails to find conceptually related servers
+      (e.g., searching "version control" won't find a server named "git-mcp").
+    </li>
+    <li>
+      <strong>No self-knowledge</strong>: agents have no way to know how many servers are available
+      or whether the registry fetch is complete.
+    </li>
+    <li>
+      <strong>No passive hint at initialization</strong>: agents are never told that a semantic search
+      capability exists, so they don't know to use it.
+    </li>
+  </ol>
+</div>
+
+<!-- ─────────────────────────── DEPENDENCY ─────────────────────────── -->
+<h2 id="dep">3. Dependency Change — go.mod</h2>
+
+<div class="section-card">
+  <p>
+    All semantic embedding features are implemented by importing the text-embedder's pure-Go
+    <code>embed</code> package directly into MCPEngine as a module dependency. No sidecar process,
+    no HTTP calls, no external state. The embedding algorithm is stateless and deterministic, making
+    it safe to call from any goroutine.
+  </p>
+
+  <h4>Required change to <span class="file-path">go.mod</span></h4>
+  <p>Add the following require entry:</p>
+  <pre><code>github.com/guiperry/text-embedder v0.1.3</code></pre>
+
+  <p>Full updated <code>go.mod</code>:</p>
+  <pre><code>module mcp_engine
+
+go 1.25.0
+
+require (
+    github.com/guiperry/text-embedder v0.1.3
+    github.com/creack/pty v1.1.24
+    github.com/dustin/go-humanize v1.0.1
+    github.com/google/uuid v1.6.0
+    github.com/gorilla/mux v1.8.1
+    github.com/gorilla/websocket v1.5.3
+    github.com/mattn/go-isatty v0.0.20
+    github.com/ncruces/go-strftime v1.0.0
+    github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec
+    golang.org/x/sys v0.42.0
+    modernc.org/libc v1.72.3
+    modernc.org/mathutil v1.7.1
+    modernc.org/memory v1.11.0
+    modernc.org/sqlite v1.51.0
+)</code></pre>
+
+  <p>After editing <code>go.mod</code>, run:</p>
+  <pre><code>go mod tidy</code></pre>
+
+  <div class="callout ok">
+    <strong>Import path to use in Go files:</strong><br/>
+    <code>"github.com/guiperry/text-embedder/pkg/embed"</code>
+    <br/><br/>
+    Key symbols:<br/>
+    <code>embed.Embed(text string) []int32</code> — returns a 768-dimensional vector<br/>
+    <code>embed.CosineSimilarity(a, b []int32) float64</code> — returns 0.0–1.0<br/>
+    <code>embed.Dims</code> — the constant <code>768</code><br/>
+    <code>embed.ModelID</code> — the constant <code>"landmark-lattice-v1"</code>
+  </div>
+</div>
+
+<!-- ─────────────────────────── ENHANCEMENT 1 ─────────────────────────── -->
+<h2 id="e1">Enhancement 1 — Extend search_servers to Scan the Full Registry</h2>
+<span class="tag p1">Priority 1</span> <span class="tag low">Low Complexity</span>
+
+<div class="section-card">
+  <h3>Goal</h3>
+  <p>
+    When an agent calls <code>search_servers</code>, results should include matches from both
+    <code>s.servers</code> (rich metadata, ~100 servers) and <code>s.registryCache</code>
+    (minimal metadata, ~3000 servers). Results from <code>s.servers</code> appear first since
+    they have better quality metadata. Registry results are deduplicated by name.
+  </p>
+
+  <h3>File to Modify</h3>
+  <p><span class="file-path">internal/mcpserver/handler.go</span></p>
+
+  <h3>Changes</h3>
+  <p>
+    In the <code>case "search_servers":</code> block of <code>handleToolCall()</code>, after
+    collecting results from <code>s.registry.GetServers(filter)</code>, also call
+    <code>s.registry.SearchRegistryCache(args.Query)</code> and append non-duplicate entries.
+  </p>
+
+  <h4>New method to add to <span class="file-path">internal/registry/service.go</span></h4>
+  <pre><code>// SearchRegistryCache performs a case-insensitive substring search over the
+// cached registry entries (s.registryCache). Returns minimal server entries.
+func (s *MCPRegistryService) SearchRegistryCache(query string) []map[string]interface{} {
+    s.registryCacheMutex.RLock()
+    defer s.registryCacheMutex.RUnlock()
+
+    lower := strings.ToLower(query)
+    var results []map[string]interface{}
+
+    for _, sv := range s.registryCache {
+        name, _ := sv["name"].(string)
+        desc, _ := sv["description"].(string)
+        if strings.Contains(strings.ToLower(name), lower) ||
+            strings.Contains(strings.ToLower(desc), lower) {
+            results = append(results, sv)
+        }
+    }
+    return results
+}</code></pre>
+
+  <h4>Updated <code>case "search_servers":</code> block in handler.go</h4>
+  <pre><code>case "search_servers":
+    var args struct {
+        Query string `json:"query"`
+    }
+    if err := json.Unmarshal(params.Arguments, &args); err != nil || args.Query == "" {
+        return errorResponse(req.ID, -32602, "query is required")
+    }
+
+    // Search curated servers (rich metadata, higher quality — shown first)
+    filter := registry.MCPServerFilter{Search: args.Query}
+    curated := s.registry.GetServers(filter)
+
+    seen := make(map[string]bool, len(curated))
+    var result []serverEntry
+    for _, sv := range curated {
+        seen[strings.ToLower(sv.Name)] = true
+        result = append(result, serverEntry{
+            ID:          sv.ID,
+            Name:        sv.Name,
+            Description: sv.Description,
+            Type:        sv.Type,
+            Category:    sv.Category,
+            Status:      sv.Status,
+            Tags:        sv.Tags,
+        })
+    }
+
+    // Also search the full registry cache (deduplicate by name)
+    regMatches := s.registry.SearchRegistryCache(args.Query)
+    for _, sv := range regMatches {
+        name, _ := sv["name"].(string)
+        if seen[strings.ToLower(name)] {
+            continue
+        }
+        seen[strings.ToLower(name)] = true
+        desc, _ := sv["description"].(string)
+        result = append(result, serverEntry{
+            ID:          s.registry.GenerateServerID(name),
+            Name:        name,
+            Description: desc,
+            Type:        "unknown",
+            Category:    "registry",
+            Status:      "available",
+        })
+    }
+
+    if result == nil {
+        result = []serverEntry{}
+    }
+
+    summary := fmt.Sprintf("Found %d servers matching %q:\n\n", len(result), args.Query)
+    return &rpcResponse{
+        JSONRPC: "2.0",
+        ID:      req.ID,
+        Result: map[string]interface{}{
+            "content": []map[string]string{{
+                "type": "text",
+                "text": summary + formatServerList(result),
+            }},
+        },
+    }</code></pre>
+
+  <div class="callout">
+    <strong>Note:</strong> The <code>GenerateServerID</code> method already exists in
+    <code>service.go</code> as <code>generateServerID</code> (unexported). Export it by
+    renaming it to <code>GenerateServerID</code> (capital G) and update all callers within
+    the same package.
+  </div>
+</div>
+
+<!-- ─────────────────────────── ENHANCEMENT 2 ─────────────────────────── -->
+<h2 id="e2">Enhancement 2 — Add get_registry_status MCP Tool</h2>
+<span class="tag p1">Priority 1</span> <span class="tag low">Low Complexity</span>
+
+<div class="section-card">
+  <h3>Goal</h3>
+  <p>
+    A new MCP tool that lets agents understand the completeness of their knowledge before
+    deciding to search or paginate. Also exposes embedding index coverage once Enhancement 4 is complete.
+  </p>
+
+  <h3>File to Modify</h3>
+  <p><span class="file-path">internal/mcpserver/handler.go</span></p>
+  <p><span class="file-path">internal/registry/service.go</span></p>
+
+  <h3>New method to add to registry/service.go</h3>
+  <pre><code>type RegistryStatus struct {
+    CuratedCount      int       `json:"curated_count"`
+    RegistryCount     int       `json:"registry_count"`
+    RegistryComplete  bool      `json:"registry_complete"`
+    LastUpdated       time.Time `json:"last_updated"`
+    EmbeddingIndexed  int       `json:"embedding_indexed"`
+    FetchInProgress   bool      `json:"fetch_in_progress"`
+}
+
+func (s *MCPRegistryService) GetRegistryStatus() RegistryStatus {
+    s.mutex.RLock()
+    curatedCount := len(s.servers)
+    s.mutex.RUnlock()
+
+    s.registryCacheMutex.RLock()
+    registryCount := len(s.registryCache)
+    lastUpdated   := s.registryCacheTime
+    s.registryCacheMutex.RUnlock()
+
+    s.fetchMutex.Lock()
+    inProgress := s.fetchInProgress
+    complete   := s.persistedComplete
+    s.fetchMutex.Unlock()
+
+    // EmbeddingIndexed is populated after Enhancement 4 is added.
+    // Leave it zero until the embedding index is wired in.
+    return RegistryStatus{
+        CuratedCount:     curatedCount,
+        RegistryCount:    registryCount,
+        RegistryComplete: complete,
+        LastUpdated:      lastUpdated,
+        FetchInProgress:  inProgress,
+        EmbeddingIndexed: 0, // updated in Enhancement 4
+    }
+}</code></pre>
+
+  <h3>Tool definition to add to the tools slice in handler.go</h3>
+  <pre><code>{
+    Name:        "get_registry_status",
+    Description: "Returns counts of available MCP servers, registry fetch progress, and semantic index coverage. Call this before searching to understand what data is available.",
+    InputSchema: inputSchema{
+        Type:       "object",
+        Properties: map[string]propertySchema{},
+    },
+},</code></pre>
+
+  <h3>Tool handler case to add in handleToolCall()</h3>
+  <pre><code>case "get_registry_status":
+    st := s.registry.GetRegistryStatus()
+    text := fmt.Sprintf(
+        "Registry Status:\n"+
+            "  Curated servers (GitHub README): %d\n"+
+            "  Full registry servers cached:    %d\n"+
+            "  Registry fetch complete:         %v\n"+
+            "  Fetch in progress:               %v\n"+
+            "  Semantic index coverage:         %d\n"+
+            "  Last updated:                    %s\n\n"+
+            "Use search_servers for keyword search or semantic_search_servers for natural language search.",
+        st.CuratedCount,
+        st.RegistryCount,
+        st.RegistryComplete,
+        st.FetchInProgress,
+        st.EmbeddingIndexed,
+        st.LastUpdated.Format(time.RFC3339),
+    )
+    return &rpcResponse{
+        JSONRPC: "2.0",
+        ID:      req.ID,
+        Result: map[string]interface{}{
+            "content": []map[string]string{{"type": "text", "text": text}},
+        },
+    }</code></pre>
+</div>
+
+<!-- ─────────────────────────── ENHANCEMENT 3 ─────────────────────────── -->
+<h2 id="e3">Enhancement 3 — Add list_registry_servers with Pagination</h2>
+<span class="tag p1">Priority 1</span> <span class="tag low">Low Complexity</span>
+
+<div class="section-card">
+  <h3>Goal</h3>
+  <p>
+    Allow agents to iterate through the full 3000+ server registry in manageable pages.
+    The existing <code>list_servers</code> tool continues to return only the curated README set
+    (its purpose is quality, not quantity). The new <code>list_registry_servers</code> tool
+    provides access to the full registry.
+  </p>
+
+  <h3>File to Modify</h3>
+  <p><span class="file-path">internal/mcpserver/handler.go</span></p>
+
+  <h3>Tool definition to add to the tools slice</h3>
+  <pre><code>{
+    Name:        "list_registry_servers",
+    Description: "List servers from the full MCP registry (3000+ entries). Supports pagination via offset and limit. Use get_registry_status first to check total count.",
+    InputSchema: inputSchema{
+        Type: "object",
+        Properties: map[string]propertySchema{
+            "offset": {Type: "number", Description: "Start index (0-based). Default 0."},
+            "limit":  {Type: "number", Description: "Number of results to return. Default 20, max 100."},
+        },
+    },
+},</code></pre>
+
+  <h3>Tool handler case to add in handleToolCall()</h3>
+  <pre><code>case "list_registry_servers":
+    var args struct {
+        Offset int `json:"offset"`
+        Limit  int `json:"limit"`
+    }
+    // Defaults
+    args.Limit = 20
+    json.Unmarshal(params.Arguments, &args)
+    if args.Limit <= 0 || args.Limit > 100 {
+        args.Limit = 20
+    }
+    if args.Offset < 0 {
+        args.Offset = 0
+    }
+
+    all, err := s.registry.GetRegistryServers(context.Background())
+    if err != nil || len(all) == 0 {
+        return &rpcResponse{
+            JSONRPC: "2.0",
+            ID:      req.ID,
+            Result: map[string]interface{}{
+                "content": []map[string]string{{
+                    "type": "text",
+                    "text": "Registry cache is empty. Call get_registry_status to check fetch progress.",
+                }},
+            },
+        }
+    }
+
+    total := len(all)
+    end := args.Offset + args.Limit
+    if end > total {
+        end = total
+    }
+    page := all[args.Offset:end]
+
+    var b strings.Builder
+    fmt.Fprintf(&b, "Registry servers %d–%d of %d:\n\n", args.Offset+1, end, total)
+    for _, sv := range page {
+        name, _ := sv["name"].(string)
+        desc, _ := sv["description"].(string)
+        ver,  _ := sv["version"].(string)
+        fmt.Fprintf(&b, "- %s (v%s): %s\n", name, ver, desc)
+    }
+    fmt.Fprintf(&b, "\nNext page: offset=%d limit=%d", end, args.Limit)
+
+    return &rpcResponse{
+        JSONRPC: "2.0",
+        ID:      req.ID,
+        Result: map[string]interface{}{
+            "content": []map[string]string{{"type": "text", "text": b.String()}},
+        },
+    }</code></pre>
+
+  <div class="callout">
+    <strong>Note:</strong> Add <code>"context"</code> to the imports in handler.go since
+    <code>GetRegistryServers</code> requires a <code>context.Context</code>.
+  </div>
+</div>
+
+<!-- ─────────────────────────── ENHANCEMENT 4 ─────────────────────────── -->
+<h2 id="e4">Enhancement 4 — In-Process Semantic Embedding Index</h2>
+<span class="tag medium">Medium Complexity</span>
+
+<div class="section-card">
+  <h3>Goal</h3>
+  <p>
+    After the registry fetch completes (<code>persistedComplete = true</code>), build an in-memory
+    vector index over all registry server entries by embedding
+    <code>"name: {name}\ndescription: {description}"</code> for each entry using
+    <code>embed.Embed()</code> imported directly from the text-embedder package.
+    Index size: ~3000 × 768 × 4 bytes = ~8.8 MB.
+  </p>
+
+  <h3>New File to Create</h3>
+  <p><span class="file-path">internal/registry/embeddings.go</span></p>
+
+  <pre><code>package registry
+
+import (
+    "log"
+    "sort"
+    "strings"
+    "sync"
+
+    "github.com/guiperry/text-embedder/pkg/embed"
+)
+
+// serverVector pairs a registry cache entry with its pre-computed embedding.
+type serverVector struct {
+    Name        string
+    Description string
+    Version     string
+    RegistryURL string
+    Vector      []int32
+}
+
+// EmbeddingIndex holds pre-computed vectors for all registry entries.
+type EmbeddingIndex struct {
+    mu      sync.RWMutex
+    entries []serverVector
+    ready   bool
+}
+
+func NewEmbeddingIndex() *EmbeddingIndex {
+    return &EmbeddingIndex{}
+}
+
+// Build indexes all entries in the registry cache. Safe to call from a goroutine.
+// Replaces any prior index atomically.
+func (idx *EmbeddingIndex) Build(cache []map[string]interface{}) {
+    entries := make([]serverVector, 0, len(cache))
+    for _, sv := range cache {
+        name, _ := sv["name"].(string)
+        desc, _ := sv["description"].(string)
+        ver,  _ := sv["version"].(string)
+        url,  _ := sv["registry_url"].(string)
+        if name == "" {
+            continue
+        }
+        text := "name: " + name + "\ndescription: " + desc
+        entries = append(entries, serverVector{
+            Name:        name,
+            Description: desc,
+            Version:     ver,
+            RegistryURL: url,
+            Vector:      embed.Embed(text),
+        })
+    }
+
+    idx.mu.Lock()
+    idx.entries = entries
+    idx.ready   = true
+    idx.mu.Unlock()
+
+    log.Printf("[embeddings] index built: %d entries", len(entries))
+}
+
+// Len returns the number of indexed entries.
+func (idx *EmbeddingIndex) Len() int {
+    idx.mu.RLock()
+    defer idx.mu.RUnlock()
+    return len(idx.entries)
+}
+
+// Ready reports whether the index has been built at least once.
+func (idx *EmbeddingIndex) Ready() bool {
+    idx.mu.RLock()
+    defer idx.mu.RUnlock()
+    return idx.ready
+}
+
+// SemanticSearchResult is one ranked result from a semantic query.
+type SemanticSearchResult struct {
+    Name        string  `json:"name"`
+    Description string  `json:"description"`
+    Version     string  `json:"version"`
+    RegistryURL string  `json:"registry_url"`
+    Score       float64 `json:"score"`
+}
+
+// Search embeds query and returns the top-k most similar entries.
+func (idx *EmbeddingIndex) Search(query string, topK int) []SemanticSearchResult {
+    idx.mu.RLock()
+    entries := idx.entries
+    idx.mu.RUnlock()
+
+    if len(entries) == 0 || topK <= 0 {
+        return nil
+    }
+
+    qVec := embed.Embed(strings.TrimSpace(query))
+
+    type scored struct {
+        entry serverVector
+        score float64
+    }
+
+    scored_list := make([]scored, len(entries))
+    for i, e := range entries {
+        scored_list[i] = scored{entry: e, score: embed.CosineSimilarity(qVec, e.Vector)}
+    }
+
+    sort.Slice(scored_list, func(i, j int) bool {
+        return scored_list[i].score > scored_list[j].score
+    })
+
+    if topK > len(scored_list) {
+        topK = len(scored_list)
+    }
+
+    results := make([]SemanticSearchResult, topK)
+    for i := 0; i < topK; i++ {
+        results[i] = SemanticSearchResult{
+            Name:        scored_list[i].entry.Name,
+            Description: scored_list[i].entry.Description,
+            Version:     scored_list[i].entry.Version,
+            RegistryURL: scored_list[i].entry.RegistryURL,
+            Score:       scored_list[i].score,
+        }
+    }
+    return results
+}</code></pre>
+
+  <h3>Wire the index into MCPRegistryService</h3>
+  <p>
+    In <span class="file-path">internal/registry/service.go</span>, add an <code>EmbeddingIndex</code>
+    field and trigger a build after each successful batch fetch when <code>persistedComplete</code>
+    becomes true.
+  </p>
+
+  <h4>Add field to MCPRegistryService struct</h4>
+  <pre><code>type MCPRegistryService struct {
+    // ... existing fields ...
+    embeddingIndex *EmbeddingIndex
+}</code></pre>
+
+  <h4>Initialize in NewMCPRegistryService()</h4>
+  <pre><code>s := &MCPRegistryService{
+    // ... existing init ...
+    embeddingIndex: NewEmbeddingIndex(),
+}</code></pre>
+
+  <h4>Trigger indexing in triggerBatchFetch() after saveToDisk()</h4>
+  <pre><code>if s.persistedComplete && !s.embeddingIndex.Ready() {
+    go func() {
+        s.registryCacheMutex.RLock()
+        cache := make([]map[string]interface{}, len(s.registryCache))
+        copy(cache, s.registryCache)
+        s.registryCacheMutex.RUnlock()
+        s.embeddingIndex.Build(cache)
+    }()
+} else if s.embeddingIndex.Ready() {
+    // Registry is not yet complete; rebuild incrementally as new pages arrive.
+    go func() {
+        s.registryCacheMutex.RLock()
+        cache := make([]map[string]interface{}, len(s.registryCache))
+        copy(cache, s.registryCache)
+        s.registryCacheMutex.RUnlock()
+        s.embeddingIndex.Build(cache)
+    }()
+}</code></pre>
+
+  <h4>Update GetRegistryStatus() to include EmbeddingIndexed count</h4>
+  <pre><code>return RegistryStatus{
+    // ... existing fields ...
+    EmbeddingIndexed: s.embeddingIndex.Len(),
+}</code></pre>
+
+  <h4>Add a getter for the MCP server handler</h4>
+  <pre><code>func (s *MCPRegistryService) GetEmbeddingIndex() *EmbeddingIndex {
+    return s.embeddingIndex
+}</code></pre>
+</div>
+
+<!-- ─────────────────────────── ENHANCEMENT 5 ─────────────────────────── -->
+<h2 id="e5">Enhancement 5 — semantic_search_servers MCP Tool</h2>
+<span class="tag medium">Medium Complexity</span>
+<span style="margin-left:6px; color: var(--muted); font-size: 0.85em;">(depends on Enhancement 4)</span>
+
+<div class="section-card">
+  <h3>Goal</h3>
+  <p>
+    The primary mechanism for agent discovery. An agent describes what it needs in natural language
+    and receives ranked results from the full 3000+ registry using cosine similarity against the
+    pre-built embedding index.
+  </p>
+
+  <h3>Design Decision: Active Search is Primary</h3>
+  <div class="callout ok">
+    <strong>Confirmed design:</strong> Semantic search is <em>active</em> — the agent explicitly
+    calls this tool when it needs to discover servers. No semantic context is injected into every
+    message. The only passive injection is a one-time compact hint at MCP <code>initialize</code>
+    (see Enhancement 8). This keeps token cost at zero when server discovery is irrelevant to
+    the current task.
+  </div>
+
+  <h3>File to Modify</h3>
+  <p><span class="file-path">internal/mcpserver/handler.go</span></p>
+
+  <h3>Tool definition to add to the tools slice</h3>
+  <pre><code>{
+    Name:        "semantic_search_servers",
+    Description: "Find MCP servers using natural language. Describe what you need (e.g. 'interact with GitHub repositories', 'manage Kubernetes clusters', 'read and write files'). Returns the top matches ranked by semantic similarity across 3000+ servers. Use this instead of search_servers when keyword search is insufficient.",
+    InputSchema: inputSchema{
+        Type: "object",
+        Properties: map[string]propertySchema{
+            "query": {Type: "string", Description: "Natural language description of the capability you need."},
+            "limit": {Type: "number", Description: "Maximum results to return. Default 10, max 25."},
+        },
+        Required: []string{"query"},
+    },
+},</code></pre>
+
+  <h3>Tool handler case to add in handleToolCall()</h3>
+  <pre><code>case "semantic_search_servers":
+    var args struct {
+        Query string `json:"query"`
+        Limit int    `json:"limit"`
+    }
+    args.Limit = 10
+    json.Unmarshal(params.Arguments, &args)
+    if args.Query == "" {
+        return errorResponse(req.ID, -32602, "query is required")
+    }
+    if args.Limit <= 0 || args.Limit > 25 {
+        args.Limit = 10
+    }
+
+    idx := s.registry.GetEmbeddingIndex()
+    if !idx.Ready() {
+        return &rpcResponse{
+            JSONRPC: "2.0",
+            ID:      req.ID,
+            Result: map[string]interface{}{
+                "content": []map[string]string{{
+                    "type": "text",
+                    "text": "Semantic index is still building. Call get_registry_status to check progress, or use search_servers for keyword search in the meantime.",
+                }},
+            },
+        }
+    }
+
+    results := idx.Search(args.Query, args.Limit)
+    if len(results) == 0 {
+        return &rpcResponse{
+            JSONRPC: "2.0",
+            ID:      req.ID,
+            Result: map[string]interface{}{
+                "content": []map[string]string{{
+                    "type": "text",
+                    "text": "No matching servers found. Try broader terms.",
+                }},
+            },
+        }
+    }
+
+    var b strings.Builder
+    fmt.Fprintf(&b, "Top %d semantic matches for %q:\n\n", len(results), args.Query)
+    for i, r := range results {
+        fmt.Fprintf(&b, "%d. %s (v%s) — score: %.3f\n   %s\n",
+            i+1, r.Name, r.Version, r.Score, r.Description)
+        if r.RegistryURL != "" {
+            fmt.Fprintf(&b, "   Registry: %s\n", r.RegistryURL)
+        }
+        b.WriteString("\n")
+    }
+
+    return &rpcResponse{
+        JSONRPC: "2.0",
+        ID:      req.ID,
+        Result: map[string]interface{}{
+            "content": []map[string]string{{"type": "text", "text": b.String()}},
+        },
+    }</code></pre>
+</div>
+
+<!-- ─────────────────────────── ENHANCEMENT 6 ─────────────────────────── -->
+<h2 id="e6">Enhancement 6 — Persist Embedding Index to Disk</h2>
+<span class="tag medium">Medium Complexity</span>
+<span style="margin-left:6px; color: var(--muted); font-size: 0.85em;">(depends on Enhancement 4)</span>
+
+<div class="section-card">
+  <h3>Goal</h3>
+  <p>
+    Since <code>embed.Embed()</code> is deterministic, computed vectors never change for the same
+    text. Persist the index to <code>~/.cache/mcp-engine/embeddings.json</code> so that subsequent
+    process starts skip the re-index pass for already-computed entries. Only new registry entries
+    (those without a stored vector) need to be freshly embedded.
+  </p>
+
+  <h3>File to Modify</h3>
+  <p><span class="file-path">internal/registry/embeddings.go</span></p>
+  <p><span class="file-path">internal/registry/service.go</span></p>
+  <p><span class="file-path">internal/paths/paths.go</span></p>
+
+  <h3>Add embedding cache path helper to paths.go</h3>
+  <pre><code>func GetEmbeddingCachePath() (string, error) {
+    cacheDir, err := GetCacheDir()
+    if err != nil {
+        return "", err
+    }
+    return filepath.Join(cacheDir, "embeddings.json"), nil
+}</code></pre>
+
+  <h3>Persistence format (embeddings.json)</h3>
+  <pre><code>{
+  "model": "landmark-lattice-v1",
+  "dims": 768,
+  "updated_at": "2026-06-02T12:00:00Z",
+  "entries": [
+    {
+      "name": "server-name",
+      "description": "...",
+      "version": "1.0.0",
+      "registry_url": "...",
+      "vector": [1234, 5678, ...]
+    }
+  ]
+}</code></pre>
+
+  <h3>Methods to add to EmbeddingIndex in embeddings.go</h3>
+  <pre><code>import (
+    "encoding/json"
+    "os"
+    "time"
+
+    "mcp_engine/internal/paths"
+)
+
+type persistedEmbeddings struct {
+    Model     string         `json:"model"`
+    Dims      int            `json:"dims"`
+    UpdatedAt time.Time      `json:"updated_at"`
+    Entries   []serverVector `json:"entries"`
+}
+
+// SaveToDisk persists the current index to the embeddings cache file.
+func (idx *EmbeddingIndex) SaveToDisk() error {
+    cachePath, err := paths.GetEmbeddingCachePath()
+    if err != nil {
+        return err
+    }
+
+    idx.mu.RLock()
+    data := persistedEmbeddings{
+        Model:     embed.ModelID,
+        Dims:      embed.Dims,
+        UpdatedAt: time.Now(),
+        Entries:   idx.entries,
+    }
+    idx.mu.RUnlock()
+
+    raw, err := json.Marshal(data)
+    if err != nil {
+        return err
+    }
+
+    tmp := cachePath + ".tmp"
+    if err := os.WriteFile(tmp, raw, 0644); err != nil {
+        return err
+    }
+    return os.Rename(tmp, cachePath)
+}
+
+// LoadFromDisk restores a persisted index. Returns false if no file exists.
+func (idx *EmbeddingIndex) LoadFromDisk() bool {
+    cachePath, err := paths.GetEmbeddingCachePath()
+    if err != nil {
+        return false
+    }
+
+    raw, err := os.ReadFile(cachePath)
+    if err != nil {
+        return false
+    }
+
+    var data persistedEmbeddings
+    if err := json.Unmarshal(raw, &data); err != nil {
+        return false
+    }
+
+    // Discard if model changed.
+    if data.Model != embed.ModelID || data.Dims != embed.Dims {
+        log.Printf("[embeddings] model mismatch (%s vs %s), discarding cache", data.Model, embed.ModelID)
+        return false
+    }
+
+    idx.mu.Lock()
+    idx.entries = data.Entries
+    idx.ready   = len(data.Entries) > 0
+    idx.mu.Unlock()
+
+    log.Printf("[embeddings] loaded %d vectors from disk", len(data.Entries))
+    return true
+}</code></pre>
+
+  <h3>Update Build() to save after indexing</h3>
+  <p>At the end of <code>Build()</code>, add:</p>
+  <pre><code>if err := idx.SaveToDisk(); err != nil {
+    log.Printf("[embeddings] failed to persist index: %v", err)
+}</code></pre>
+
+  <h3>Load on startup in NewMCPRegistryService()</h3>
+  <pre><code>s := &MCPRegistryService{
+    // ... existing init ...
+    embeddingIndex: NewEmbeddingIndex(),
+}
+
+// Load persisted embeddings before registry data (faster agent readiness).
+if s.embeddingIndex.LoadFromDisk() {
+    log.Printf("[registry] embedding index pre-loaded from disk")
+}
+
+if err := s.loadFromDisk(); err != nil {
+    log.Printf("[registry] no persisted data to load: %v", err)
+}</code></pre>
+
+  <h3>Incremental Update Strategy</h3>
+  <p>
+    In <code>Build()</code>, build a lookup map of already-indexed names from the persisted
+    entries. Only call <code>embed.Embed()</code> for names not already in the map. This avoids
+    re-embedding thousands of entries on each 5-minute batch tick.
+  </p>
+  <pre><code>func (idx *EmbeddingIndex) Build(cache []map[string]interface{}) {
+    idx.mu.RLock()
+    existing := make(map[string]serverVector, len(idx.entries))
+    for _, e := range idx.entries {
+        existing[e.Name] = e
+    }
+    idx.mu.RUnlock()
+
+    newAdded := 0
+    entries := make([]serverVector, 0, len(cache))
+    for _, sv := range cache {
+        name, _ := sv["name"].(string)
+        desc, _ := sv["description"].(string)
+        ver,  _ := sv["version"].(string)
+        url,  _ := sv["registry_url"].(string)
+        if name == "" {
+            continue
+        }
+        if cached, ok := existing[name]; ok {
+            // Reuse pre-computed vector.
+            entries = append(entries, cached)
+            continue
+        }
+        text := "name: " + name + "\ndescription: " + desc
+        entries = append(entries, serverVector{
+            Name: name, Description: desc,
+            Version: ver, RegistryURL: url,
+            Vector: embed.Embed(text),
+        })
+        newAdded++
+    }
+
+    idx.mu.Lock()
+    idx.entries = entries
+    idx.ready   = true
+    idx.mu.Unlock()
+
+    log.Printf("[embeddings] index updated: %d total (%d newly embedded)", len(entries), newAdded)
+
+    if newAdded > 0 {
+        if err := idx.SaveToDisk(); err != nil {
+            log.Printf("[embeddings] failed to persist: %v", err)
+        }
+    }
+}</code></pre>
+</div>
+
+<!-- ─────────────────────────── ENHANCEMENT 7 ─────────────────────────── -->
+<h2 id="e7">Enhancement 7 — REST Endpoint for Semantic Search</h2>
+<span class="tag low">Low Complexity</span>
+<span style="margin-left:6px; color: var(--muted); font-size: 0.85em;">(depends on Enhancement 4)</span>
+
+<div class="section-card">
+  <h3>Goal</h3>
+  <p>
+    Expose the semantic search capability via the REST API so the GUI <code>ServerBrowser.tsx</code>
+    can offer a "Smart Search" mode and any external tool can query it.
+  </p>
+
+  <h3>File to Modify</h3>
+  <p><span class="file-path">internal/registry/handlers.go</span></p>
+
+  <h3>New handler method on MCPRegistryService</h3>
+  <pre><code>// SemanticSearchHandler handles GET /api/v1/mcp/servers/semantic-search?q=...&limit=10
+func (s *MCPRegistryService) SemanticSearchHandler(w http.ResponseWriter, r *http.Request) {
+    query := r.URL.Query().Get("q")
+    if query == "" {
+        jsonError(w, http.StatusBadRequest, "q parameter is required")
+        return
+    }
+
+    limitStr := r.URL.Query().Get("limit")
+    limit := 10
+    if limitStr != "" {
+        if n, err := strconv.Atoi(limitStr); err == nil && n > 0 && n <= 100 {
+            limit = n
+        }
+    }
+
+    if !s.embeddingIndex.Ready() {
+        jsonError(w, http.StatusServiceUnavailable, "semantic index is still building")
+        return
+    }
+
+    results := s.embeddingIndex.Search(query, limit)
+
+    w.Header().Set("Content-Type", "application/json")
+    json.NewEncoder(w).Encode(map[string]interface{}{
+        "query":   query,
+        "results": results,
+        "count":   len(results),
+        "model":   embed.ModelID,
+    })
+}</code></pre>
+
+  <h3>Register the route in RegisterHandlers()</h3>
+  <pre><code>mcpRouter.HandleFunc("/servers/semantic-search", s.SemanticSearchHandler).Methods("GET")</code></pre>
+
+  <h3>Add required imports to handlers.go</h3>
+  <pre><code>import (
+    "encoding/json"
+    "fmt"
+    "net/http"
+    "strconv"
+    "strings"
+
+    "github.com/gorilla/mux"
+    "github.com/guiperry/text-embedder/pkg/embed"
+)</code></pre>
+
+  <h3>New REST Endpoint Summary</h3>
+  <table>
+    <thead><tr><th>Method</th><th>Path</th><th>Parameters</th><th>Response</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>GET</code></td>
+        <td><code>/api/v1/mcp/servers/semantic-search</code></td>
+        <td><code>q</code> (required), <code>limit</code> (optional, default 10, max 100)</td>
+        <td>JSON: <code>{ query, results[], count, model }</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>GUI Integration Note</h3>
+  <p>
+    In <span class="file-path">gui/src/ServerBrowser.tsx</span>, add a toggle between
+    "Keyword Search" and "Smart Search" modes. Smart Search mode calls
+    <code>GET /api/v1/mcp/servers/semantic-search?q=...</code>.
+    The <span class="file-path">gui/src/api.ts</span> file should add the corresponding
+    fetch function:
+  </p>
+  <pre><code>export async function semanticSearchServers(query: string, limit = 10) {
+  const params = new URLSearchParams({ q: query, limit: String(limit) });
+  const res = await fetch(`/api/v1/mcp/servers/semantic-search?${params}`);
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}</code></pre>
+</div>
+
+<!-- ─────────────────────────── ENHANCEMENT 8 ─────────────────────────── -->
+<h2 id="e8">Enhancement 8 — MCP initialize Passive Context Injection</h2>
+<span class="tag low">Low Complexity</span>
+
+<div class="section-card">
+  <h3>Goal</h3>
+  <p>
+    At MCP protocol handshake time (<code>initialize</code> request), inject a single compact
+    hint into the <code>serverInfo</code> field. This gives the agent immediate awareness of the
+    registry's existence and the semantic search capability, without spending tokens on every
+    subsequent message turn.
+  </p>
+
+  <div class="callout ok">
+    <strong>Design decision:</strong> Active search is primary (agent calls
+    <code>semantic_search_servers</code> when relevant). Passive injection is <em>restricted</em>
+    to a one-time compact note inside the <code>initialize</code> response only — never injected
+    into individual tool responses or as a recurring context block.
+  </div>
+
+  <h3>File to Modify</h3>
+  <p><span class="file-path">internal/mcpserver/handler.go</span></p>
+
+  <h3>Update the initialize case in handleRequest()</h3>
+  <p>
+    The <code>Server</code> struct needs access to the registry to generate a live status line.
+    Update its fields and <code>NewServer()</code>:
+  </p>
+  <pre><code>// No struct change needed — s.registry is already a field.
+// Update the initialize response:
+
+case "initialize":
+    st := s.registry.GetRegistryStatus()
+    statusLine := fmt.Sprintf(
+        "%d curated + %d registry servers available",
+        st.CuratedCount, st.RegistryCount,
+    )
+    if st.EmbeddingIndexed > 0 {
+        statusLine += fmt.Sprintf(
+            " (%d semantically indexed — use semantic_search_servers for natural language queries)",
+            st.EmbeddingIndexed,
+        )
+    } else {
+        statusLine += " (use search_servers to find servers; semantic index is building)"
+    }
+    if st.FetchInProgress {
+        statusLine += " [fetch in progress]"
+    }
+
+    return &rpcResponse{
+        JSONRPC: "2.0",
+        ID:      req.ID,
+        Result: map[string]interface{}{
+            "protocolVersion": "2024-11-05",
+            "capabilities": map[string]interface{}{
+                "tools":     map[string]interface{}{},
+                "resources": map[string]interface{}{}, // populated in Enhancement 9
+            },
+            "serverInfo": map[string]string{
+                "name":    "mcp-engine",
+                "version": "0.2.0",
+                "status":  statusLine,
+            },
+        },
+    }</code></pre>
+
+  <h3>Example agent experience at startup</h3>
+  <pre><code>{
+  "serverInfo": {
+    "name":    "mcp-engine",
+    "version": "0.2.0",
+    "status":  "47 curated + 3142 registry servers available (3142 semantically indexed — use semantic_search_servers for natural language queries)"
+  }
+}</code></pre>
+
+  <p>
+    The agent reads this once during initialization and knows exactly what tools to invoke. No
+    recurring token cost. No additional system prompt injection required.
+  </p>
+</div>
+
+<!-- ─────────────────────────── ENHANCEMENT 9 ─────────────────────────── -->
+<h2 id="e9">Enhancement 9 — MCP Resources Support</h2>
+<span class="tag high">High Complexity</span>
+
+<div class="section-card">
+  <h3>Goal</h3>
+  <p>
+    Implement MCP resource capabilities so agents can <code>read</code> server catalogs as
+    documents rather than calling tools. Resources are semantically the right fit for
+    "what servers exist" — they represent data the agent can subscribe to or read on demand,
+    not an action to perform.
+  </p>
+
+  <h3>MCP Resources to Expose</h3>
+  <table>
+    <thead><tr><th>URI</th><th>Description</th><th>Content</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>mcp://registry/curated</code></td>
+        <td>Curated GitHub README servers with full metadata</td>
+        <td>JSON array of MCPServer objects</td>
+      </tr>
+      <tr>
+        <td><code>mcp://registry/status</code></td>
+        <td>Registry sync status</td>
+        <td>JSON RegistryStatus object</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout warn">
+    <strong>Note:</strong> <code>mcp://registry/all</code> (the full 3000-entry registry) is
+    intentionally excluded as a resource — it is too large to return in a single read. Use the
+    <code>list_registry_servers</code> tool with pagination instead, or
+    <code>semantic_search_servers</code> for targeted discovery.
+  </div>
+
+  <h3>File to Modify</h3>
+  <p><span class="file-path">internal/mcpserver/handler.go</span></p>
+
+  <h3>Add resources/list handler in handleRequest()</h3>
+  <pre><code>case "resources/list":
+    return &rpcResponse{
+        JSONRPC: "2.0",
+        ID:      req.ID,
+        Result: map[string]interface{}{
+            "resources": []map[string]interface{}{
+                {
+                    "uri":         "mcp://registry/curated",
+                    "name":        "Curated MCP Servers",
+                    "description": "Curated list of MCP servers parsed from the official GitHub README with full metadata.",
+                    "mimeType":    "application/json",
+                },
+                {
+                    "uri":         "mcp://registry/status",
+                    "name":        "Registry Status",
+                    "description": "Current sync status: server counts, fetch progress, and embedding index coverage.",
+                    "mimeType":    "application/json",
+                },
+            },
+        },
+    }</code></pre>
+
+  <h3>Add resources/read handler in handleRequest()</h3>
+  <pre><code>case "resources/read":
+    var params struct {
+        URI string `json:"uri"`
+    }
+    if err := json.Unmarshal(req.Params, &params); err != nil {
+        return errorResponse(req.ID, -32602, "invalid params")
+    }
+
+    switch params.URI {
+    case "mcp://registry/curated":
+        servers := s.registry.GetServers(registry.MCPServerFilter{})
+        data, _ := json.MarshalIndent(servers, "", "  ")
+        return &rpcResponse{
+            JSONRPC: "2.0",
+            ID:      req.ID,
+            Result: map[string]interface{}{
+                "contents": []map[string]interface{}{{
+                    "uri":      params.URI,
+                    "mimeType": "application/json",
+                    "text":     string(data),
+                }},
+            },
+        }
+
+    case "mcp://registry/status":
+        st := s.registry.GetRegistryStatus()
+        data, _ := json.MarshalIndent(st, "", "  ")
+        return &rpcResponse{
+            JSONRPC: "2.0",
+            ID:      req.ID,
+            Result: map[string]interface{}{
+                "contents": []map[string]interface{}{{
+                    "uri":      params.URI,
+                    "mimeType": "application/json",
+                    "text":     string(data),
+                }},
+            },
+        }
+
+    default:
+        return errorResponse(req.ID, -32002, "resource not found: "+params.URI)
+    }</code></pre>
+
+  <h3>Update capabilities in initialize response</h3>
+  <p>
+    The <code>capabilities</code> block in Enhancement 8's <code>initialize</code> response
+    already includes <code>"resources": map[string]interface{}{}</code> — this is sufficient
+    to signal resource support to MCP clients.
+  </p>
+</div>
+
+<!-- ─────────────────────────── ENHANCEMENT 10 ─────────────────────────── -->
+<h2 id="e10">Enhancement 10 — Registry Entry Enrichment</h2>
+<span class="tag medium">Medium Complexity</span>
+
+<div class="section-card">
+  <h3>Goal</h3>
+  <p>
+    Registry API entries contain only <code>name</code>, <code>description</code>, and
+    <code>version</code>. Curated GitHub README servers have <code>category</code>,
+    <code>type</code>, <code>install_command</code>, <code>run_command</code>, and
+    <code>tags</code>. Where a registry entry's name matches a curated server name,
+    merge the curated metadata into the registry entry to improve search result quality.
+  </p>
+
+  <h3>File to Modify</h3>
+  <p><span class="file-path">internal/registry/service.go</span></p>
+
+  <h3>New method on MCPRegistryService</h3>
+  <pre><code>// EnrichRegistryCache merges curated server metadata into matching registry entries.
+// Call this after SyncWithGitHub() completes and registry cache has entries.
+// Safe to call from a goroutine; takes a snapshot of both caches to avoid lock contention.
+func (s *MCPRegistryService) EnrichRegistryCache() {
+    s.mutex.RLock()
+    curated := make(map[string]*MCPServer, len(s.servers))
+    for k, v := range s.servers {
+        curated[strings.ToLower(v.Name)] = v
+    }
+    s.mutex.RUnlock()
+
+    s.registryCacheMutex.Lock()
+    for i, entry := range s.registryCache {
+        name, _ := entry["name"].(string)
+        if name == "" {
+            continue
+        }
+        sv, ok := curated[strings.ToLower(name)]
+        if !ok {
+            continue
+        }
+        // Enrich with curated metadata (never overwrite name/description/version).
+        if sv.Category != "" {
+            s.registryCache[i]["category"] = sv.Category
+        }
+        if sv.Type != "" {
+            s.registryCache[i]["type"] = sv.Type
+        }
+        if sv.InstallCommand != "" {
+            s.registryCache[i]["install_command"] = sv.InstallCommand
+        }
+        if sv.RunCommand != "" {
+            s.registryCache[i]["run_command"] = sv.RunCommand
+        }
+        if len(sv.Tags) > 0 {
+            s.registryCache[i]["tags"] = sv.Tags
+        }
+        if sv.Repository != "" {
+            s.registryCache[i]["repository"] = sv.Repository
+        }
+    }
+    s.registryCacheMutex.Unlock()
+
+    log.Printf("[registry] enrichment pass complete")
+}</code></pre>
+
+  <h3>Call EnrichRegistryCache() in Start()</h3>
+  <pre><code>func (s *MCPRegistryService) Start(ctx context.Context) error {
+    if err := s.SyncWithGitHub(ctx); err != nil {
+        log.Printf("[registry] initial sync warning: %v", err)
+    }
+    // Enrich any already-cached registry entries with README metadata.
+    go s.EnrichRegistryCache()
+    go s.periodicRegistryFetch(ctx)
+    return nil
+}</code></pre>
+
+  <h3>Also call after SyncWithGitHub() completes in triggerBatchFetch()</h3>
+  <pre><code>// After saving to disk, enrich new entries:
+go s.EnrichRegistryCache()</code></pre>
+
+  <div class="callout">
+    <strong>Effect on semantic search:</strong> Because enrichment adds tags and category words to
+    the stored server data, re-building the embedding index after enrichment will produce slightly
+    different (better) vectors. The incremental build in Enhancement 6 handles this — enriched
+    entries that were already indexed will be re-embedded if their stored text has changed.
+    To support this, the <code>Build()</code> function should compare the stored text (regenerated
+    from <code>"name: {name}\ndescription: {desc}"</code>) rather than just the name when deciding
+    whether to reuse a cached vector.
+  </div>
+</div>
+
+<!-- ─────────────────────────── IMPLEMENTATION ORDER ─────────────────────────── -->
+<h2 id="order">Implementation Order &amp; Task Checklist</h2>
+
+<div class="section-card">
+  <table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Task</th>
+        <th>Files Touched</th>
+        <th>Complexity</th>
+        <th>Depends On</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>0</td>
+        <td>Add <code>github.com/guiperry/text-embedder v0.1.3</code> to go.mod; run <code>go mod tidy</code></td>
+        <td><code>go.mod</code>, <code>go.sum</code></td>
+        <td><span class="tag low">Low</span></td>
+        <td>—</td>
+      </tr>
+      <tr>
+        <td>1a</td>
+        <td>Export <code>GenerateServerID</code> in service.go; extend search_servers to scan registry cache</td>
+        <td><code>internal/registry/service.go</code>, <code>internal/mcpserver/handler.go</code></td>
+        <td><span class="tag low">Low</span></td>
+        <td>—</td>
+      </tr>
+      <tr>
+        <td>2</td>
+        <td>Add <code>RegistryStatus</code> struct and <code>GetRegistryStatus()</code>; add <code>get_registry_status</code> tool</td>
+        <td><code>internal/registry/service.go</code>, <code>internal/mcpserver/handler.go</code></td>
+        <td><span class="tag low">Low</span></td>
+        <td>—</td>
+      </tr>
+      <tr>
+        <td>3</td>
+        <td>Add <code>list_registry_servers</code> tool with offset/limit pagination</td>
+        <td><code>internal/mcpserver/handler.go</code></td>
+        <td><span class="tag low">Low</span></td>
+        <td>—</td>
+      </tr>
+      <tr>
+        <td>10</td>
+        <td>Add <code>EnrichRegistryCache()</code>; call in Start() and after batch fetch</td>
+        <td><code>internal/registry/service.go</code></td>
+        <td><span class="tag medium">Medium</span></td>
+        <td>—</td>
+      </tr>
+      <tr>
+        <td>4</td>
+        <td>Create <code>internal/registry/embeddings.go</code>; wire <code>EmbeddingIndex</code> into <code>MCPRegistryService</code></td>
+        <td><code>internal/registry/embeddings.go</code> (new), <code>internal/registry/service.go</code></td>
+        <td><span class="tag medium">Medium</span></td>
+        <td>0</td>
+      </tr>
+      <tr>
+        <td>6</td>
+        <td>Add <code>SaveToDisk()</code> / <code>LoadFromDisk()</code> to EmbeddingIndex; add path helper</td>
+        <td><code>internal/registry/embeddings.go</code>, <code>internal/paths/paths.go</code></td>
+        <td><span class="tag medium">Medium</span></td>
+        <td>4</td>
+      </tr>
+      <tr>
+        <td>5</td>
+        <td>Add <code>semantic_search_servers</code> MCP tool</td>
+        <td><code>internal/mcpserver/handler.go</code></td>
+        <td><span class="tag medium">Medium</span></td>
+        <td>4</td>
+      </tr>
+      <tr>
+        <td>8</td>
+        <td>Update <code>initialize</code> response with live status line; bump version to 0.2.0</td>
+        <td><code>internal/mcpserver/handler.go</code></td>
+        <td><span class="tag low">Low</span></td>
+        <td>2</td>
+      </tr>
+      <tr>
+        <td>7</td>
+        <td>Add <code>SemanticSearchHandler</code>; register REST route; add GUI api.ts function</td>
+        <td><code>internal/registry/handlers.go</code>, <code>gui/src/api.ts</code></td>
+        <td><span class="tag low">Low</span></td>
+        <td>4</td>
+      </tr>
+      <tr>
+        <td>9</td>
+        <td>Add <code>resources/list</code> and <code>resources/read</code> handlers; update capabilities</td>
+        <td><code>internal/mcpserver/handler.go</code></td>
+        <td><span class="tag high">High</span></td>
+        <td>2</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Implementation Checklist</h3>
+  <ul class="checklist">
+    <li>Add <code>github.com/guiperry/text-embedder v0.1.3</code> to go.mod</li>
+    <li>Run <code>go mod tidy</code> to generate go.sum entries</li>
+    <li>Export <code>GenerateServerID</code> in <code>internal/registry/service.go</code></li>
+    <li>Add <code>SearchRegistryCache(query string)</code> method to <code>MCPRegistryService</code></li>
+    <li>Update <code>case "search_servers":</code> in <code>handler.go</code> to merge both sources</li>
+    <li>Add <code>RegistryStatus</code> struct and <code>GetRegistryStatus()</code> to service.go</li>
+    <li>Add <code>get_registry_status</code> tool definition and handler case in handler.go</li>
+    <li>Add <code>list_registry_servers</code> tool definition and handler case in handler.go</li>
+    <li>Add <code>"context"</code> import to handler.go</li>
+    <li>Add <code>EnrichRegistryCache()</code> to service.go; call in <code>Start()</code> and in <code>triggerBatchFetch()</code></li>
+    <li>Create <code>internal/registry/embeddings.go</code> with <code>EmbeddingIndex</code>, <code>serverVector</code>, <code>SemanticSearchResult</code></li>
+    <li>Add <code>embeddingIndex *EmbeddingIndex</code> field to <code>MCPRegistryService</code> struct</li>
+    <li>Initialize <code>embeddingIndex</code> in <code>NewMCPRegistryService()</code></li>
+    <li>Load persisted embeddings in <code>NewMCPRegistryService()</code> before registry data</li>
+    <li>Trigger incremental <code>Build()</code> from <code>triggerBatchFetch()</code></li>
+    <li>Add <code>GetEmbeddingIndex()</code> getter to <code>MCPRegistryService</code></li>
+    <li>Update <code>GetRegistryStatus()</code> to populate <code>EmbeddingIndexed</code> field</li>
+    <li>Add <code>GetEmbeddingCachePath()</code> to <code>internal/paths/paths.go</code></li>
+    <li>Add <code>SaveToDisk()</code> and <code>LoadFromDisk()</code> to <code>EmbeddingIndex</code></li>
+    <li>Update <code>Build()</code> to reuse cached vectors incrementally and save after new entries</li>
+    <li>Add <code>semantic_search_servers</code> tool definition and handler case in handler.go</li>
+    <li>Update <code>case "initialize":</code> in handler.go to inject live status line into serverInfo</li>
+    <li>Bump serverInfo version to <code>"0.2.0"</code></li>
+    <li>Add <code>SemanticSearchHandler()</code> to <code>internal/registry/handlers.go</code></li>
+    <li>Register <code>GET /api/v1/mcp/servers/semantic-search</code> route in <code>RegisterHandlers()</code></li>
+    <li>Add <code>semanticSearchServers()</code> fetch function to <code>gui/src/api.ts</code></li>
+    <li>Add Smart Search toggle to <code>gui/src/ServerBrowser.tsx</code></li>
+    <li>Add <code>case "resources/list":</code> handler in handler.go</li>
+    <li>Add <code>case "resources/read":</code> handler in handler.go</li>
+    <li>Add <code>"resources": map[string]interface{}{}</code> to <code>initialize</code> capabilities block</li>
+    <li>Run <code>go build ./...</code> and verify no compile errors</li>
+    <li>Run <code>go test ./...</code> and ensure existing tests pass</li>
+    <li>Test: start binary with <code>--mcp-server</code>, send <code>initialize</code> JSON-RPC, verify status line appears</li>
+    <li>Test: call <code>get_registry_status</code> tool, verify counts returned</li>
+    <li>Test: call <code>search_servers</code> with a query, verify results include registry entries</li>
+    <li>Test: call <code>list_registry_servers</code> with <code>offset=0 limit=5</code>, verify pagination header</li>
+    <li>Test: wait for registry fetch to complete, then call <code>semantic_search_servers</code>, verify ranked results</li>
+    <li>Test: <code>curl "http://localhost:9801/api/v1/mcp/servers/semantic-search?q=kubernetes&amp;limit=5"</code></li>
+    <li>Test: <code>resources/list</code> returns two URIs; <code>resources/read mcp://registry/curated</code> returns JSON</li>
+  </ul>
+</div>
+
+<!-- ─────────────────────────── TESTING NOTES ─────────────────────────── -->
+<h2 id="testing">Testing Notes</h2>
+
+<div class="section-card">
+  <h3>Manual MCP Protocol Testing</h3>
+  <p>The MCP stdio server can be tested by piping JSON-RPC messages through the binary:</p>
+  <pre><code># Initialize
+echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}' \
+  | ./build/mcp-engine --mcp-server
+
+# List tools
+echo '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' | ./build/mcp-engine --mcp-server
+
+# Call get_registry_status
+echo '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_registry_status","arguments":{}}}' \
+  | ./build/mcp-engine --mcp-server
+
+# Call semantic_search_servers
+echo '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"semantic_search_servers","arguments":{"query":"manage kubernetes clusters","limit":5}}}' \
+  | ./build/mcp-engine --mcp-server</code></pre>
+
+  <h3>Embedding Index Timing</h3>
+  <p>
+    The embedding index builds asynchronously. In MCP server mode (<code>--mcp-server</code>),
+    the index is pre-loaded from disk if available; otherwise it builds from <code>s.registryCache</code>
+    which is also loaded from disk. This means that after the first API server run that completes
+    the registry fetch and builds the index, subsequent MCP server mode starts will have the index
+    immediately available from the <code>embeddings.json</code> cache file.
+  </p>
+
+  <h3>Expected Tool Count After All Enhancements</h3>
+  <table>
+    <thead><tr><th>Tool Name</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td><code>list_servers</code></td><td>Existing (unchanged — curated only)</td></tr>
+      <tr><td><code>get_server</code></td><td>Existing (unchanged)</td></tr>
+      <tr><td><code>search_servers</code></td><td>Enhanced — now searches both sources</td></tr>
+      <tr><td><code>get_registry_status</code></td><td>New (Enhancement 2)</td></tr>
+      <tr><td><code>list_registry_servers</code></td><td>New (Enhancement 3)</td></tr>
+      <tr><td><code>semantic_search_servers</code></td><td>New (Enhancement 5)</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Build Command</h3>
+  <pre><code>cd /home/gperry/Documents/GitHub/MCPEngine
+go build -o build/mcp-engine ./cmd/mcpengine/
+./build/mcp-engine --mcp-server  # MCP mode
+./build/mcp-engine               # API server mode (default port 9801)</code></pre>
+</div>
+
+<hr/>
+<p style="color: var(--muted); font-size: 0.85em; text-align: center;">
+  MCPEngine Enhancement Specification — 2026-06-02 — All enhancements target the Go source at
+  <code>/home/gperry/Documents/GitHub/MCPEngine</code> and use
+  <code>github.com/guiperry/text-embedder v0.1.3</code> as a direct module dependency.
+</p>
+
+</body>
+</html>
