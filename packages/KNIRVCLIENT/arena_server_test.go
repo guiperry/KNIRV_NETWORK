@@ -12,6 +12,17 @@ func TestArenaHandlerServesIndexAndFallsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("arenaHandler: %v", err)
 	}
+	// The bundle is embedded only after `make client-arena`. Without it the handler
+	// must answer 503 with the build hint and must not serve an empty page. With it,
+	// the Arena index must be served at /arena/ and client routes must fall back to it.
+	probe := httptest.NewRecorder()
+	h.ServeHTTP(probe, httptest.NewRequest(http.MethodGet, "/arena/", nil))
+	if probe.Code == http.StatusServiceUnavailable {
+		if !strings.Contains(probe.Body.String(), "make client-arena") {
+			t.Fatalf("503 without build hint: %q", probe.Body.String())
+		}
+		return
+	}
 	for _, path := range []string{"/arena/", "/arena/some/client/route"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))

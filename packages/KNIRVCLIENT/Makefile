@@ -287,24 +287,18 @@ help:
 	@echo ""
 
 # ---------------------------------------------------------------------------
-# KNIRVARENA, embedded in the desktop client (see arena_server.go).
-# arena/ is a copy of KNIRV_NETWORK/packages/KNIRVARENA; arena/SUBTREE_SOURCE
-# records the source commit. Re-sync with `make arena-sync` and rebuild.
+# KNIRVARENA, embedded in the desktop client via pkg/arena (Go only).
+# The Arena source is KNIRVARENA_DIR (default ../KNIRVARENA). The build reads
+# the live checkout each time, so nothing is copied by hand and no sync marker
+# file is kept. The build record lands in pkg/arena/dist/build-info.json.
 # ---------------------------------------------------------------------------
-ARENA_SOURCE ?= $(abspath ../../../KNIRV_NETWORK/packages/KNIRVARENA)
+KNIRVARENA_DIR ?= ../KNIRVARENA
 
-.PHONY: client-arena arena-sync arena-test
+.PHONY: client-arena arena-test
 
 client-arena:
-	cd arena && npm ci --no-audit --no-fund && npx vite build --outDir dist --emptyOutDir
+	go run ./pkg/arena/cmd/arenabuild -src "$(KNIRVARENA_DIR)" -out pkg/arena/dist
 	go build ./...
 
-arena-sync:
-	@test -d "$(ARENA_SOURCE)" || (echo "KNIRVARENA source not found at $(ARENA_SOURCE); set ARENA_SOURCE" && exit 1)
-	rsync -a --delete --exclude=node_modules --exclude=coverage --exclude=dist-pwa --exclude=test-results --exclude=temp --exclude=dist --exclude=.git --exclude=SUBTREE_SOURCE "$(ARENA_SOURCE)"/ arena/
-	@printf 'source: KNIRV_NETWORK/packages/KNIRVARENA\nsource_commit: %s\nlast_path_commit: %s\nsynced_at: %s\n' \
-		"$$(git -C "$(ARENA_SOURCE)/../.." rev-parse HEAD)" "$$(git -C "$(ARENA_SOURCE)/../.." log -1 --format=%h -- packages/KNIRVARENA)" "$$(date -u +%Y-%m-%d)" > arena/SUBTREE_SOURCE
-	@echo "Synced KNIRVARENA into arena/. Run make client-arena to rebuild the embedded bundle."
-
 arena-test:
-	cd arena && NODE_OPTIONS=--max-old-space-size=4096 KNIRVSDK_ROOT="$(abspath ../../../KNIRV_NETWORK/packages/KNIRVSDK)" npx tsc -b && NODE_OPTIONS=--max-old-space-size=4096 npx jest --config config/jest.config.cjs --coverage=false
+	cd "$(KNIRVARENA_DIR)" && NODE_OPTIONS=--max-old-space-size=4096 KNIRVSDK_ROOT="$(abspath $(KNIRVARENA_DIR)/../KNIRVSDK)" npx tsc -b && NODE_OPTIONS=--max-old-space-size=4096 npx jest --config config/jest.config.cjs --coverage=false
