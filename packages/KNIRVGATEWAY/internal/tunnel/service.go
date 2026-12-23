@@ -121,6 +121,20 @@ func (s *Service) Stop(ctx context.Context) error {
 	return nil
 }
 
+// TunnelManager returns the service's tunnel manager: the same instance the
+// handler, the control listener and the public relay listener use. Startup
+// wiring (T-232 W2) installs the relay ticket gate on it.
+func (s *Service) TunnelManager() *TunnelManager {
+	return s.tunnelManager
+}
+
+// RegistryManager returns the service's registry manager: the same instance the
+// handler and the control listener use. Startup wiring attaches the DHT
+// resource directory to it.
+func (s *Service) RegistryManager() *RegistryManager {
+	return s.registryManager
+}
+
 // GetHandler returns the HTTP handler for tunnel registry routes
 func (s *Service) GetHandler() *Handler {
 	return s.handler
