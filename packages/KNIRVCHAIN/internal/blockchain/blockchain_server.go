@@ -26,6 +26,7 @@ import (
 	"KNIRVCHAIN/internal/utils"
 
 	"github.com/gorilla/mux"
+	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/multiformats/go-multiaddr"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -1158,8 +1159,9 @@ func (bcs *BlockchainServer) handleHealth(w http.ResponseWriter, r *http.Request
 	if deadLoops == nil {
 		deadLoops = []string{}
 	}
-	// Sync state for the Client service manager (T-660). peer_count is not
-	// reported yet: DiscoveryService has no cheap connected-peer count.
+	// Sync state for the Client service manager (T-660). peer_count is the number
+	// of connected libp2p peers, read from the discovery manager's host when it
+	// exposes one (DiscoveryManager.GetHost). Stubs without a host report 0.
 	var height uint64
 	chainID := ""
 	if bcs.BlockchainPtr != nil {
@@ -1173,7 +1175,23 @@ func (bcs *BlockchainServer) handleHealth(w http.ResponseWriter, r *http.Request
 		"dead_loops": deadLoops,
 		"chain_id":   chainID,
 		"height":     height,
+		"peer_count": bcs.connectedPeerCount(),
 	})
+}
+
+// connectedPeerCount returns the number of libp2p peers currently connected to
+// this node. It returns 0 when there is no discovery manager, when it does not
+// expose a host, or when the host is nil.
+func (bcs *BlockchainServer) connectedPeerCount() int {
+	hp, ok := bcs.discoveryManager.(interface{ GetHost() host.Host })
+	if !ok {
+		return 0
+	}
+	h := hp.GetHost()
+	if h == nil {
+		return 0
+	}
+	return len(h.Network().Peers())
 }
 
 func (bcs *BlockchainServer) handleURIGenerator(w http.ResponseWriter, r *http.Request) {
