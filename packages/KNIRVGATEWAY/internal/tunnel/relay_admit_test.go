@@ -539,7 +539,7 @@ func TestNothingInstallsOrLoadsAGateInProductionYet(t *testing.T) {
 		wants int             // total occurrences allowed across the allowed files
 	}
 	rules := []rule{
-		{"SetResourceTicketGate", map[string]bool{"relay_admit.go": true}, 1},
+		{"SetResourceTicketGate", map[string]bool{"relay_admit.go": true, "gate_wiring.go": true}, 1},
 		{"NewResourceTicketGate", map[string]bool{"resource_ticket.go": true, "gate_config.go": true}, 1},
 		{"LoadGateConfig", map[string]bool{"gate_config.go": true}, 1},
 		{"LoadPriceTable", map[string]bool{"price_table.go": true}, 1},

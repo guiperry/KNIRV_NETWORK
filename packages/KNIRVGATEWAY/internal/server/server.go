@@ -186,6 +186,9 @@ func New(cfg *config.Config, webguiStaticDir string, logger *zap.Logger, db ...*
 		tunnelConfig.RelayServerPeerID = dhtMgr.GetPeerID()
 	}
 
+	// T-232 W5 (HELD, Q454/OQ-37 chain; authored only): relay resource ticket gate + DHT directory.
+	wireGatewayTrust(tunnelSvc, dhtMgr, cfg, logger)
+
 	s := &Server{
 		config:          cfg,
 		sessionManager:  session.NewManager(cfg.SessionSecret),
