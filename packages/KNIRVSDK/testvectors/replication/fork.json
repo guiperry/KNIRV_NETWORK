@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "local": {
+    "version": 1,
+    "network_id": "knirv-testnet",
+    "oracle_chain_id": "knirvoracle-1",
+    "owner_address": "knirv1tp7fhly84qm6q4hhzmp0nh5frtdugmysmhj79g",
+    "epoch": 1,
+    "seq": 2,
+    "mmr_size": 13,
+    "mmr_root": "aab",
+    "registry_hash": "r2",
+    "state_log_size": 6,
+    "state_root": "s2",
+    "aux_hash": "x1",
+    "consensus_height": 101,
+    "produced_at": 1800000030,
+    "prev_head_hash": "be66abc91b2ef5af69e943606e562943bcb34d1c2c1b335d829812a254079d09"
+  },
+  "local_hash": "0376af88e2f5f1f8a1b715a3fffaf36a1abc6e2eb972f45f2d25ffd5965934fb",
+  "cases": [
+    {
+      "name": "prev_hash_mismatch",
+      "next": {
+        "version": 1,
+        "network_id": "knirv-testnet",
+        "oracle_chain_id": "knirvoracle-1",
+        "owner_address": "knirv1tp7fhly84qm6q4hhzmp0nh5frtdugmysmhj79g",
+        "epoch": 1,
+        "seq": 3,
+        "mmr_size": 16,
+        "mmr_root": "aabb",
+        "registry_hash": "r3",
+        "state_log_size": 8,
+        "state_root": "s3",
+        "aux_hash": "x1",
+        "consensus_height": 102,
+        "produced_at": 1800000060,
+        "prev_head_hash": "not-the-local-head"
+      },
+      "expect": "diverged:prev"
+    },
+    {
+      "name": "mmr_size_decreased",
+      "next": {
+        "version": 1,
+        "network_id": "knirv-testnet",
+        "oracle_chain_id": "knirvoracle-1",
+        "owner_address": "knirv1tp7fhly84qm6q4hhzmp0nh5frtdugmysmhj79g",
+        "epoch": 1,
+        "seq": 3,
+        "mmr_size": 12,
+        "mmr_root": "aabb",
+        "registry_hash": "r3",
+        "state_log_size": 8,
+        "state_root": "s3",
+        "aux_hash": "x1",
+        "consensus_height": 102,
+        "produced_at": 1800000060,
+        "prev_head_hash": "0376af88e2f5f1f8a1b715a3fffaf36a1abc6e2eb972f45f2d25ffd5965934fb"
+      },
+      "expect": "diverged:mmr_size_decreased"
+    },
+    {
+      "name": "epoch_decreased",
+      "next": {
+        "version": 1,
+        "network_id": "knirv-testnet",
+        "oracle_chain_id": "knirvoracle-1",
+        "owner_address": "knirv1tp7fhly84qm6q4hhzmp0nh5frtdugmysmhj79g",
+        "epoch": 0,
+        "seq": 3,
+        "mmr_size": 16,
+        "mmr_root": "aabb",
+        "registry_hash": "r3",
+        "state_log_size": 8,
+        "state_root": "s3",
+        "aux_hash": "x1",
+        "consensus_height": 102,
+        "produced_at": 1800000060,
+        "prev_head_hash": "0376af88e2f5f1f8a1b715a3fffaf36a1abc6e2eb972f45f2d25ffd5965934fb"
+      },
+      "expect": "diverged:epoch_decreased"
+    },
+    {
+      "name": "replayed_old_head",
+      "next": {
+        "version": 1,
+        "network_id": "knirv-testnet",
+        "oracle_chain_id": "knirvoracle-1",
+        "owner_address": "knirv1tp7fhly84qm6q4hhzmp0nh5frtdugmysmhj79g",
+        "epoch": 1,
+        "seq": 1,
+        "mmr_size": 10,
+        "mmr_root": "aa",
+        "registry_hash": "r1",
+        "state_log_size": 4,
+        "state_root": "s1",
+        "aux_hash": "x1",
+        "consensus_height": 100,
+        "produced_at": 1800000000,
+        "prev_head_hash": ""
+      },
+      "expect": "old"
+    },
+    {
+      "name": "gap_two_ahead",
+      "next": {
+        "version": 1,
+        "network_id": "knirv-testnet",
+        "oracle_chain_id": "knirvoracle-1",
+        "owner_address": "knirv1tp7fhly84qm6q4hhzmp0nh5frtdugmysmhj79g",
+        "epoch": 1,
+        "seq": 4,
+        "mmr_size": 19,
+        "mmr_root": "aabbb",
+        "registry_hash": "r4",
+        "state_log_size": 10,
+        "state_root": "s4",
+        "aux_hash": "x1",
+        "consensus_height": 103,
+        "produced_at": 1800000090,
+        "prev_head_hash": "5237ec248cfbc79f855f98bcb0870b0175855d0ba43e205506ff7f5fdb85121e"
+      },
+      "expect": "gap"
+    }
+  ]
+}

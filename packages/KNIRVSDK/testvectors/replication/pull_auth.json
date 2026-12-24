@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "domain": "knirv.replication",
+  "purpose": "replication-pull",
+  "cases": [
+    {
+      "name": "canonical_pull",
+      "request": {
+        "chain_id": "knirvoracle-1",
+        "head_seq_seen": 2,
+        "nonce": "n-0001",
+        "ts": 1800000100
+      },
+      "canonical": "{\"chain_id\":\"knirvoracle-1\",\"head_seq_seen\":2,\"nonce\":\"n-0001\",\"ts\":1800000100}",
+      "sha256": "e519061e0bb5a0c12016b141e437c512b08f8f3a607db3b67dbe39a1026c88ee"
+    }
+  ]
+}
