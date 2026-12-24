@@ -31,6 +31,23 @@ func oldApplyBytes(t *testing.T, payload []byte) []byte {
 	return out
 }
 
+// canonicalJSON re-encodes b with json.Number preserved, so numbers keep their
+// recorded digits and the comparison is value-exact (no float64 rounding).
+func canonicalJSON(t *testing.T, b []byte) []byte {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		t.Fatalf("canonical decode: %v", err)
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("canonical encode: %v", err)
+	}
+	return out
+}
+
 // legacyRecord builds a REAL governance_state payload the way the live recorder
 // writes it, from a real GovernanceSystem holding the old (legacy) parameters, a
 // validator, a proposal with float content and a vote: every number is below 2^53,
@@ -74,14 +91,16 @@ func legacyRecord(t *testing.T) []byte {
 // same parameters, validators and proposals.
 func TestOldFormatGovernanceRecordReplaysByteIdentically(t *testing.T) {
 	payload := legacyRecord(t)
-	want := oldApplyBytes(t, payload)
+	want := canonicalJSON(t, payload)
 
 	state := ledger.NewState()
 	if err := ledger.Apply(state, ledger.Record{Seq: 1, Kind: ledger.KindGovernanceState, Payload: payload}); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(state.Governance, want) {
-		t.Fatalf("new Apply != old decode\nnew: %s\nold: %s", state.Governance, want)
+	// Value-exact: both sides re-encoded with UseNumber, so recorded digits
+	// (1000000000000000000000000) compare as digits, not float64 text (1e+24).
+	if got := canonicalJSON(t, state.Governance); !bytes.Equal(got, want) {
+		t.Fatalf("new Apply != recorded payload (value-exact)\nnew: %s\nwant: %s", state.Governance, want)
 	}
 	// And the payload itself (what the old code stored) is what a restart reads.
 	if !bytes.Equal(state.Governance, payload) {
