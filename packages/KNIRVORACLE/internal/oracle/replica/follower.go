@@ -24,6 +24,7 @@ import (
 	"github.com/guiperry/knirv-sdk-go/replication"
 	"github.com/knirvcorp/knirvoracle/internal/oracle/ledger"
 	"github.com/knirvcorp/knirvoracle/internal/oracle/mmr"
+	"github.com/knirvcorp/knirvoracle/internal/oracle/promotion"
 	"github.com/knirvcorp/knirvoracle/internal/oracle/types"
 )
 
@@ -38,7 +39,30 @@ var (
 	// of the signed history, so it never marks the follower diverged (FINDINGS
 	// M4). Errors carrying it also match ErrGap, so callers try the next source.
 	ErrSourceFault = errors.New("replica: source data does not match its signed head")
+
+	// ErrStaleEpoch refuses a correctly signed head whose epoch is below the
+	// replica's epoch high-water (T-222 E2, design §3.6): a fenced old active.
+	// It is a refusal, not a fork: the mirror is kept and never marked
+	// diverged. It also matches ErrGap, so callers try the next source.
+	ErrStaleEpoch = errors.New("replica: head epoch is below the epoch high-water (stale_epoch)")
+
+	// ErrEpochGap refuses a head more than one epoch above the high-water: a
+	// promotion this replica has not seen. The head is never applied; the
+	// standby pauses until the intermediate heads are supplied. It matches ErrGap.
+	ErrEpochGap = errors.New("replica: head epoch skips a promotion (epoch_gap)")
+
+	// ErrEpochInvalid refuses a head with epoch 0 (fail closed). It matches ErrGap.
+	ErrEpochInvalid = errors.New("replica: head epoch 0 is invalid (invalid_epoch)")
 )
+
+// EpochHighWater is the replica's durable, raise-only epoch high-water (T-222
+// E1; *promotion.HighWater satisfies it). The follower classifies every
+// verified head against it with promotion.ClassifyEpoch, before Compare.
+type EpochHighWater interface {
+	Epoch() uint64
+	Bootstrap(snapshotHeadEpoch uint64) error
+	Raise(epoch uint64) error
+}
 
 // sourceFault wraps a data-mismatch error as a recoverable source fault. Any
 // ErrDiverged inside detail is flattened to text so the result does not match
@@ -106,6 +130,11 @@ type Status struct {
 	Paused            bool     `json:"paused"`
 	PausedReason      string   `json:"paused_reason,omitempty"` // why paused, when known (PausedReasonRateLimited)
 	UnverifiedClasses []string `json:"unverified_classes,omitempty"`
+	// EpochHighWater is the replica's epoch high-water (0 = none installed or
+	// bootstrap). EpochRefusal is the last epoch refusal (stale_epoch,
+	// epoch_gap, invalid_epoch); a later applied head clears it.
+	EpochHighWater uint64 `json:"epoch_high_water,omitempty"`
+	EpochRefusal   string `json:"epoch_refusal,omitempty"`
 }
 
 // Follower verifies a root-signed sequence of heads and mirrors its committed
@@ -124,6 +153,11 @@ type Follower struct {
 	// rateLimitedSince is the start of the current only-429 run (zero = none).
 	rateLimitWindow  time.Duration
 	rateLimitedSince time.Time
+
+	// epochs is the epoch high-water (T-222 E2). Nil keeps the pre-E2
+	// behaviour for callers that install none; the Oracle standby always
+	// installs one (initFollower).
+	epochs EpochHighWater
 
 	mu       sync.RWMutex
 	snapshot Snapshot
@@ -228,6 +262,77 @@ func Open(path, trustAnchor string) (*Follower, error) {
 		return nil, fmt.Errorf("replica: read status: %w", err)
 	}
 	return f, nil
+}
+
+// SetEpochHighWater installs the epoch high-water and raises it to the
+// restored snapshot's head epoch (design n3: start at max(persisted, snapshot)).
+// It must be called before the first Sync.
+func (f *Follower) SetEpochHighWater(hw EpochHighWater) error {
+	if hw == nil {
+		return fmt.Errorf("replica: epoch high-water is nil")
+	}
+	f.syncMu.Lock()
+	defer f.syncMu.Unlock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := hw.Bootstrap(f.snapshot.Head.Head.Epoch); err != nil {
+		return fmt.Errorf("replica: bootstrap epoch high-water: %w", err)
+	}
+	f.epochs = hw
+	f.status.EpochHighWater = hw.Epoch()
+	return nil
+}
+
+// checkEpoch classifies a verified head against the high-water. It returns nil
+// for same_epoch and next_epoch (the caller then follows the normal path) and
+// a refusal for stale_epoch, epoch_gap and invalid_epoch. A refusal changes no
+// mirror data and never marks the follower diverged.
+func (f *Follower) checkEpoch(head replication.Head) error {
+	if f.epochs == nil {
+		return nil
+	}
+	var refusal error
+	switch promotion.ClassifyEpoch(f.epochs.Epoch(), head.Epoch) {
+	case promotion.ClassSame, promotion.ClassNext:
+		return nil
+	case promotion.ClassStale:
+		refusal = ErrStaleEpoch
+	case promotion.ClassGap:
+		refusal = ErrEpochGap
+	default:
+		refusal = ErrEpochInvalid
+	}
+	f.mu.Lock()
+	f.status.EpochRefusal = epochReason(refusal)
+	f.mu.Unlock()
+	return fmt.Errorf("%w: %w: head epoch %d, high-water %d (seq %d)", refusal, ErrGap, head.Epoch, f.epochs.Epoch(), head.Seq)
+}
+
+func epochReason(refusal error) string {
+	switch refusal {
+	case ErrStaleEpoch:
+		return string(promotion.ClassStale)
+	case ErrEpochGap:
+		return string(promotion.ClassGap)
+	}
+	return string(promotion.ClassInvalid)
+}
+
+// raiseEpoch records an applied head's epoch in the high-water. It runs after
+// the mirror is durable; a crash in between is healed at the next Sync by
+// Bootstrap from the persisted snapshot head.
+func (f *Follower) raiseEpoch(epoch uint64) error {
+	if f.epochs == nil {
+		return nil
+	}
+	if err := f.epochs.Raise(epoch); err != nil {
+		return fmt.Errorf("replica: raise epoch high-water: %w", err)
+	}
+	f.mu.Lock()
+	f.status.EpochHighWater = f.epochs.Epoch()
+	f.status.EpochRefusal = ""
+	f.mu.Unlock()
+	return nil
 }
 
 // Status returns a copy so callers cannot clear divergence accidentally.
@@ -436,6 +541,12 @@ func (f *Follower) Sync(ctx context.Context, source Source) error {
 	localSeq := f.snapshot.Head.Head.Seq
 	localHead := f.snapshot.Head.Head
 	f.mu.RUnlock()
+	if f.epochs != nil {
+		// Heal a crash between a durable apply and its Raise (n3).
+		if err := f.epochs.Bootstrap(localHead.Epoch); err != nil {
+			return fmt.Errorf("replica: epoch high-water: %w", err)
+		}
+	}
 
 	remote, err := source.Head(ctx)
 	if err != nil {
@@ -443,6 +554,14 @@ func (f *Follower) Sync(ctx context.Context, source Source) error {
 	}
 	head, err := f.verifyHead(remote, f.trustAnchor, f.now())
 	if err != nil {
+		return err
+	}
+	// Epoch fence (T-222 E2, §3.6): after VerifyHead, before any sequence
+	// comparison, so a fenced old active's head at the same sequence is
+	// refused as stale_epoch and never read as a fork. An epoch gap on the
+	// advertised head is decided per head below, once intermediate heads are
+	// fetched.
+	if err := f.checkEpoch(head); err != nil && !errors.Is(err, ErrEpochGap) {
 		return err
 	}
 	if head.Seq == 0 {
@@ -484,6 +603,9 @@ func (f *Follower) Sync(ctx context.Context, source Source) error {
 func (f *Follower) applyHead(ctx context.Context, source Source, signed replication.SignedHead) error {
 	head, err := f.verifyHead(signed, f.trustAnchor, f.now())
 	if err != nil {
+		return err
+	}
+	if err := f.checkEpoch(head); err != nil {
 		return err
 	}
 	f.mu.RLock()
@@ -599,9 +721,11 @@ func (f *Follower) applyHead(ctx context.Context, source Source, signed replicat
 	}
 	f.mu.Lock()
 	f.snapshot = next
+	prev := f.status
 	f.status = statusFor(next, head, false)
+	f.status.EpochHighWater, f.status.EpochRefusal = prev.EpochHighWater, prev.EpochRefusal
 	f.mu.Unlock()
-	return nil
+	return f.raiseEpoch(head.Epoch)
 }
 
 func (f *Follower) fetchLeaves(ctx context.Context, source Source, from, want uint64) ([]string, error) {

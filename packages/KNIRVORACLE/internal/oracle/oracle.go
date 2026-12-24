@@ -22,6 +22,7 @@ import (
 	"github.com/knirvcorp/knirvoracle/internal/oracle/mmr"
 	"github.com/knirvcorp/knirvoracle/internal/oracle/p2p"
 	"github.com/knirvcorp/knirvoracle/internal/oracle/payment"
+	"github.com/knirvcorp/knirvoracle/internal/oracle/promotion"
 	"github.com/knirvcorp/knirvoracle/internal/oracle/registry"
 	"github.com/knirvcorp/knirvoracle/internal/oracle/replica"
 	"github.com/knirvcorp/knirvoracle/internal/oracle/token"
@@ -1019,6 +1020,15 @@ func (o *Oracle) initFollower() error {
 	}
 	follower, err := replica.Open(filepath.Join(o.config.DataDir, "replica_state.json"), o.config.ReplicationTrustAnchor)
 	if err != nil {
+		return err
+	}
+	// T-222 E2: every standby follower is epoch-fenced. The high-water lives
+	// next to the mirror; a corrupt or foreign file refuses to start (fail closed).
+	highWater, err := promotion.OpenHighWater(o.config.DataDir, o.config.NetworkID, o.config.ChainID)
+	if err != nil {
+		return fmt.Errorf("replica epoch high-water: %w", err)
+	}
+	if err := follower.SetEpochHighWater(highWater); err != nil {
 		return err
 	}
 	o.follower = follower
