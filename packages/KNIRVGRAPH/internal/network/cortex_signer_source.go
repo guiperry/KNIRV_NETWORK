@@ -56,9 +56,17 @@ var (
 	ErrSignerSourceUnavailable = errors.New("cortex signer source unavailable")
 )
 
+// CortexSignerRecord is one Cortex signer as the backend registry reports it.
+// RevokedAt is the server-clock unix second of the revocation (0 when active).
+type CortexSignerRecord struct {
+	Address   string
+	Revoked   bool
+	RevokedAt int64
+}
+
 // CortexSignerFetchFunc fetches one id. found=false means the backend's 404.
 // A non-nil error means the source could not answer.
-type CortexSignerFetchFunc func(ctx context.Context, signerID string) (address string, found bool, err error)
+type CortexSignerFetchFunc func(ctx context.Context, signerID string) (CortexSignerRecord, bool, error)
 
 // CortexSignerSourceConfig configures a source. Zero values take the defaults;
 // a value looser than the default is clamped to it.
@@ -70,8 +78,17 @@ type CortexSignerSourceConfig struct {
 }
 
 type cortexSignerEntry struct {
-	address string // "" for a cached 404
-	until   time.Time
+	address   string // "" for a cached 404
+	revoked   bool   // a revocation is cached forever: the registry never reverses it
+	revokedAt int64  // server-clock unix second; 0 when not revoked
+	until     time.Time
+}
+
+// fresh reports whether e answers without a fetch. A revoked record never
+// expires: revocation is permanent (Q492 D-2), so a registry outage cannot make
+// it active again.
+func (e cortexSignerEntry) fresh(now time.Time) bool {
+	return e.revoked || now.Before(e.until)
 }
 
 // CortexSignerSource resolves signer_id -> address for active Cortexes, with a
@@ -149,6 +166,10 @@ func validCortexSignerID(id string) bool {
 // A fresh cache entry answers without a fetch; otherwise one token is spent and
 // one fetch made. An expired positive entry is NOT used when the refresh fails
 // (fail closed: a revoked Cortex must not outlive the refresh window).
+// LookupErrorCommitSigner returns the address for signerID, or a refusal error.
+// A fresh cache entry answers without a fetch; otherwise one token is spent and
+// one fetch made. An expired positive entry is NOT used when the refresh fails
+// (fail closed: a revoked Cortex must not outlive the refresh window).
 func (s *CortexSignerSource) LookupErrorCommitSigner(signerID string) (string, error) {
 	if s == nil || s.fetch == nil {
 		return "", ErrSignerSourceUnavailable
@@ -156,41 +177,80 @@ func (s *CortexSignerSource) LookupErrorCommitSigner(signerID string) (string, e
 	if !validCortexSignerID(signerID) {
 		return "", ErrSignerNotRegistered
 	}
+	e, err := s.fetchEntry(signerID)
+	if err != nil {
+		return "", err
+	}
+	if e.address == "" || e.revoked {
+		return "", ErrSignerNotRegistered
+	}
+	return e.address, nil
+}
+
+// LookupRevocation reports whether signerID is revoked and the server-clock unix
+// second of the revocation (T-353). A 404 (unknown id) answers not revoked: the
+// registry dates every revocation it holds, so an unknown id has none. A cached
+// revocation survives a registry outage; an uncached signer fails closed.
+func (s *CortexSignerSource) LookupRevocation(signerID string) (int64, bool, error) {
+	if s == nil || s.fetch == nil {
+		return 0, false, ErrSignerSourceUnavailable
+	}
+	if !validCortexSignerID(signerID) {
+		return 0, false, nil
+	}
+	e, err := s.fetchEntry(signerID)
+	if err != nil {
+		return 0, false, err
+	}
+	if !e.revoked {
+		return 0, false, nil
+	}
+	return e.revokedAt, true, nil
+}
+
+// fetchEntry returns a fresh cache entry for signerID, fetching it when needed.
+func (s *CortexSignerSource) fetchEntry(signerID string) (cortexSignerEntry, error) {
 	now := s.now()
 	s.mu.Lock()
-	if e, ok := s.cache[signerID]; ok && now.Before(e.until) {
+	if e, ok := s.cache[signerID]; ok && e.fresh(now) {
 		s.mu.Unlock()
-		if e.address == "" {
-			return "", ErrSignerNotRegistered
-		}
-		return e.address, nil
+		return e, nil
 	}
 	if !s.takeTokenLocked(now) {
 		s.mu.Unlock()
-		return "", ErrSignerLookupThrottled
+		return cortexSignerEntry{}, ErrSignerLookupThrottled
 	}
 	s.fetches++
 	s.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), cortexSignerFetchTimeout)
 	defer cancel()
-	address, found, err := s.fetch(ctx, signerID)
+	rec, found, err := s.fetch(ctx, signerID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil {
+		// A cached revocation is permanent knowledge: keep it through an outage.
+		if e, ok := s.cache[signerID]; ok && e.revoked {
+			return e, nil
+		}
 		delete(s.cache, signerID)
-		return "", fmt.Errorf("%w: %v", ErrSignerSourceUnavailable, err)
+		return cortexSignerEntry{}, fmt.Errorf("%w: %v", ErrSignerSourceUnavailable, err)
 	}
 	if !found {
-		s.cache[signerID] = cortexSignerEntry{until: now.Add(s.negativeTTL)}
-		return "", ErrSignerNotRegistered
+		e := cortexSignerEntry{until: now.Add(s.negativeTTL)}
+		s.cache[signerID] = e
+		return e, nil
 	}
-	if err := checkCanonicalAddress(address); err != nil {
+	if err := checkCanonicalAddress(rec.Address); err != nil {
 		delete(s.cache, signerID)
-		return "", fmt.Errorf("%w: %v", ErrSignerSourceUnavailable, err)
+		return cortexSignerEntry{}, fmt.Errorf("%w: %v", ErrSignerSourceUnavailable, err)
 	}
-	s.cache[signerID] = cortexSignerEntry{address: address, until: now.Add(s.refresh)}
-	return address, nil
+	e := cortexSignerEntry{address: rec.Address, revoked: rec.Revoked, until: now.Add(s.refresh)}
+	if rec.Revoked {
+		e.revokedAt = rec.RevokedAt
+	}
+	s.cache[signerID] = e
+	return e, nil
 }
 
 // Fetches returns how many backend lookups were made (tests and health).
@@ -210,6 +270,9 @@ type cortexSignerAnswer struct {
 	PublicKey    string `json:"public_key"`
 	PublicKeyAlg string `json:"public_key_alg"`
 	Status       string `json:"status"`
+	// RevokedAt is the server-clock unix second of the revocation; absent on
+	// an active Cortex (T-353).
+	RevokedAt int64 `json:"revoked_at,omitempty"`
 }
 
 // NewHTTPCortexSignerFetch returns a fetch over the backend route at baseURL with
@@ -238,47 +301,57 @@ func NewHTTPCortexSignerFetch(baseURL, token string, client *http.Client) (Corte
 	c.CheckRedirect = noCortexSignerRedirect
 	client = &c
 	base := u.String()
-	return func(ctx context.Context, signerID string) (string, bool, error) {
+	return func(ctx context.Context, signerID string) (CortexSignerRecord, bool, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/internal/cortex-signers/"+url.PathEscape(signerID), nil)
 		if err != nil {
-			return "", false, err
+			return CortexSignerRecord{}, false, err
 		}
 		req.Header.Set(internalAuthHeaderKey, token)
 		resp, err := client.Do(req)
 		if err != nil {
-			return "", false, err
+			return CortexSignerRecord{}, false, err
 		}
 		defer resp.Body.Close()
 		body, err := io.ReadAll(io.LimitReader(resp.Body, cortexSignerMaxBody+1))
 		if err != nil {
-			return "", false, err
+			return CortexSignerRecord{}, false, err
 		}
 		switch resp.StatusCode {
 		case http.StatusNotFound:
-			return "", false, nil
+			return CortexSignerRecord{}, false, nil
 		case http.StatusOK:
 		default:
-			return "", false, fmt.Errorf("cortex signer lookup answered %d", resp.StatusCode)
+			return CortexSignerRecord{}, false, fmt.Errorf("cortex signer lookup answered %d", resp.StatusCode)
 		}
 		if len(body) > cortexSignerMaxBody {
-			return "", false, errors.New("cortex signer answer too large")
+			return CortexSignerRecord{}, false, errors.New("cortex signer answer too large")
 		}
 		var a cortexSignerAnswer
 		if err := json.Unmarshal(body, &a); err != nil {
-			return "", false, fmt.Errorf("cortex signer answer: %w", err)
+			return CortexSignerRecord{}, false, fmt.Errorf("cortex signer answer: %w", err)
 		}
-		if a.CortexID != signerID || a.Status != "active" || a.PublicKeyAlg != "secp256k1" {
-			return "", false, errors.New("cortex signer answer does not match the request")
+		if a.CortexID != signerID || a.PublicKeyAlg != "secp256k1" {
+			return CortexSignerRecord{}, false, errors.New("cortex signer answer does not match the request")
+		}
+		revoked := a.Status == "revoked"
+		if a.Status != "active" && !revoked {
+			return CortexSignerRecord{}, false, errors.New("cortex signer answer does not match the request")
+		}
+		if revoked && a.RevokedAt < 0 {
+			return CortexSignerRecord{}, false, errors.New("a revoked cortex signer answer carries a negative revocation date")
+		}
+		if !revoked && a.RevokedAt != 0 {
+			return CortexSignerRecord{}, false, errors.New("an active cortex signer answer carries a revocation date")
 		}
 		pub, err := hex.DecodeString(a.PublicKey)
 		if err != nil || len(pub) != 33 || (pub[0] != 0x02 && pub[0] != 0x03) {
-			return "", false, errors.New("cortex signer answer key is not a 33-byte compressed secp256k1 key")
+			return CortexSignerRecord{}, false, errors.New("cortex signer answer key is not a 33-byte compressed secp256k1 key")
 		}
 		address, err := knirvsigning.Address(pub, knirvsigning.DefaultAddressPrefix)
 		if err != nil {
-			return "", false, fmt.Errorf("cortex signer address: %w", err)
+			return CortexSignerRecord{}, false, fmt.Errorf("cortex signer address: %w", err)
 		}
-		return address, true, nil
+		return CortexSignerRecord{Address: address, Revoked: revoked, RevokedAt: a.RevokedAt}, true, nil
 	}, nil
 }
 
@@ -306,6 +379,15 @@ func (c errorCommitSignerChain) LookupErrorCommitSigner(signerID string) (string
 		return "", ErrSignerNotRegistered
 	}
 	return c.cortex.LookupErrorCommitSigner(signerID)
+}
+
+// LookupRevocation answers signerID's revocation date from the Cortex source
+// (T-353). A static signer is not a registry record: no date, not revoked.
+func (c errorCommitSignerChain) LookupRevocation(signerID string) (int64, bool, error) {
+	if c.cortex == nil {
+		return 0, false, nil
+	}
+	return c.cortex.LookupRevocation(signerID)
 }
 
 // checkNoSignerShadowing refuses a static signer_id that the Cortex source also

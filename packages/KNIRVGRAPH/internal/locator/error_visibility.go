@@ -149,6 +149,13 @@ func (r *ErrorVisibilityRecord) nextSeq() int {
 // KNIRVGRAPH package has no signer-key registry yet, so the caller supplies it.
 type VisibilityVerifier func(signerID string, payload []byte, signature string) error
 
+// VisibilityHistoryVerifier checks a stored chain entry on reload and returns
+// the signature's own issue time (unix seconds). The chain reader holds a
+// node's issue times non-decreasing (T-353): an entry dated before the entry it
+// follows is refused, so a store writer cannot backdate an append below the
+// last recorded change. A verifier that does not know the time returns 0.
+type VisibilityHistoryVerifier func(signerID string, payload []byte, signature string) (issuedAt int64, err error)
+
 // VisibilityChangeRequest is an owner's signed request to change a node's visibility.
 // Seq, From and PrevHash must match the node's chain, so an old signed change
 // cannot be replayed. Ack must be PublishAck for a private-to-public change.
@@ -284,15 +291,22 @@ func VisibilityChangePayload(nodeID string, seq int, from, to Visibility, signer
 // stored chain entries. Passing nil disables changes, and stored v2 entries
 // then read as private until a verifier is installed.
 func (nrv *LocatorSystem) SetVisibilityVerifier(v VisibilityVerifier) {
-	nrv.SetVisibilityVerifiers(v, v)
+	if v == nil {
+		nrv.SetVisibilityVerifiers(nil, nil)
+		return
+	}
+	nrv.SetVisibilityVerifiers(v, func(signerID string, payload []byte, signature string) (int64, error) {
+		return 0, v(signerID, payload, signature)
+	})
 }
 
 // SetVisibilityVerifiers installs the check for a new change (change: fresh
 // signature, now) and the check for a stored chain entry on reload (history:
-// the same key and payload, judged at the signature's own issue time). A nil
+// the same key and payload, judged at the signature's own issue time, which it
+// returns so the chain reader can hold issue times non-decreasing). A nil
 // change verifier refuses every change; a nil history verifier makes stored
 // v2 entries read private (not cached, so a later install takes effect).
-func (nrv *LocatorSystem) SetVisibilityVerifiers(change, history VisibilityVerifier) {
+func (nrv *LocatorSystem) SetVisibilityVerifiers(change VisibilityVerifier, history VisibilityHistoryVerifier) {
 	nrv.errorsMutex.Lock()
 	defer nrv.errorsMutex.Unlock()
 	nrv.visibilityVerifier = change

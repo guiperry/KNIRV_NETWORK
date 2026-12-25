@@ -162,6 +162,45 @@ func TestChainWithPublicToPrivateEntryFailsClosed(t *testing.T) {
 	}
 }
 
+// T-353: an entry whose signed issue time is before the entry it follows is a
+// backdated append and is refused even when it is an otherwise valid publish;
+// an entry at the floor (equal, so non-decreasing) is kept.
+func TestChainBackdatedEntryRefused(t *testing.T) {
+	setClock(t, time.Unix(1_700_000_000, 0))
+	lines := chainLog(t)
+	kv := newDedupKV()
+	sys := storedSys(t, kv)
+	priv, _ := sys.SubmitErrorNode(subOwner("cortex-a", dedupDesc, ""))
+	id := priv.Node.Id
+	putEntry(t, kv, id, visibilityEntryV2{Seq: 1, From: VisibilityPrivate, To: VisibilityPublic, Signer: "cortex-a",
+		PrevHash: baseHashAtRest(t, kv, id), Ack: PublishAck, At: 1_700_000_050, Signature: "good"})
+
+	// The creation row is dated 1_700_000_000; a signature dated a second
+	// before it was appended after it: backdated.
+	re := storedSys(t, kv)
+	re.SetVisibilityVerifiers(visVerifier("cortex-a", nil), func(string, []byte, string) (int64, error) {
+		return 1_699_999_999, nil
+	})
+	if vis, _, ok, _ := re.ErrorNodeVisibility(id); !ok || vis != VisibilityPrivate {
+		t.Fatalf("backdated entry: vis=%s ok=%v, want private (fail closed)", vis, ok)
+	}
+	if visIDs(re.VisibleErrorNodes(ReadGrant{}))[id] {
+		t.Fatal("node with a backdated entry served to a caller with no grant")
+	}
+	if !logHas(lines, "dated before the entry it follows") {
+		t.Fatalf("no backdating log line: %q", *lines)
+	}
+
+	// The same entry at exactly the floor is not backdated.
+	re = storedSys(t, kv)
+	re.SetVisibilityVerifiers(visVerifier("cortex-a", nil), func(string, []byte, string) (int64, error) {
+		return 1_700_000_000, nil
+	})
+	if vis, _, _, err := re.ErrorNodeVisibility(id); vis != VisibilityPublic || err != nil {
+		t.Fatalf("entry at the floor: vis=%s err=%v, want public", vis, err)
+	}
+}
+
 // v2.4: a publish needs the exact ack.
 func TestPublishRequiresAck(t *testing.T) {
 	setClock(t, time.Unix(1_700_000_000, 0))
@@ -337,8 +376,8 @@ func TestChainUnverifiableNowIsNotCached(t *testing.T) {
 	if visIDs(re.VisibleErrorNodes(ReadGrant{}))[id] {
 		t.Fatal("published node served while its entry could not be verified")
 	}
-	re.SetVisibilityVerifiers(visVerifier("cortex-a", nil), func(string, []byte, string) error {
-		return fmt.Errorf("%w: source down", ErrVisibilityVerifyUnavailable)
+	re.SetVisibilityVerifiers(visVerifier("cortex-a", nil), func(string, []byte, string) (int64, error) {
+		return 0, fmt.Errorf("%w: source down", ErrVisibilityVerifyUnavailable)
 	})
 	if vis, _, _, _ := re.ErrorNodeVisibility(id); vis != VisibilityPrivate {
 		t.Fatalf("source down: vis=%s, want private", vis)
@@ -457,8 +496,8 @@ func TestChainOwnerNotRegisteredIsNotCached(t *testing.T) {
 		t.Fatal(err)
 	}
 	re := storedSys(t, kv)
-	re.SetVisibilityVerifiers(visVerifier("cortex-a", nil), func(string, []byte, string) error {
-		return fmt.Errorf("%w: backend answered 404", ErrVisibilitySignerNotRegistered)
+	re.SetVisibilityVerifiers(visVerifier("cortex-a", nil), func(string, []byte, string) (int64, error) {
+		return 0, fmt.Errorf("%w: backend answered 404", ErrVisibilitySignerNotRegistered)
 	})
 	vis, _, _, err := re.ErrorNodeVisibility(id)
 	if vis == VisibilityPublic {

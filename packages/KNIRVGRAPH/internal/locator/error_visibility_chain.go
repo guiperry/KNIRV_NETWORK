@@ -23,9 +23,11 @@ import (
 // (graph:error_visibility_head:<id>) is only a cache: the chain decides.
 //
 // On reload every entry is checked: its position, its link, its own hash, the
-// owner, the transition rules (public is permanent, a publish carries the ack)
-// and the owner's signature. Any failure makes the node read private (fail
-// closed); it never falls back to an older, wider state.
+// owner, the transition rules (public is permanent, a publish carries the ack),
+// the owner's signature, and its signed issue time against the entry before it
+// (T-353: issue times are non-decreasing, so an append cannot be backdated).
+// Any failure makes the node read private (fail closed); it never falls back to
+// an older, wider state.
 
 const (
 	// errorVisibilityHeadKeyPrefix is where the head cache is written.
@@ -207,6 +209,9 @@ func (nrv *LocatorSystem) readVisibilityChainLocked(rec *ErrorVisibilityRecord) 
 	}
 	cur := rec.Changes[len(rec.Changes)-1].To
 	prev := rec.baseHash()
+	// T-353: the last recorded change is the floor the first v2 entry must not
+	// predate; each verified entry raises it.
+	lastIssue := rec.Changes[len(rec.Changes)-1].At
 	var entries []visibilityEntryV2
 	for seq := len(rec.Changes); ; seq++ {
 		raw, err := nrv.errorStore.Get([]byte(visibilityEntryKey(id, seq)))
@@ -256,17 +261,24 @@ func (nrv *LocatorSystem) readVisibilityChainLocked(rec *ErrorVisibilityRecord) 
 		if err != nil {
 			return err
 		}
-		if err := nrv.visibilityHistoryVerifier(e.Signer, payload, e.Signature); err != nil {
-			if errors.Is(err, ErrVisibilityVerifyUnavailable) {
-				return err
+		issuedAt, verr := nrv.visibilityHistoryVerifier(e.Signer, payload, e.Signature)
+		if verr != nil {
+			if errors.Is(verr, ErrVisibilityVerifyUnavailable) {
+				return verr
 			}
-			if errors.Is(err, ErrVisibilitySignerNotRegistered) {
+			if errors.Is(verr, ErrVisibilitySignerNotRegistered) {
 				// Not tampering: the owner key is not registered now. Hide the
 				// node for this read and retry on the next one (T304 V R1).
 				visibilityChainLogf("visibility chain: owner key %s not registered for entry %d of error node %s; the node reads private for now", e.Signer, seq, id)
-				return err
+				return verr
 			}
 			return chainBroken("entry %d signature does not verify", seq)
+		}
+		if issuedAt > 0 && lastIssue > 0 && issuedAt < lastIssue {
+			return chainBroken("entry %d is dated before the entry it follows", seq)
+		}
+		if issuedAt > 0 {
+			lastIssue = issuedAt
 		}
 		entries = append(entries, e)
 		prev = e.EntryHash

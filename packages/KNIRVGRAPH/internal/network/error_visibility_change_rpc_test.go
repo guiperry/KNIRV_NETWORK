@@ -244,10 +244,10 @@ func TestVisibilityVerifierRealSignature(t *testing.T) {
 	if err := v.VerifyVisibilityChange("cortex-a", payload, old); err == nil {
 		t.Fatal("an expired signature accepted for a new change")
 	}
-	if err := v.VerifyVisibilityHistory("cortex-a", payload, old); err != nil {
+	if _, err := v.VerifyVisibilityHistory("cortex-a", payload, old); err != nil {
 		t.Fatalf("stored entry with an old signature refused on reload: %v", err)
 	}
-	if err := v.VerifyVisibilityHistory("cortex-a", other, old); err == nil {
+	if _, err := v.VerifyVisibilityHistory("cortex-a", other, old); err == nil {
 		t.Fatal("history check accepted a payload the signature does not cover")
 	}
 }
@@ -267,7 +267,10 @@ func TestVisibilityVerifierSourceDownIsUnavailable(t *testing.T) {
 	sig, _ := signVisibilityForTest(t, key, errorVisibilitySigningPurpose, payload, time.Now())
 	for _, e := range []error{ErrSignerSourceUnavailable, ErrSignerLookupThrottled} {
 		v := NewErrorCommitVerifier(unavailableResolver{fmt.Errorf("wrapped: %w", e)}, testErrorCommitChainID)
-		for name, f := range map[string]func(string, []byte, string) error{"change": v.VerifyVisibilityChange, "history": v.VerifyVisibilityHistory} {
+		for name, f := range map[string]func(string, []byte, string) error{"change": v.VerifyVisibilityChange, "history": func(signerID string, payload []byte, signature string) error {
+			_, err := v.VerifyVisibilityHistory(signerID, payload, signature)
+			return err
+		}} {
 			if err := f("cortex-a", payload, sig); !errors.Is(err, locator.ErrVisibilityVerifyUnavailable) {
 				t.Fatalf("%s with %v: err=%v, want ErrVisibilityVerifyUnavailable", name, e, err)
 			}
@@ -442,11 +445,11 @@ func TestVisibilityOwnerNotRegisteredIsNotTampering(t *testing.T) {
 	}
 
 	stat := NewErrorCommitVerifier(fixedSignerResolver{"cortex-b": addr}, testErrorCommitChainID)
-	if err := stat.VerifyVisibilityHistory("cortex-a", payload, sig); !errors.Is(err, locator.ErrVisibilitySignerNotRegistered) {
+	if _, err := stat.VerifyVisibilityHistory("cortex-a", payload, sig); !errors.Is(err, locator.ErrVisibilitySignerNotRegistered) {
 		t.Fatalf("owner not registered: static store absent entry err=%v, want ErrVisibilitySignerNotRegistered", err)
 	}
 	wrong := NewErrorCommitVerifier(fixedSignerResolver{"cortex-a": "0x0000000000000000000000000000000000000001"}, testErrorCommitChainID)
-	if err := wrong.VerifyVisibilityHistory("cortex-a", payload, sig); err == nil || errors.Is(err, locator.ErrVisibilitySignerNotRegistered) || errors.Is(err, locator.ErrVisibilityVerifyUnavailable) {
+	if _, err := wrong.VerifyVisibilityHistory("cortex-a", payload, sig); err == nil || errors.Is(err, locator.ErrVisibilitySignerNotRegistered) || errors.Is(err, locator.ErrVisibilityVerifyUnavailable) {
 		t.Fatalf("owner not registered: wrong registered key err=%v, want a bad-signature refusal", err)
 	}
 }
@@ -540,7 +543,7 @@ func TestVisibilityRevokedOwnerStaysPublic(t *testing.T) {
 
 	payload, _ := locator.VisibilityChangePayload(pub, 1, locator.VisibilityPrivate, locator.VisibilityPublic, owner, "h0", locator.PublishAck)
 	foreign, _ := signVisibilityForTest(t, randomTestKey(t), errorVisibilitySigningPurpose, payload, time.Now())
-	if err := v.VerifyVisibilityHistory(owner, payload, foreign); !errors.Is(err, locator.ErrVisibilitySignerNotRegistered) {
+	if _, err := v.VerifyVisibilityHistory(owner, payload, foreign); !errors.Is(err, locator.ErrVisibilitySignerNotRegistered) {
 		t.Fatalf("revoked owner: foreign key self-certified for the owner: err=%v", err)
 	}
 }

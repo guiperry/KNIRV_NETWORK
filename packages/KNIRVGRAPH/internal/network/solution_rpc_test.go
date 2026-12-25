@@ -17,12 +17,12 @@ import (
 
 type recordingApp struct{ recorded []*drq.Solution }
 
-func (a *recordingApp) IsNetworkPaused() bool                             { return false }
-func (a *recordingApp) IsProcessingEnabled() bool                         { return true }
-func (a *recordingApp) GetIndexManager() *indexing.IndexManager           { return nil }
-func (a *recordingApp) GetQueryProcessor() *query.QueryProcessor          { return nil }
+func (a *recordingApp) IsNetworkPaused() bool                            { return false }
+func (a *recordingApp) IsProcessingEnabled() bool                        { return true }
+func (a *recordingApp) GetIndexManager() *indexing.IndexManager          { return nil }
+func (a *recordingApp) GetQueryProcessor() *query.QueryProcessor         { return nil }
 func (a *recordingApp) SubsystemHealth(context.Context) map[string]error { return nil }
-func (a *recordingApp) DRQStatus() drq.Status                             { return drq.Status{} }
+func (a *recordingApp) DRQStatus() drq.Status                            { return drq.Status{} }
 func (a *recordingApp) RecordGradedSolution(sol *drq.Solution) (string, error) {
 	a.recorded = append(a.recorded, sol)
 	return "cluster-1", nil

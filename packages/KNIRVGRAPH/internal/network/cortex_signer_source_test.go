@@ -53,15 +53,15 @@ type fakeBackend struct {
 	fetched []string
 }
 
-func (b *fakeBackend) fetch(_ context.Context, id string) (string, bool, error) {
+func (b *fakeBackend) fetch(_ context.Context, id string) (CortexSignerRecord, bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.fetched = append(b.fetched, id)
 	if b.down {
-		return "", false, errors.New("connection refused")
+		return CortexSignerRecord{}, false, errors.New("connection refused")
 	}
 	a, ok := b.active[id]
-	return a, ok, nil
+	return CortexSignerRecord{Address: a}, ok, nil
 }
 
 func (b *fakeBackend) set(id, addr string) {
@@ -366,9 +366,9 @@ func TestHTTPCortexSignerFetch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, found, err := fetch(context.Background(), "cx-ok")
-	if err != nil || !found || a != addr {
-		t.Fatalf("cx-ok: %q %v %v, want %q", a, found, err, addr)
+	rec, found, err := fetch(context.Background(), "cx-ok")
+	if err != nil || !found || rec.Address != addr {
+		t.Fatalf("cx-ok: %+v %v %v, want %q", rec, found, err, addr)
 	}
 	if gotPath != "/internal/cortex-signers/cx-ok" || gotToken != "t303-synthetic" {
 		t.Fatalf("request path %q token %q", gotPath, gotToken)
@@ -376,10 +376,14 @@ func TestHTTPCortexSignerFetch(t *testing.T) {
 	if _, found, err := fetch(context.Background(), "cx-404"); err != nil || found {
 		t.Fatalf("cx-404: found=%v err=%v, want not found", found, err)
 	}
-	for _, id := range []string{"cx-alias", "cx-revoked", "cx-mldsa", "cx-badkey", "cx-500", "cx-big"} {
-		if a, found, err := fetch(context.Background(), id); err == nil || found || a != "" {
-			t.Fatalf("%s: %q found=%v err=%v, want an error", id, a, found, err)
+	for _, id := range []string{"cx-alias", "cx-mldsa", "cx-badkey", "cx-500", "cx-big"} {
+		if rec, found, err := fetch(context.Background(), id); err == nil || found || rec.Address != "" {
+			t.Fatalf("%s: %+v found=%v err=%v, want an error", id, rec, found, err)
 		}
+	}
+	// OQ-518 / OQ-1058 (F2): an undated revoked key stays public, marked revoked with RevokedAt 0.
+	if rec, found, err := fetch(context.Background(), "cx-revoked"); err != nil || !found || !rec.Revoked || rec.RevokedAt != 0 {
+		t.Fatalf("cx-revoked: %+v found=%v err=%v, want found, revoked, undated", rec, found, err)
 	}
 	for _, bad := range []string{"", "ftp://h", "http://"} {
 		if _, err := NewHTTPCortexSignerFetch(bad, "t", nil); err == nil {

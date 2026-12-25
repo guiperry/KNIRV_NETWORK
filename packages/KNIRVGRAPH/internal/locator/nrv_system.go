@@ -52,8 +52,9 @@ type LocatorSystem struct {
 	stopOnce           sync.Once
 
 	// visibilityHistoryVerifier checks stored v2 visibility chain entries on
-	// reload (T-241 U1). nil: stored v2 entries read private.
-	visibilityHistoryVerifier VisibilityVerifier
+	// reload (T-241 U1) and reports their signed issue time (T-353). nil:
+	// stored v2 entries read private.
+	visibilityHistoryVerifier VisibilityHistoryVerifier
 }
 
 // NewLocatorSystem creates a new NRV system instance
