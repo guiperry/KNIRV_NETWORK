@@ -124,6 +124,8 @@ type ReservationState struct {
 	ReceiptID     string `json:"receipt_id"`
 	MaturesAtUnix uint64 `json:"matures_at_unix"`
 	Disputed      bool   `json:"disputed,omitempty"`
+	// Paid marks a reservation paid out by the batch settle (T-235 K3).
+	Paid bool `json:"paid,omitempty"`
 }
 
 // NewState returns an empty state with every map allocated.

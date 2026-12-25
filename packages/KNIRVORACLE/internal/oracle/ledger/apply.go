@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"strings"
 )
 
 // decodeUseNumber decodes one JSON value from payload into v with
@@ -352,6 +353,9 @@ func Apply(s *State, r Record) error {
 		if res.Disputed {
 			return fmt.Errorf("spend_dispute: call %q on hold %q already disputed", dp.CallID, dp.HoldID)
 		}
+		if res.Paid {
+			return fmt.Errorf("spend_dispute: call %q on hold %q already paid", dp.CallID, dp.HoldID)
+		}
 		res.Disputed = true
 		sh.Reserved[dp.CallID] = res
 		sh.Spent = subDecimal(sh.Spent, res.Cost)
@@ -366,6 +370,57 @@ func Apply(s *State, r Record) error {
 			}
 		}
 		s.SpendHolds[dp.HoldID] = sh
+
+	case KindSpendSettleCapture:
+		var sc SpendSettleCapture
+		if err := json.Unmarshal(r.Payload, &sc); err != nil {
+			return fmt.Errorf("spend_settle_capture: %w", err)
+		}
+		sh, ok := s.SpendHolds[sc.HoldID]
+		if !ok {
+			return fmt.Errorf("spend_settle_capture: unknown hold %q", sc.HoldID)
+		}
+		res, ok := sh.Reserved[sc.CallID]
+		if !ok || res.ReceiptID != sc.ReceiptID || res.Cost != sc.Cost {
+			return fmt.Errorf("spend_settle_capture: no reservation for call %q receipt %q cost %s on hold %q", sc.CallID, sc.ReceiptID, sc.Cost, sc.HoldID)
+		}
+		if res.Disputed || res.Paid {
+			return fmt.Errorf("spend_settle_capture: call %q on hold %q is disputed or already paid", sc.CallID, sc.HoldID)
+		}
+		if sc.EscrowAddr != sh.EscrowAddr {
+			return fmt.Errorf("spend_settle_capture: escrow %q is not hold %q's escrow", sc.EscrowAddr, sc.HoldID)
+		}
+		parts := [4][2]string{{sc.Burn, sc.BurnAddr}, {sc.Publisher, sc.PubAddr}, {sc.Host, sc.HostAddr}, {sc.Proctor, sc.ProcAddr}}
+		total := "0"
+		for _, p := range parts {
+			if strings.HasPrefix(p[0], "-") {
+				return fmt.Errorf("spend_settle_capture: negative split part %s", p[0])
+			}
+			if p[0] != "" {
+				total = addDecimal(total, p[0])
+			}
+		}
+		if total != sc.Cost {
+			return fmt.Errorf("spend_settle_capture: split parts sum to %s, cost is %s", total, sc.Cost)
+		}
+		// Move the split out of the escrow, as a one-phase capture does.
+		for _, p := range parts {
+			if p[0] == "" || p[0] == "0" {
+				continue
+			}
+			if err := subFromBalance(s, sc.EscrowAddr, p[0]); err != nil {
+				return fmt.Errorf("spend_settle_capture: %w", err)
+			}
+			if err := addToBalance(s, p[1], p[0]); err != nil {
+				return fmt.Errorf("spend_settle_capture: %w", err)
+			}
+		}
+		if sc.Burn != "" && sc.Burn != "0" {
+			s.TotalSupply = subDecimal(s.TotalSupply, sc.Burn)
+		}
+		res.Paid = true
+		sh.Reserved[sc.CallID] = res
+		s.SpendHolds[sc.HoldID] = sh
 
 	case KindSpendSettle:
 		var st SpendSettle

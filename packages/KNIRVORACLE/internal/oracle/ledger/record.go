@@ -39,6 +39,10 @@ const (
 	// one reservation inside its dispute window. Neither moves money by itself.
 	KindSpendReserve = "spend_reserve"
 	KindSpendDispute = "spend_dispute"
+	// KindSpendSettleCapture pays out one matured, undisputed reservation
+	// (T-235 K3). The batch settle writes one per reservation inside a single
+	// ledger batch; each carries its split so a replay applies the same moves.
+	KindSpendSettleCapture = "spend_settle_capture"
 
 	// Issued spend-ticket index (T-235 K1a). The root writes the index row before
 	// it signs a spend ticket and the signed mark after, so a replayed or promoted
@@ -321,6 +325,27 @@ type SpendDispute struct {
 	ReceiptID  string `json:"receipt_id"`
 	ReasonCode string `json:"reason_code"`
 	Kind       string `json:"kind"`
+}
+
+// SpendSettleCapture pays out one matured two-phase reservation (T-235 K3). It
+// carries the split parts and destinations exactly like SpendCapture, so the
+// replay moves the same amounts out of the escrow and burns the same amount.
+// Cost is already counted in the hold's Spent (by spend_reserve); it is not
+// added again. A reservation is paid at most once and never after a dispute.
+type SpendSettleCapture struct {
+	HoldID     string `json:"hold_id"`
+	CallID     string `json:"call_id"`
+	ReceiptID  string `json:"receipt_id"`
+	Cost       string `json:"cost"`
+	EscrowAddr string `json:"escrow_addr"`
+	Burn       string `json:"burn"`
+	Publisher  string `json:"publisher"`
+	Host       string `json:"host"`
+	Proctor    string `json:"proctor"`
+	BurnAddr   string `json:"burn_addr"`
+	PubAddr    string `json:"pub_addr"`
+	HostAddr   string `json:"host_addr"`
+	ProcAddr   string `json:"proc_addr"`
 }
 
 // StarterAllowance seeds a developer's starter allowance (pivot §7, P-14): Amount

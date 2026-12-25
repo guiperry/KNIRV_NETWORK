@@ -45,6 +45,10 @@ type NRN struct {
 	// configured keeps the one-phase capture. A class with no window refuses the
 	// capture (fail closed); there is no default.
 	spendDisputeWindows map[string]uint64
+	// spendSettleSkipped counts the holds a batch settle skipped because their
+	// escrow did not cover their matured reservations (T-235 K3, an invariant
+	// alarm; SpendSettleSkippedTotal).
+	spendSettleSkipped uint64
 
 	// spendTickets is the issued spend-ticket index (T-235 K1a), keyed by ticket
 	// id and rebuilt from the ledger on replay (HydrateSpendTickets). See

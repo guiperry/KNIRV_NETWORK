@@ -207,6 +207,10 @@ func (n *NRN) dispute(req SpendDisputeRequest, kind, payer string, now time.Time
 		// Repeating a dispute is a no-op.
 		return nil
 	}
+	if res.Paid {
+		// Paid by the batch settle (T-235 K3): its window is over.
+		return ErrDisputeWindowClosed
+	}
 	if sh.Status == spendStatusSettled {
 		return fmt.Errorf("spend dispute: %w", ErrSpendHoldClosed)
 	}

@@ -78,6 +78,8 @@ type reservation struct {
 	ReceiptID     string
 	MaturesAtUnix uint64
 	Disputed      bool
+	// Paid marks a reservation paid out by the batch settle (T-235 K3).
+	Paid bool
 }
 
 // spendHold is the in-memory per-Connection spend-hold state. It generalises the
@@ -115,12 +117,11 @@ type spendHold struct {
 }
 
 // outstandingLocked sums the reservations that are neither disputed nor paid.
-// Callers hold n.mu. (K3 adds paid reservations; until then every undisputed
-// reservation is outstanding.)
+// Callers hold n.mu.
 func (sh *spendHold) outstandingLocked() *big.Int {
 	sum := big.NewInt(0)
 	for _, r := range sh.Reserved {
-		if !r.Disputed {
+		if !r.Disputed && !r.Paid {
 			sum.Add(sum, r.Cost)
 		}
 	}
@@ -402,8 +403,10 @@ func (n *NRN) captureBound(holdID, callID, receiptID string, cost *big.Int, now 
 // touched. Two-phase reservations (T-235 K2) count in Spent, so they stay in the
 // escrow: a hold with any outstanding reservation becomes spend-closing, not
 // settled, until each one is disputed (refunded then) or paid by the batch settle
-// (K3). The refund transfer and the status change are ONE ledger batch, so a
-// crash cannot leave the money moved without the status or the reverse.
+// (K3). Reservations already matured at close are paid out in the same batch
+// (T-235 K3 close integration). The payouts, the refund transfer and the status
+// change are ONE ledger batch, so a crash cannot leave the money moved without
+// the status or the reverse.
 func (n *NRN) CloseSpendHold(holdID string, now time.Time) error {
 	if holdID == "" {
 		return fmt.Errorf("spend close: hold id is required")
@@ -419,15 +422,21 @@ func (n *NRN) CloseSpendHold(holdID string, now time.Time) error {
 	}
 	remainder := new(big.Int).Sub(sh.Cap, sh.Spent)
 	refundTo := sh.refundAddr()
+	matured := sh.maturedLocked(uint64(now.Unix()), 0)
+	paying := sh.costOfLocked(matured)
 	status := spendStatusSettled
-	if sh.outstandingLocked().Sign() > 0 {
+	if new(big.Int).Sub(sh.outstandingLocked(), paying).Sign() > 0 {
 		status = spendStatusClosing
 	}
-	var entries []ledger.BatchEntry
-	if remainder.Sign() > 0 {
-		if err := n.checkMoveLocked(sh.EscrowAddr, refundTo, remainder); err != nil {
+	// The escrow must cover the matured payouts and the refund together before
+	// anything is recorded (fail closed: a short escrow closes nothing).
+	if need := new(big.Int).Add(remainder, paying); need.Sign() > 0 {
+		if err := n.checkMoveLocked(sh.EscrowAddr, refundTo, need); err != nil {
 			return fmt.Errorf("spend close: %w", err)
 		}
+	}
+	entries := settleEntriesLocked(sh, matured)
+	if remainder.Sign() > 0 {
 		entries = append(entries, ledger.BatchEntry{Kind: ledger.KindTokenTransfer, Payload: ledger.TokenTransfer{
 			From: sh.EscrowAddr.String(), To: refundTo.String(), Amount: remainder.String(),
 		}})
@@ -438,6 +447,7 @@ func (n *NRN) CloseSpendHold(holdID string, now time.Time) error {
 	if err := n.recordBatch(entries); err != nil {
 		return fmt.Errorf("spend close: record: %w", err)
 	}
+	n.payReservationsLocked(sh, matured)
 	if remainder.Sign() > 0 {
 		_ = n.moveLocked(sh.EscrowAddr, refundTo, remainder)
 	}
@@ -502,7 +512,7 @@ func (n *NRN) HydrateSpendHolds(spends map[string]ledger.SpendState) error {
 				if !ok {
 					return fmt.Errorf("hydrate spend hold %q reservation %q: not a decimal integer", holdID, callID)
 				}
-				reserved[callID] = &reservation{Cost: cost, ReceiptID: rs.ReceiptID, MaturesAtUnix: rs.MaturesAtUnix, Disputed: rs.Disputed}
+				reserved[callID] = &reservation{Cost: cost, ReceiptID: rs.ReceiptID, MaturesAtUnix: rs.MaturesAtUnix, Disputed: rs.Disputed, Paid: rs.Paid}
 			}
 		}
 		restored[holdID] = &spendHold{
@@ -542,6 +552,7 @@ type ReservationView struct {
 	ReceiptID     string
 	MaturesAtUnix uint64
 	Disputed      bool
+	Paid          bool
 }
 
 // GetSpendHold returns a read-only view of a spend hold by id.
@@ -563,7 +574,7 @@ func (n *NRN) GetSpendHold(holdID string) (*SpendHoldView, error) {
 	if len(sh.Reserved) > 0 {
 		reserved = make(map[string]ReservationView, len(sh.Reserved))
 		for k, r := range sh.Reserved {
-			reserved[k] = ReservationView{Cost: new(big.Int).Set(r.Cost), ReceiptID: r.ReceiptID, MaturesAtUnix: r.MaturesAtUnix, Disputed: r.Disputed}
+			reserved[k] = ReservationView{Cost: new(big.Int).Set(r.Cost), ReceiptID: r.ReceiptID, MaturesAtUnix: r.MaturesAtUnix, Disputed: r.Disputed, Paid: r.Paid}
 		}
 	}
 	return &SpendHoldView{

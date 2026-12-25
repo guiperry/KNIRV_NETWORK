@@ -114,6 +114,53 @@ func (o *Oracle) SweepExpiredBondRefunds(ctx context.Context) error {
 	return nil
 }
 
+// spendSettleBatchMax bounds one spend settle batch, and so the time the token
+// lock is held by one pass (T-235 K3).
+const spendSettleBatchMax = 500
+
+// spendSettleMaxRounds bounds the batches one supervisor pass writes; anything
+// still matured waits for the next tick.
+const spendSettleMaxRounds = 20
+
+// SettleMaturedSpend pays out every matured, undisputed two-phase spend
+// reservation (T-235 K3) in batches of spendSettleBatchMax. A hold whose escrow
+// does not cover its matured reservations is skipped and logged as
+// spend_settle_skipped (an invariant alarm); the other holds still settle.
+func (o *Oracle) SettleMaturedSpend(ctx context.Context) error {
+	if o.Mode() != ModeActive {
+		return nil
+	}
+	return o.settleMaturedSpendAt(ctx, time.Now())
+}
+
+func (o *Oracle) settleMaturedSpendAt(ctx context.Context, now time.Time) error {
+	tok := o.GetNRNToken()
+	total := 0
+	for round := 0; round < spendSettleMaxRounds; round++ {
+		if ctx.Err() != nil {
+			return nil
+		}
+		rep, err := tok.SettleMaturedReport(now, spendSettleBatchMax)
+		for _, s := range rep.Skipped {
+			o.logger.Error("spend_settle_skipped: escrow does not cover matured reservations",
+				zap.String("hold", s.HoldID), zap.String("need", s.Need.String()), zap.String("have", s.Have.String()),
+				zap.Uint64("skipped_total", tok.SpendSettleSkippedTotal()))
+		}
+		if err != nil {
+			o.logger.Error("spend settle failed", zap.Error(err))
+			return err
+		}
+		total += rep.Settled
+		if rep.Settled < spendSettleBatchMax {
+			break
+		}
+	}
+	if total > 0 {
+		o.logger.Info("spend settle paid matured reservations", zap.Int("reservations", total))
+	}
+	return nil
+}
+
 // startBondSupervisor runs the bond completion + refund sweep. It performs an
 // initial pass at startup (restart safety) and then repeats on a slow interval.
 func (o *Oracle) startBondSupervisor(ctx context.Context) {
@@ -142,5 +189,8 @@ func (o *Oracle) runBondSupervisorPass(ctx context.Context) {
 	}
 	if err := o.SweepExpiredBondRefunds(ctx); err != nil {
 		o.logger.Error("bond refund sweep pass failed", zap.Error(err))
+	}
+	if err := o.SettleMaturedSpend(ctx); err != nil {
+		o.logger.Error("spend settle pass failed", zap.Error(err))
 	}
 }
