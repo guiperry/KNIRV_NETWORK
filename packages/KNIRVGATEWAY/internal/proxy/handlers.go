@@ -46,6 +46,10 @@ func (h *Handler) ProxyTo(target string, pathRewrite map[string]string) http.Han
 			}
 		}
 
+		// Client address for backends (OQ-942 A2). Set replaces any inbound
+		// copy, so a caller cannot inject its own value.
+		req.Header.Set(ClientIPHeader, clientIP(req))
+
 		// Set forwarded headers
 		req.Header.Set("X-Forwarded-Host", req.Host)
 		if req.TLS != nil {
