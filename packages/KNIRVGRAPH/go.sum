@@ -120,6 +120,8 @@ github.com/gorilla/websocket v1.5.3 h1:saDtZ6Pbx/0u+bgYQ3q96pZgCzfhKXGPqt7kZ72aN
 github.com/gorilla/websocket v1.5.3/go.mod h1:YR8l580nyteQvAITg2hZ9XVh4b55+EU/adAjf1fMHhE=
 github.com/guiperry/knirv-sdk-go v0.1.1 h1:ceJZh+wzCs0GjdRWa31t/ntCPs9gm44h93bUPaxONo0=
 github.com/guiperry/knirv-sdk-go v0.1.1/go.mod h1:sCccRk3aLuOc7pfkw6EWY8a4iYJoyMAedle9qrRJSGg=
+github.com/guiperry/knirv-sdk-go v0.2.4 h1:DqL9YQYWNL3/6nWQzMa0v8U7laEn/ndQQRFkQ3itKKU=
+github.com/guiperry/knirv-sdk-go v0.2.4/go.mod h1:faRjAfrXkiwhITgJYSKIPv/hsuXaBef1DuJLdoTr6wI=
 github.com/guiperry/text-embedder v0.1.0 h1:/dfY765++eLFES+re2Css6+EkCs8CneTFKVUlwNR7fw=
 github.com/guiperry/text-embedder v0.1.0/go.mod h1:ZscoCZ9aYnEfMmGsBmqYl36T1tWSF69lRlnkbT4BC5k=
 github.com/hashicorp/golang-lru/v2 v2.0.7 h1:a+bsQ5rvGLjzHuww6tVxozPZFVghXaHOwFs4luLUK2k=
@@ -343,6 +345,8 @@ github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
 github.com/syndtr/goleveldb v1.0.0 h1:fBdIW9lB4Iz0n9khmH8w27SJ3QEJ7+IgjPEwGSZiFdE=
 github.com/syndtr/goleveldb v1.0.0/go.mod h1:ZVVdQEZoIme9iO1Ch2Jdy24qqXrMMOU6lpPAyBWyWuQ=
+github.com/tetratelabs/wazero v1.9.0 h1:IcZ56OuxrtaEz8UYNRHBrUa9bYeX9oVY93KspZZBf/I=
+github.com/tetratelabs/wazero v1.9.0/go.mod h1:TSbcXCfFP0L2FGkRPxHphadXPjo1T6W+CseNNY7EkjM=
 github.com/ugorji/go/codec v0.0.0-20181204163529-d75b2dcb6bc8/go.mod h1:VFNgLljTbGfSG7qAOspJ7OScBnGdDN/yBr0sguwnwf0=
 github.com/wlynxg/anet v0.0.5 h1:J3VJGi1gvo0JwZ/P1/Yc/8p63SoW98B5dHkYDmpgvvU=
 github.com/wlynxg/anet v0.0.5/go.mod h1:eay5PRQr7fIVAMbTbchTnO9gG65Hg/uYGdc7mguHxoA=
