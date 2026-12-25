@@ -38,8 +38,17 @@ import (
 
 // Ledger and outbox file names, next to gold.jsonl.
 const (
-	LedgerFile = "gold_admissions.jsonl"
-	OutboxFile = "feed_outbox.jsonl"
+	LedgerFile   = "gold_admissions.jsonl"
+	OutboxFile   = "feed_outbox.jsonl"
+	ContrastFile = "contrast.jsonl"
+)
+
+// T-276 (K2): admission classes. A line with no class is gold (every line
+// written before K2). Contrast lines carry class "contrast" and never reach the
+// outbox (the feed stays gold-only, design line 496).
+const (
+	LedgerClassGold     = "gold"
+	LedgerClassContrast = "contrast"
 )
 
 // Ledger line kinds. A line with no kind is a legacy (pre-G2) admit line.
@@ -68,6 +77,10 @@ type AdmissionRecord struct {
 	Reason        string    `json:"reason"`
 	Gate          string    `json:"gate"`
 	AdmittedAt    time.Time `json:"admitted_at"`
+	// T-276 (K2): class is "" for gold (legacy) or "contrast". The contrast line
+	// carries the owner confirmation digest (K3 supplies the value).
+	Class              string `json:"class,omitempty"`
+	ConfirmationDigest string `json:"confirmation_digest,omitempty"`
 }
 
 // Tombstone is one "withdraw" line of the ledger. It never removes the admit
@@ -77,6 +90,7 @@ type Tombstone struct {
 	Kind        string    `json:"kind"`
 	EpisodeID   string    `json:"episode_id"`
 	ContentKey  string    `json:"content_key,omitempty"`
+	Class       string    `json:"class,omitempty"`
 	Reason      string    `json:"reason"`
 	WithdrawnAt time.Time `json:"withdrawn_at"`
 }
@@ -123,14 +137,46 @@ func ContentKey(ep schema.SupervisionEpisode) string {
 
 // ledgerState is the fold of the ledger file.
 type ledgerState struct {
-	admitted      map[string]AdmissionRecord // first admit line per episode_id wins
-	order         []string                   // episode ids in first-admit order
+	admitted      map[string]AdmissionRecord // gold: first admit line per episode_id wins
+	order         []string                   // gold episode ids in first-admit order
+	contrast      map[string]AdmissionRecord // T-276 K2: first contrast admit per episode_id
 	withdrawnIDs  map[string]bool
 	withdrawnKeys map[string]bool
 }
 
-func (s *ledgerState) withdrawn(id, key string) bool {
-	return s.withdrawnIDs[id] || (key != "" && s.withdrawnKeys[key])
+// tkey scopes a tombstone key by class. Gold keys stay plain, so every tombstone
+// written before K2 still matches (T-276 class-scoped tombstones).
+func tkey(class, s string) string {
+	if class == "" || class == LedgerClassGold {
+		return s
+	}
+	return class + "\x00" + s
+}
+
+// withdrawn reports whether the episode, or its content in this class, is
+// withdrawn. A tombstone in one class never matches another class.
+func (s *ledgerState) withdrawn(id, class, key string) bool {
+	return s.withdrawnIDs[tkey(class, id)] || (key != "" && s.withdrawnKeys[tkey(class, key)])
+}
+
+// ContentKeyFor is the content key of an episode in one class. Gold keeps the
+// legacy ContentKey (T-276: existing tombstones still match); other classes add
+// the class and the override key, so the same content is keyed separately.
+func ContentKeyFor(ep schema.SupervisionEpisode, class, overrideKey string) string {
+	base := ContentKey(ep)
+	if class == "" || class == LedgerClassGold {
+		return base
+	}
+	h := sha256.Sum256([]byte(base + "\x00" + class + "\x00" + overrideKey))
+	return hex.EncodeToString(h[:])
+}
+
+// classOf is the class of a ledger record (empty means gold).
+func classOf(rec AdmissionRecord) string {
+	if rec.Class == "" {
+		return LedgerClassGold
+	}
+	return rec.Class
 }
 
 // readJSONLines calls fn for each line of path; a missing file has no lines.
@@ -162,12 +208,13 @@ func readJSONLines(path string, fn func(n int, line []byte) error) error {
 }
 
 func readLedger(path string) (*ledgerState, error) {
-	st := &ledgerState{admitted: map[string]AdmissionRecord{}, withdrawnIDs: map[string]bool{}, withdrawnKeys: map[string]bool{}}
+	st := &ledgerState{admitted: map[string]AdmissionRecord{}, contrast: map[string]AdmissionRecord{}, withdrawnIDs: map[string]bool{}, withdrawnKeys: map[string]bool{}}
 	err := readJSONLines(path, func(_ int, line []byte) error {
 		var head struct {
 			Kind       string `json:"kind"`
 			EpisodeID  string `json:"episode_id"`
 			ContentKey string `json:"content_key"`
+			Class      string `json:"class"`
 		}
 		if err := json.Unmarshal(line, &head); err != nil {
 			return err
@@ -181,15 +228,28 @@ func readLedger(path string) (*ledgerState, error) {
 			if err := json.Unmarshal(line, &rec); err != nil {
 				return err
 			}
-			if _, dup := st.admitted[rec.EpisodeID]; !dup {
-				rec.Kind = KindAdmit
-				st.admitted[rec.EpisodeID] = rec
-				st.order = append(st.order, rec.EpisodeID)
+			switch classOf(rec) {
+			case LedgerClassGold:
+				if _, dup := st.admitted[rec.EpisodeID]; !dup {
+					rec.Kind = KindAdmit
+					st.admitted[rec.EpisodeID] = rec
+					st.order = append(st.order, rec.EpisodeID)
+				}
+			case LedgerClassContrast:
+				if _, dup := st.contrast[rec.EpisodeID]; !dup {
+					rec.Kind = KindAdmit
+					st.contrast[rec.EpisodeID] = rec
+				}
+			default:
+				return fmt.Errorf("unknown class %q", rec.Class)
 			}
 		case KindWithdraw:
-			st.withdrawnIDs[head.EpisodeID] = true
+			if head.Class != "" && head.Class != LedgerClassGold && head.Class != LedgerClassContrast {
+				return fmt.Errorf("unknown tombstone class %q", head.Class)
+			}
+			st.withdrawnIDs[tkey(head.Class, head.EpisodeID)] = true
 			if head.ContentKey != "" {
-				st.withdrawnKeys[head.ContentKey] = true
+				st.withdrawnKeys[tkey(head.Class, head.ContentKey)] = true
 			}
 		default:
 			return fmt.Errorf("unknown kind %q", head.Kind)
@@ -241,7 +301,7 @@ func withoutWithdrawn(dir string, eps []schema.SupervisionEpisode) ([]schema.Sup
 	}
 	kept := make([]schema.SupervisionEpisode, 0, len(eps))
 	for _, ep := range eps {
-		if !st.withdrawn(ep.EpisodeID, ContentKey(ep)) {
+		if !st.withdrawn(ep.EpisodeID, LedgerClassGold, ContentKey(ep)) {
 			kept = append(kept, ep)
 		}
 	}
@@ -271,7 +331,7 @@ func recordAdmissions(ledgerPath string, eps []schema.SupervisionEpisode) error 
 	var lines []any
 	for _, ep := range eps {
 		key := ContentKey(ep)
-		if _, ok := st.admitted[ep.EpisodeID]; ok || st.withdrawn(ep.EpisodeID, key) {
+		if _, ok := st.admitted[ep.EpisodeID]; ok || st.withdrawn(ep.EpisodeID, LedgerClassGold, key) {
 			continue
 		}
 		reason, _ := admission.Decide(ep.Outcome)
@@ -351,7 +411,7 @@ func enqueueOutbox(dir string, st *ledgerState) error {
 	var lines []any
 	for _, id := range st.order {
 		rec := st.admitted[id]
-		if ob.queued[id] || st.withdrawn(id, rec.ContentKey) {
+		if ob.queued[id] || st.withdrawn(id, LedgerClassGold, rec.ContentKey) {
 			continue
 		}
 		r := rec
@@ -382,7 +442,7 @@ func deliverOutbox(ctx context.Context, dir string, sink AdmissionSink) (int, er
 	}
 	sent := 0
 	for _, rec := range ob.pending {
-		if ob.acked[rec.EpisodeID] || st.withdrawn(rec.EpisodeID, rec.ContentKey) {
+		if ob.acked[rec.EpisodeID] || st.withdrawn(rec.EpisodeID, classOf(rec), rec.ContentKey) {
 			continue
 		}
 		if err := sink.Admitted(ctx, rec); err != nil {
@@ -416,8 +476,78 @@ func Withdraw(workDir, episodeID, reason string) error {
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrNotAdmitted, episodeID)
 	}
-	if st.withdrawnIDs[episodeID] {
+	if st.withdrawnIDs[tkey(LedgerClassGold, episodeID)] {
 		return nil
 	}
 	return appendLines(path, []any{Tombstone{Kind: KindWithdraw, EpisodeID: episodeID, ContentKey: rec.ContentKey, Reason: reason, WithdrawnAt: time.Now().UTC()}})
+}
+
+// ErrContrastUnconfirmed: a contrast line needs the owner confirmation digest.
+// K3 supplies the digest; without it the line is refused (fail closed).
+var ErrContrastUnconfirmed = errors.New("cycle: contrast admission needs a confirmation digest")
+
+// contrastAppend and contrastLedgerAppend write the two files of a contrast
+// admission. Tests replace them to inject a failure in either write.
+var (
+	contrastAppend       = appendLines
+	contrastLedgerAppend = appendLines
+)
+
+// fileSize is the byte size of path; a missing file is size 0.
+func fileSize(path string) (int64, error) {
+	fi, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return fi.Size(), nil
+}
+
+// RecordContrast admits an episode as contrast (T-276, K2): one contrast line in
+// contrast.jsonl and one class-"contrast" admit line in the ledger. The two
+// writes are one unit: the contrast log is written first, and if the ledger
+// write fails the contrast log is truncated back to its prior size, so neither
+// line stays. A contrast admission never reaches the feed outbox. It is a
+// no-op if the episode already has a contrast admit or the content is
+// withdrawn in this class. The owner confirmation digest is required.
+func RecordContrast(workDir string, ep schema.SupervisionEpisode, reason, confirmationDigest, overrideKey string, now time.Time) error {
+	if confirmationDigest == "" {
+		return ErrContrastUnconfirmed
+	}
+	mu := ledgerLock(workDir)
+	mu.Lock()
+	defer mu.Unlock()
+	ledgerPath := filepath.Join(workDir, LedgerFile)
+	contrastPath := filepath.Join(workDir, ContrastFile)
+	st, err := readLedger(ledgerPath)
+	if err != nil {
+		return fmt.Errorf("admission ledger: %w", err)
+	}
+	key := ContentKeyFor(ep, LedgerClassContrast, overrideKey)
+	if _, ok := st.contrast[ep.EpisodeID]; ok || st.withdrawn(ep.EpisodeID, LedgerClassContrast, key) {
+		return nil
+	}
+	rec := AdmissionRecord{
+		Kind: KindAdmit, EpisodeID: ep.EpisodeID, ContentKey: key, Class: LedgerClassContrast,
+		ConfirmationDigest: confirmationDigest, Source: ep.Provenance.Source,
+		Verified: ep.Outcome.Verified, TestsPassed: ep.Outcome.TestsPassed, HumanOverride: ep.Outcome.HumanOverride,
+		Reason: reason, Gate: admission.GateV3, AdmittedAt: now.UTC(),
+	}
+	prior, err := fileSize(contrastPath)
+	if err != nil {
+		return fmt.Errorf("contrast log: %w", err)
+	}
+	if err := contrastAppend(contrastPath, []any{rec}); err != nil {
+		return fmt.Errorf("contrast log: %w", err)
+	}
+	// K2 outbox boundary: contrast is never enqueued.
+	if err := contrastLedgerAppend(ledgerPath, []any{rec}); err != nil {
+		if terr := os.Truncate(contrastPath, prior); terr != nil {
+			return fmt.Errorf("admission ledger: %w (contrast log rollback also failed: %v)", err, terr)
+		}
+		return fmt.Errorf("admission ledger: %w", err)
+	}
+	return nil
 }
