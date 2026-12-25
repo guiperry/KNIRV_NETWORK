@@ -49,6 +49,14 @@ type GateConfig struct {
 	// MinRootEpoch is the accepted root epoch floor. The default 0 asserts nothing
 	// (Q459b: no epoch assertions until an owner-confirmed source exists).
 	MinRootEpoch uint64 `json:"min_root_epoch,omitempty"`
+	// HeadNetworkID is the replication network id a head must name before its
+	// epoch can raise the floor (owner OQ-40 = A: the verified signed replication
+	// head is the epoch source). Empty: the gateway learns no epoch from heads.
+	HeadNetworkID string `json:"head_network_id,omitempty"`
+	// OracleHeadURLs are extra replication-head sources (T-222 v3-b): base URLs of
+	// a promoted active or replica, from config only, never discovered from a push.
+	// Empty means the local Oracle socket and the upstream gateway only.
+	OracleHeadURLs []string `json:"oracle_head_urls,omitempty"`
 	// RelayResource, RelayAction and RelayAudience override the built-in relay scope.
 	RelayResource string `json:"relay_resource,omitempty"`
 	RelayAction   string `json:"relay_action,omitempty"`
