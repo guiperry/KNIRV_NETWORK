@@ -48,27 +48,32 @@ func (gs *guiState) beginControllerLogin() {
 			gs.loginActive = false
 			gs.loginMu.Unlock()
 		}()
-
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		base, err := trustedGatewayURL(controllerGateway())
-		if err != nil {
-			gs.setControllerLoginStatus("Controller connection unavailable: " + err.Error())
-			return
-		}
-		initiation, err := initiateDeviceLogin(ctx, base, http.DefaultClient)
-		if err != nil {
-			gs.setControllerLoginStatus("Could not create Controller QR: " + err.Error())
-			return
-		}
-		png, err := qrcode.Encode(initiation.QRURL, qrcode.Medium, 260)
-		if err != nil {
-			gs.setControllerLoginStatus("Could not render Controller QR: " + err.Error())
-			return
-		}
-		gs.showControllerQR(png, "Scan this QR with KNIRV Controller to connect this desktop client.")
-		gs.pollControllerLogin(base, initiation)
+		runControllerLogin(gs)
 	}()
+}
+
+// runControllerLogin is the login flow. It reaches the UI only through loginView,
+// so this file does not call the gui.go methods directly (T-748b cycle C).
+func runControllerLogin(view loginView) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	base, err := trustedGatewayURL(controllerGateway())
+	if err != nil {
+		view.SetControllerLoginStatus("Controller connection unavailable: " + err.Error())
+		return
+	}
+	initiation, err := initiateDeviceLogin(ctx, base, http.DefaultClient)
+	if err != nil {
+		view.SetControllerLoginStatus("Could not create Controller QR: " + err.Error())
+		return
+	}
+	png, err := qrcode.Encode(initiation.QRURL, qrcode.Medium, 260)
+	if err != nil {
+		view.SetControllerLoginStatus("Could not render Controller QR: " + err.Error())
+		return
+	}
+	view.ShowControllerQR(png, "Scan this QR with KNIRV Controller to connect this desktop client.")
+	pollControllerLogin(view, base, initiation)
 }
 
 func initiateDeviceLogin(ctx context.Context, base string, client *http.Client) (deviceLoginInitiateResponse, error) {
@@ -91,7 +96,7 @@ func initiateDeviceLogin(ctx context.Context, base string, client *http.Client) 
 	return result, nil
 }
 
-func (gs *guiState) pollControllerLogin(base string, initiation deviceLoginInitiateResponse) {
+func pollControllerLogin(view loginView, base string, initiation deviceLoginInitiateResponse) {
 	deadline := time.Now().Add(time.Duration(initiation.ExpiresIn) * time.Second)
 	ticker := time.NewTicker(time.Duration(initiation.Interval) * time.Second)
 	defer ticker.Stop()
@@ -102,20 +107,20 @@ func (gs *guiState) pollControllerLogin(base string, initiation deviceLoginIniti
 		err := controllerJSON(ctx, http.DefaultClient, http.MethodPost, base+"/api/auth/device/status", map[string]string{"token": initiation.DeviceCode}, &status)
 		cancel()
 		if err != nil {
-			gs.setControllerLoginStatus("Controller connection check failed: " + err.Error())
+			view.SetControllerLoginStatus("Controller connection check failed: " + err.Error())
 			return
 		}
 		switch status.Status {
 		case "approved":
 			if err := saveControllerSession(controllerSession{Gateway: base, Token: status.JWT}); err != nil {
-				gs.setControllerLoginStatus("Controller approved this device, but saving its session failed: " + err.Error())
+				view.SetControllerLoginStatus("Controller approved this device, but saving its session failed: " + err.Error())
 				return
 			}
-			gs.setControllerLoginStatus("Controller connected. Verifying account entitlement…")
-			gs.refreshControllerEntitlement()
+			view.SetControllerLoginStatus("Controller connected. Verifying account entitlement…")
+			view.RefreshControllerEntitlement()
 			return
 		case "expired":
-			gs.setControllerLoginStatus("Controller QR expired. Select Connect Controller by QR to try again.")
+			view.SetControllerLoginStatus("Controller QR expired. Select Connect Controller by QR to try again.")
 			return
 		case "pending", "":
 			continue
@@ -124,11 +129,11 @@ func (gs *guiState) pollControllerLogin(base string, initiation deviceLoginIniti
 			if message == "" {
 				message = status.Status
 			}
-			gs.setControllerLoginStatus("Controller QR was not approved: " + message)
+			view.SetControllerLoginStatus("Controller QR was not approved: " + message)
 			return
 		}
 	}
-	gs.setControllerLoginStatus("Controller QR expired. Select Connect Controller by QR to try again.")
+	view.SetControllerLoginStatus("Controller QR expired. Select Connect Controller by QR to try again.")
 }
 
 func controllerJSON(ctx context.Context, client *http.Client, method, endpoint string, payload any, target any) error {

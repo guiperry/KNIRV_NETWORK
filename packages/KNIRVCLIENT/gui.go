@@ -488,6 +488,14 @@ func (gs *guiState) buildDesktopPanel() fyne.CanvasObject {
 	)
 }
 
+// The loginView methods (login_view.go). They delegate to the unexported
+// helpers in controller_login.go and gui.go, so the login flow sees only the interface.
+func (gs *guiState) SetControllerLoginStatus(status string)     { gs.setControllerLoginStatus(status) }
+func (gs *guiState) ShowControllerQR(png []byte, status string) { gs.showControllerQR(png, status) }
+func (gs *guiState) ShowHostQR(png []byte, status string)       { gs.showHostQR(png, status) }
+func (gs *guiState) ShowHostBadges(badges []DVEBadge)           { gs.showHostBadges(badges) }
+func (gs *guiState) RefreshControllerEntitlement()              { gs.refreshControllerEntitlement() }
+
 // refreshControllerEntitlement keeps server capabilities out of the desktop
 // until the gateway accepts the Controller-issued signed bearer token and
 // returns the authenticated role and entitlement.
