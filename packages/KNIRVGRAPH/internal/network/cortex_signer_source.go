@@ -338,7 +338,7 @@ func (rpc *RPCServer) installCortexSignerSource(v *ErrorCommitVerifier, static s
 			zap.Strings("signer_ids", unchecked))
 	}
 	v.resolver = errorCommitSignerChain{static: static, cortex: src}
-	rpc.SetErrorCommitVerifier(v.VerifyCommit)
+	rpc.installErrorCommitVerifier(v)
 	return nil
 }
 

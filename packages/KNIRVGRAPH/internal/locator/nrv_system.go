@@ -50,6 +50,10 @@ type LocatorSystem struct {
 	ctx                context.Context
 	cancel             context.CancelFunc
 	stopOnce           sync.Once
+
+	// visibilityHistoryVerifier checks stored v2 visibility chain entries on
+	// reload (T-241 U1). nil: stored v2 entries read private.
+	visibilityHistoryVerifier VisibilityVerifier
 }
 
 // NewLocatorSystem creates a new NRV system instance

@@ -138,9 +138,7 @@ func TestChangeVisibilityAppendsSignedRecord(t *testing.T) {
 	priv, _ := sys.SubmitErrorNode(subOwner("cortex-a", dedupDesc, ""))
 	before := priv.Node.Description
 
-	newVis, err := sys.ChangeErrorNodeVisibility(priv.Node.Id, VisibilityChangeRequest{
-		Seq: 1, From: VisibilityPrivate, To: VisibilityPublic, Signer: "cortex-a", Signature: "good",
-	}, time.Unix(1_700_000_500, 0))
+	newVis, err := sys.ChangeErrorNodeVisibility(priv.Node.Id, publishReqFor(t, sys, priv.Node.Id), time.Unix(1_700_000_500, 0))
 	if err != nil || newVis != VisibilityPublic {
 		t.Fatalf("widen: vis=%s err=%v", newVis, err)
 	}
@@ -151,18 +149,18 @@ func TestChangeVisibilityAppendsSignedRecord(t *testing.T) {
 		t.Fatal("node record was rewritten by a visibility change")
 	}
 	rec, _ := sys.errorVisibilityLocked(priv.Node.Id)
-	if len(rec.Changes) != 2 {
-		t.Fatalf("history length = %d, want 2 (creation kept, change appended)", len(rec.Changes))
+	if len(rec.Changes) != 1 || len(rec.entries) != 1 {
+		t.Fatalf("history = %d base + %d chain entries, want 1 + 1 (creation kept, change appended)", len(rec.Changes), len(rec.entries))
 	}
 	if rec.Changes[0].To != VisibilityPrivate || rec.Changes[0].Seq != 0 {
 		t.Fatalf("creation record altered: %+v", rec.Changes[0])
 	}
-	ch := rec.Changes[1]
-	if ch.To != VisibilityPublic || ch.From != VisibilityPrivate || ch.Signature != "good" || ch.Signer != "cortex-a" {
+	ch := rec.entries[0]
+	if ch.Seq != 1 || ch.To != VisibilityPublic || ch.From != VisibilityPrivate || ch.Signature != "good" || ch.Signer != "cortex-a" || ch.Ack != PublishAck || ch.PrevHash != rec.baseHash() || ch.EntryHash == "" {
 		t.Fatalf("change record wrong: %+v", ch)
 	}
-	if !strings.Contains(string(seen), `"node_id":"`+priv.Node.Id+`"`) || !strings.Contains(string(seen), errorVisibilityChangeDomain) {
-		t.Fatalf("signed payload does not bind node and domain: %s", seen)
+	if !strings.Contains(string(seen), `"node_id":"`+priv.Node.Id+`"`) || !strings.Contains(string(seen), errorVisibilityChangeDomain) || !strings.Contains(string(seen), `"ack":"`+PublishAck+`"`) {
+		t.Fatalf("signed payload does not bind node, domain and ack: %s", seen)
 	}
 }
 
@@ -172,7 +170,7 @@ func TestChangeVisibilityRefusals(t *testing.T) {
 	sys := NewLocatorSystem("peer", nil)
 	priv, _ := sys.SubmitErrorNode(subOwner("cortex-a", dedupDesc, ""))
 	id := priv.Node.Id
-	ok := VisibilityChangeRequest{Seq: 1, From: VisibilityPrivate, To: VisibilityPublic, Signer: "cortex-a", Signature: "good"}
+	ok := publishReqFor(t, sys, id)
 
 	if _, err := sys.ChangeErrorNodeVisibility(id, ok, time.Unix(1, 0)); !errors.Is(err, ErrVisibilityNoVerifier) {
 		t.Fatalf("no verifier: err=%v, want ErrVisibilityNoVerifier (fail closed)", err)
@@ -194,10 +192,10 @@ func TestChangeVisibilityRefusals(t *testing.T) {
 	if _, err := sys.ChangeErrorNodeVisibility(id, stale, time.Unix(1, 0)); !errors.Is(err, ErrVisibilityStale) {
 		t.Fatalf("bad seq: err=%v, want ErrVisibilityStale", err)
 	}
-	wrongFrom := ok
-	wrongFrom.From = VisibilityPublic
-	if _, err := sys.ChangeErrorNodeVisibility(id, wrongFrom, time.Unix(1, 0)); !errors.Is(err, ErrVisibilityStale) {
-		t.Fatalf("wrong from: err=%v, want ErrVisibilityStale", err)
+	wrongPrev := ok
+	wrongPrev.PrevHash = strings.Repeat("0", 64)
+	if _, err := sys.ChangeErrorNodeVisibility(id, wrongPrev, time.Unix(1, 0)); !errors.Is(err, ErrVisibilityStale) {
+		t.Fatalf("wrong prev_hash: err=%v, want ErrVisibilityStale", err)
 	}
 	noop := ok
 	noop.To = VisibilityPrivate
@@ -217,8 +215,8 @@ func TestChangeVisibilityRefusals(t *testing.T) {
 		t.Fatalf("replay of a used change: err=%v, want ErrVisibilityStale", err)
 	}
 	narrow := VisibilityChangeRequest{Seq: 2, From: VisibilityPublic, To: VisibilityPrivate, Signer: "cortex-a", Signature: "good"}
-	if _, err := sys.ChangeErrorNodeVisibility(id, narrow, time.Unix(3, 0)); !errors.Is(err, ErrVisibilityUndecided) {
-		t.Fatalf("public-to-private: err=%v, want ErrVisibilityUndecided (owner decision, refused)", err)
+	if _, err := sys.ChangeErrorNodeVisibility(id, narrow, time.Unix(3, 0)); !errors.Is(err, ErrVisibilityPublicPermanent) {
+		t.Fatalf("public-to-private: err=%v, want ErrVisibilityPublicPermanent (OQ-23 = A)", err)
 	}
 }
 
@@ -341,17 +339,21 @@ func TestVisibleVectorsHidePrivateNodes(t *testing.T) {
 
 // The signed payload is stable for the same change.
 func TestVisibilityPayloadDeterministic(t *testing.T) {
-	a, err := VisibilityChangePayload("n1", 1, VisibilityPrivate, VisibilityPublic, "cortex-a")
+	a, err := VisibilityChangePayload("n1", 1, VisibilityPrivate, VisibilityPublic, "cortex-a", "h0", PublishAck)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := VisibilityChangePayload("n1", 1, VisibilityPrivate, VisibilityPublic, "cortex-a")
-	c, _ := VisibilityChangePayload("n1", 2, VisibilityPrivate, VisibilityPublic, "cortex-a")
+	b, _ := VisibilityChangePayload("n1", 1, VisibilityPrivate, VisibilityPublic, "cortex-a", "h0", PublishAck)
+	c, _ := VisibilityChangePayload("n1", 2, VisibilityPrivate, VisibilityPublic, "cortex-a", "h0", PublishAck)
+	d, _ := VisibilityChangePayload("n1", 1, VisibilityPrivate, VisibilityPublic, "cortex-a", "h1", PublishAck)
 	if string(a) != string(b) {
 		t.Fatal("payload not deterministic")
 	}
 	if string(a) == string(c) {
 		t.Fatal("payload does not bind the sequence number")
+	}
+	if string(a) == string(d) {
+		t.Fatal("payload does not bind the previous entry hash")
 	}
 }
 

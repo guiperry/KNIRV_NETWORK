@@ -8,8 +8,8 @@ import (
 
 // Phase 2 regression tests for tla/FINDINGS.md M3 and M7.
 
-func publishReq() VisibilityChangeRequest {
-	return VisibilityChangeRequest{Seq: 1, From: VisibilityPrivate, To: VisibilityPublic, Signer: "cortex-a", Signature: "good"}
+func publishReq(t *testing.T, sys *LocatorSystem, id string) VisibilityChangeRequest {
+	return publishReqFor(t, sys, id)
 }
 
 // M7: publishing a private node while a public node with the same signature
@@ -25,7 +25,7 @@ func TestPhase2M7PublishRefusedWhenPublicExists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sys.ChangeErrorNodeVisibility(priv.Node.Id, publishReq(), time.Unix(1_700_000_100, 0)); !errors.Is(err, ErrVisibilityDuplicatePublic) {
+	if _, err := sys.ChangeErrorNodeVisibility(priv.Node.Id, publishReq(t, sys, priv.Node.Id), time.Unix(1_700_000_100, 0)); !errors.Is(err, ErrVisibilityDuplicatePublic) {
 		t.Fatalf("publish with an existing public node: err=%v, want ErrVisibilityDuplicatePublic", err)
 	}
 	if vis, _, _, _ := sys.ErrorNodeVisibility(priv.Node.Id); vis != VisibilityPrivate {
@@ -43,7 +43,7 @@ func TestPhase2M7PublicSubmitDedupsIntoPublishedNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sys.ChangeErrorNodeVisibility(priv.Node.Id, publishReq(), time.Unix(1_700_000_100, 0)); err != nil {
+	if _, err := sys.ChangeErrorNodeVisibility(priv.Node.Id, publishReq(t, sys, priv.Node.Id), time.Unix(1_700_000_100, 0)); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	pub, err := sys.SubmitErrorNode(ErrorSubmission{ErrorType: "crash", Description: dedupDesc, Severity: 1, SubmitterDVEID: "dve-b"})

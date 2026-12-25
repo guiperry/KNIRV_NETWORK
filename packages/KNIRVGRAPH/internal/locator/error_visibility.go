@@ -34,7 +34,13 @@ const errorVisibilityKeyPrefix = "graph:error_visibility:"
 const errorNodeOwnerIDDomain = "knirv.error-node-id.owner.v1"
 
 // errorVisibilityChangeDomain versions the bytes a visibility change signs.
-const errorVisibilityChangeDomain = "knirv.error-visibility-change.v1"
+// v2 (T-241 U1) adds the chain link (prev_hash) and the publish ack; v1 is
+// retired with no caller (no route ever signed a v1 change, design §1.2 F1).
+const errorVisibilityChangeDomain = "knirv.error-visibility-change.v2"
+
+// PublishAck is the acknowledgement a private-to-public change must carry
+// inside its signed bytes (owner decision OQ-23 = A: public is permanent).
+const PublishAck = "public-is-permanent"
 
 // errorNodeTypeName is the record type a read grant names for error nodes.
 const errorNodeTypeName = "error"
@@ -61,9 +67,26 @@ var (
 	ErrVisibilityUnsigned = errors.New("visibility change signature does not verify")
 	// ErrVisibilityNoChange is returned when a change would keep the current visibility.
 	ErrVisibilityNoChange = errors.New("visibility change keeps the current visibility")
-	// ErrVisibilityUndecided is returned for a public-to-private change. The rule is an
-	// owner decision (15.4 item 3) and is not implemented: such a change is refused.
-	ErrVisibilityUndecided = errors.New("public-to-private visibility change is not decided; refused")
+	// ErrVisibilityPublicPermanent is returned for any public-to-private change.
+	// Owner decision OQ-23 = A, permanent: a public node never becomes private
+	// again, for anyone, at any time.
+	ErrVisibilityPublicPermanent = errors.New("public error node cannot be made private again (public is permanent)")
+	// ErrVisibilityPublishNoAck is returned for a private-to-public change that
+	// does not carry PublishAck exactly. The ack is inside the signed bytes.
+	ErrVisibilityPublishNoAck = errors.New("publishing needs the signed acknowledgement \"" + PublishAck + "\"")
+	// ErrVisibilityChainBroken is returned for a node whose stored visibility
+	// chain does not verify. Such a node reads as private (fail closed) and
+	// cannot change visibility until an operator repairs it.
+	ErrVisibilityChainBroken = errors.New("visibility chain does not verify; node reads private")
+	// ErrVisibilityVerifyUnavailable marks a signature check that could not run
+	// now (no verifier, or the signer source is unreachable or throttled). A
+	// verifier wraps it; the chain reader then fails closed for this read only.
+	ErrVisibilityVerifyUnavailable = errors.New("visibility signature check unavailable")
+	// ErrVisibilitySignerNotRegistered marks a signature whose signer has no
+	// registered key now (revoked, not yet registered, or a signer source that
+	// answers "not found" for every id). It is not evidence of tampering: the
+	// chain reader hides the node for this read only and does not cache it.
+	ErrVisibilitySignerNotRegistered = errors.New("visibility signer key not registered")
 	// ErrErrorNodeNotFound is returned when the node does not exist.
 	ErrErrorNodeNotFound = errors.New("error node not found")
 	// ErrVisibilityDuplicatePublic is returned for a private-to-public change
@@ -88,23 +111,38 @@ type VisibilityChange struct {
 	At        int64      `json:"at"`
 }
 
-// ErrorVisibilityRecord is the sidecar for one error node. The old entries are
-// never removed: a change appends to Changes.
+// ErrorVisibilityRecord is the sidecar for one error node. Changes is the v1
+// base row (the creation entry, seq 0). Later changes are v2 chain entries
+// stored under their own immutable keys (T-241 U1, error_visibility_chain.go);
+// the base row is never rewritten.
 type ErrorVisibilityRecord struct {
 	ErrorNodeID   string             `json:"error_node_id"`
 	OwnerCortexID string             `json:"owner_cortex_id,omitempty"`
 	Changes       []VisibilityChange `json:"changes"`
+
+	// entries are the verified v2 chain entries after the base row.
+	entries []visibilityEntryV2
+	// failClosed marks a stored chain that did not verify: the node reads private.
+	failClosed bool
 }
 
 // Current returns the visibility the last change set. A nil or empty record
 // reads as private, the same fail-closed default effectiveVisibilityLocked
 // applies to a node with no sidecar (owner decision Q413; FINDINGS M7 noted
-// the two used to disagree).
+// the two used to disagree). A record whose chain did not verify reads private.
 func (r *ErrorVisibilityRecord) Current() Visibility {
-	if r == nil || len(r.Changes) == 0 {
+	if r == nil || len(r.Changes) == 0 || r.failClosed {
 		return VisibilityPrivate
 	}
+	if n := len(r.entries); n > 0 {
+		return r.entries[n-1].To
+	}
 	return r.Changes[len(r.Changes)-1].To
+}
+
+// nextSeq is the seq the next change must carry.
+func (r *ErrorVisibilityRecord) nextSeq() int {
+	return len(r.Changes) + len(r.entries)
 }
 
 // VisibilityVerifier checks a signature over payload for signerID. The
@@ -112,12 +150,15 @@ func (r *ErrorVisibilityRecord) Current() Visibility {
 type VisibilityVerifier func(signerID string, payload []byte, signature string) error
 
 // VisibilityChangeRequest is an owner's signed request to change a node's visibility.
-// Seq and From must match the node's history, so an old signed change cannot be replayed.
+// Seq, From and PrevHash must match the node's chain, so an old signed change
+// cannot be replayed. Ack must be PublishAck for a private-to-public change.
 type VisibilityChangeRequest struct {
 	Seq       int
 	From      Visibility
 	To        Visibility
 	Signer    string
+	PrevHash  string
+	Ack       string
 	Signature string
 }
 
@@ -216,30 +257,46 @@ func resolveSubmissionVisibility(sub ErrorSubmission) (Visibility, error) {
 	}
 }
 
-// visibilityChangePayload is the byte string a visibility change signs.
+// visibilityChangePayload is the byte string a visibility change signs (v2).
 // encoding/json writes the fields in declaration order, so the bytes are fixed.
+// PrevHash links the change to the chain tip; Ack carries the publish
+// acknowledgement inside the signed bytes.
 type visibilityChangePayload struct {
-	Domain string     `json:"domain"`
-	NodeID string     `json:"node_id"`
-	Seq    int        `json:"seq"`
-	From   Visibility `json:"from"`
-	To     Visibility `json:"to"`
-	Signer string     `json:"signer"`
+	Domain   string     `json:"domain"`
+	NodeID   string     `json:"node_id"`
+	Seq      int        `json:"seq"`
+	From     Visibility `json:"from"`
+	To       Visibility `json:"to"`
+	Signer   string     `json:"signer"`
+	PrevHash string     `json:"prev_hash"`
+	Ack      string     `json:"ack"`
 }
 
 // VisibilityChangePayload returns the bytes an owner signs to change nodeID.
-func VisibilityChangePayload(nodeID string, seq int, from, to Visibility, signer string) ([]byte, error) {
+func VisibilityChangePayload(nodeID string, seq int, from, to Visibility, signer, prevHash, ack string) ([]byte, error) {
 	return json.Marshal(visibilityChangePayload{
 		Domain: errorVisibilityChangeDomain, NodeID: nodeID, Seq: seq, From: from, To: to, Signer: signer,
+		PrevHash: prevHash, Ack: ack,
 	})
 }
 
-// SetVisibilityVerifier installs the signature check for visibility changes.
-// Passing nil disables changes.
+// SetVisibilityVerifier installs one signature check for both new changes and
+// stored chain entries. Passing nil disables changes, and stored v2 entries
+// then read as private until a verifier is installed.
 func (nrv *LocatorSystem) SetVisibilityVerifier(v VisibilityVerifier) {
+	nrv.SetVisibilityVerifiers(v, v)
+}
+
+// SetVisibilityVerifiers installs the check for a new change (change: fresh
+// signature, now) and the check for a stored chain entry on reload (history:
+// the same key and payload, judged at the signature's own issue time). A nil
+// change verifier refuses every change; a nil history verifier makes stored
+// v2 entries read private (not cached, so a later install takes effect).
+func (nrv *LocatorSystem) SetVisibilityVerifiers(change, history VisibilityVerifier) {
 	nrv.errorsMutex.Lock()
 	defer nrv.errorsMutex.Unlock()
-	nrv.visibilityVerifier = v
+	nrv.visibilityVerifier = change
+	nrv.visibilityHistoryVerifier = history
 }
 
 // errorVisibilityLocked returns the sidecar for id, loading it from the error
@@ -265,6 +322,12 @@ func (nrv *LocatorSystem) errorVisibilityLocked(id string) (*ErrorVisibilityReco
 	}
 	if len(rec.Changes) == 0 {
 		return nil, fmt.Errorf("visibility record for %s has no changes", id)
+	}
+	// T-241 U1: read and verify the v2 chain after the base row. A transient
+	// failure (store read, signer source) is returned and NOT cached, so the
+	// node is hidden for this read only; a broken chain is cached fail-closed.
+	if err := nrv.loadVisibilityChainLocked(&rec); err != nil {
+		return nil, err
 	}
 	if nrv.errorVisibility == nil {
 		nrv.errorVisibility = map[string]*ErrorVisibilityRecord{}
@@ -374,12 +437,20 @@ func (nrv *LocatorSystem) VisibleVectors(vectors []*ResolutionLocator, grant Rea
 	return out
 }
 
-// ChangeErrorNodeVisibility records an owner-signed visibility change. The old
-// record stays in place and a new change entry is appended. The change is
-// refused unless the signer is the node's owner, Seq and From match the
-// history, the signature verifies, and the change is not public-to-private
-// (undecided, see ErrVisibilityUndecided). The sidecar is written before the
-// in-memory record changes, so a failed write leaves the node as it was.
+// ChangeErrorNodeVisibility records an owner-signed visibility change as a new
+// v2 chain entry; the base row and earlier entries are never rewritten.
+//
+// Order (T-241 U1): verifier, node, record, owner, chain intact, the
+// public-is-permanent rule, value, no-op, publish ack, signature, then the
+// chain position (seq, from, prev_hash) and the duplicate-public rule. Every
+// check before the signature uses only the request and the owner, so an
+// unsigned caller learns nothing about the node's current state; the
+// public-to-private refusal never depends on the signature (OQ-23 = A).
+// The entry is written before the head; the chain is authoritative and the
+// head a cache, so once the entry is stored the change has happened (a failed
+// head write is logged and repaired by the next write). The in-memory record
+// changes only after the entry is stored, so a failed entry write leaves the
+// node as it was.
 func (nrv *LocatorSystem) ChangeErrorNodeVisibility(id string, req VisibilityChangeRequest, now time.Time) (Visibility, error) {
 	nrv.errorsMutex.Lock()
 	defer nrv.errorsMutex.Unlock()
@@ -399,8 +470,11 @@ func (nrv *LocatorSystem) ChangeErrorNodeVisibility(id string, req VisibilityCha
 	if req.Signer != rec.OwnerCortexID {
 		return "", ErrVisibilityNotOwner
 	}
-	if req.Seq != len(rec.Changes) || req.From != rec.Current() {
-		return "", ErrVisibilityStale
+	if rec.failClosed {
+		return "", ErrVisibilityChainBroken
+	}
+	if req.From == VisibilityPublic && req.To == VisibilityPrivate {
+		return "", ErrVisibilityPublicPermanent
 	}
 	if req.To != VisibilityPrivate && req.To != VisibilityPublic {
 		return "", ErrInvalidVisibility
@@ -408,30 +482,39 @@ func (nrv *LocatorSystem) ChangeErrorNodeVisibility(id string, req VisibilityCha
 	if req.To == req.From {
 		return "", ErrVisibilityNoChange
 	}
-	if req.From == VisibilityPublic && req.To == VisibilityPrivate {
-		return "", ErrVisibilityUndecided
+	if req.To == VisibilityPublic && req.Ack != PublishAck {
+		return "", ErrVisibilityPublishNoAck
 	}
-	payload, err := VisibilityChangePayload(id, req.Seq, req.From, req.To, req.Signer)
+	payload, err := VisibilityChangePayload(id, req.Seq, req.From, req.To, req.Signer, req.PrevHash, req.Ack)
 	if err != nil {
 		return "", err
 	}
 	if err := nrv.visibilityVerifier(req.Signer, payload, req.Signature); err != nil {
-		return "", fmt.Errorf("%w: %v", ErrVisibilityUnsigned, err)
+		if errors.Is(err, ErrVisibilityVerifyUnavailable) {
+			return "", err
+		}
+		return "", fmt.Errorf("%w: %w", ErrVisibilityUnsigned, err)
+	}
+	if req.Seq != rec.nextSeq() || req.From != rec.Current() || req.PrevHash != rec.tipHash() {
+		return "", ErrVisibilityStale
 	}
 	if req.To == VisibilityPublic {
 		if node := nrv.errorNodes[id]; node != nil && nrv.publicNodeForSignatureLocked(node.ErrorSignature, id) != "" {
 			return "", ErrVisibilityDuplicatePublic
 		}
 	}
+	entry := newVisibilityEntryV2(req, now)
+	if err := nrv.persistVisibilityEntryLocked(rec.ErrorNodeID, &entry); err != nil {
+		return "", fmt.Errorf("persist visibility change for %s: %w", id, err)
+	}
 	next := &ErrorVisibilityRecord{
 		ErrorNodeID:   rec.ErrorNodeID,
 		OwnerCortexID: rec.OwnerCortexID,
-		Changes: append(append([]VisibilityChange(nil), rec.Changes...), VisibilityChange{
-			Seq: req.Seq, From: req.From, To: req.To, Signer: req.Signer, Signature: req.Signature, At: now.Unix(),
-		}),
+		Changes:       rec.Changes,
+		entries:       append(append([]visibilityEntryV2(nil), rec.entries...), entry),
 	}
-	if err := nrv.persistErrorVisibilityLocked(next); err != nil {
-		return "", fmt.Errorf("persist visibility record for %s: %w", id, err)
+	if nrv.errorVisibility == nil {
+		nrv.errorVisibility = map[string]*ErrorVisibilityRecord{}
 	}
 	nrv.errorVisibility[id] = next
 	return next.Current(), nil

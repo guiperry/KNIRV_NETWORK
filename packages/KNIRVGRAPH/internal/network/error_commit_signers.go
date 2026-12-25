@@ -151,7 +151,7 @@ func (rpc *RPCServer) LoadErrorCommitTrustStore(path string) error {
 	if err != nil {
 		return err
 	}
-	rpc.SetErrorCommitVerifier(v.VerifyCommit)
+	rpc.installErrorCommitVerifier(v)
 	return nil
 }
 
