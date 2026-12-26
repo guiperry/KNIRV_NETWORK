@@ -1,5 +1,8 @@
 import React from 'react';
 import { useState, useEffect, useRef, Suspense, lazy, useCallback } from 'react';
+import { parseDveSession, promoteStagedError, sha256Hex } from './storage/dveSession';
+import { dveStaging } from './storage/dveStaging';
+import { decideErrorSubmission, buildStagePayload } from './storage/dveAppWiring';
 import { BrowserRouter as Router, Routes, Route, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { QrCode, X } from 'lucide-react';
 import { initSentry } from './utils/sentry';
@@ -492,6 +495,41 @@ const MenuItem: React.FC<MenuItemProps> = ({ onClick, children, icon, className 
   // and shows it only once registered, with its real id: an unregistered node
   // can't take tests, mint or be promoted, so a failure is reported to the
   // form instead of kept as a local-only stand-in.
+  // Session from ?dve= (T-820). Read once; main Arena when absent, never falls back on a bad id.
+  const [dveSession] = useState(() => parseDveSession(window.location.search));
+
+  // DVE session only: promote each staged error through the network registrar (T-820).
+  // Returns how many were promoted; failures stay staged/submitted for retry.
+  const promoteDveStaged = async (): Promise<number> => {
+    if (dveSession.mode !== 'dve') return 0;
+    const dveId = dveSession.dveId;
+    let promoted = 0;
+    for (const record of dveStaging.list(dveId)) {
+      if (record.state !== 'staged' && record.state !== 'submitted') continue;
+      try {
+        const result = await promoteStagedError(
+          { staging: dveStaging, registrar: getKNIRVSERVERClient(), digest: sha256Hex },
+          dveId,
+          record.errorId
+        );
+        setCurrentNRVs(prev =>
+          prev.map(n => (n.id === record.errorId ? { ...n, networkErrorNodeId: result.errorNodeId } : n))
+        );
+        promoted += 1;
+      } catch (error) {
+        console.warn(`DVE promote failed for ${record.errorId}: ${errorMessage(error)}`);
+      }
+    }
+    return promoted;
+  };
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && dveSession.mode === 'dve') {
+      // global.d.ts declares Window in a module scope, so type the hook locally.
+      (window as Window & { promoteDveStaged?: () => Promise<number> }).promoteDveStaged = promoteDveStaged;
+    }
+  }, [dveSession]);
+
   const handleNodeSubmission = async (submission: NodeSubmission) => {
     setShellStatus('processing');
     try {
@@ -505,19 +543,34 @@ const MenuItem: React.FC<MenuItemProps> = ({ onClick, children, icon, className 
       };
       let nrv: NRV;
       if (submission.kind === 'error') {
-        const networkErrorNodeId = await client.registerNetworkErrorNode({
-          error_type: submission.errorType,
-          description: submission.description,
-          context: { source: 'KNIRV-CONTROLLER-user', submissionType: 'manual' },
-          severity: submission.severity,
-        });
-        nrv = {
-          ...base,
-          inputType: 'Error',
-          severity: submission.severity >= 4 ? 'High' : submission.severity >= 2 ? 'Medium' : 'Low',
-          suggestedSolutionType: 'skill-training',
-          networkErrorNodeId,
-        };
+        const plan = decideErrorSubmission(dveSession);
+        if (plan.action === 'blocked') {
+          throw new Error(`DVE session rejected (${plan.reason}); error not submitted`);
+        }
+        const severity = submission.severity >= 4 ? 'High' : submission.severity >= 2 ? 'Medium' : 'Low';
+        if (plan.action === 'stage') {
+          // DVE session: stage locally; promoteDveStaged registers it on the network.
+          dveStaging.stage(
+            plan.dveId,
+            base.id,
+            buildStagePayload({ errorType: submission.errorType, description: submission.description, severity: submission.severity })
+          );
+          nrv = { ...base, inputType: 'Error', severity, suggestedSolutionType: 'skill-training' };
+        } else {
+          const networkErrorNodeId = await client.registerNetworkErrorNode({
+            error_type: submission.errorType,
+            description: submission.description,
+            context: { source: 'KNIRV-CONTROLLER-user', submissionType: 'manual' },
+            severity: submission.severity,
+          });
+          nrv = {
+            ...base,
+            inputType: 'Error',
+            severity,
+            suggestedSolutionType: 'skill-training',
+            networkErrorNodeId,
+          };
+        }
       } else if (submission.kind === 'context') {
         const { createFactualitySlice } = await import('./slices/factualitySlice');
         const networkContextNodeId = await client.registerNetworkContextNode({

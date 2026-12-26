@@ -54,6 +54,7 @@ interface Window {
   SpeechRecognition?: typeof SpeechRecognition;
   webkitSpeechRecognition?: typeof webkitSpeechRecognition;
   openErrorNodeModal?: () => void;
+  promoteDveStaged?: () => Promise<number>;
 }
 
 // Voice Integration types
