@@ -476,6 +476,20 @@ message IdeaNode {
   google.protobuf.Struct feasibility_data = 9; // FeasibilityData (graph; len read in production)
   google.protobuf.Timestamp timestamp = 10;    // Timestamp (graph; write-only today)
   string status = 11;                     // Status (graph; "pending" etc., string not enum)
+  // T-576 / OQ-1116: graph-only IdeaNode fields with production readers (Q411 visibility,
+  // owner scoping, repo links). Added at 12+; field numbers 1-11 unchanged.
+  string owner_cortex_id = 12;            // OwnerCortexID (graph; reads filtered on it)
+  string repo_path = 13;                  // RepoPath (graph; empty when none)
+  string visibility = 14;                 // Visibility ("private" | "public"; string, not enum)
+  repeated string symbols = 15;           // Symbols (graph; annotate a repo match)
+  repeated string similar_idea_ids = 16;  // SimilarIdeaIDs (graph; same-owner private links)
+  repeated ProjectLink project_links = 17; // ProjectLinks (graph; owner repo paths + score)
+}
+
+// ProjectLink ties an IdeaNode to one of its owner's repo paths (T-576; Go: locator.ProjectLink).
+message ProjectLink {
+  string repo_path = 1;
+  double score = 2;
 }
 
 // Graph-side context-to-capability source. Go: locator.ContextNode (renamed, Q-c).

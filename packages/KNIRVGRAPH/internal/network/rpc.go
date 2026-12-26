@@ -939,8 +939,16 @@ func (rpc *RPCServer) getAllSkills(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(getDemoSkills())
 		return
 	}
+	// T-576: the wire is the explicit SkillWire DTO built from the shared proto,
+	// so chain-only fields never leak and the GET /skills keys stay snake_case.
 	skills := rpc.nrvSystem.GetAllSkillNodes()
-	json.NewEncoder(w).Encode(skills)
+	wire := make([]*locator.SkillWire, 0, len(skills))
+	for _, s := range skills {
+		if dto := locator.SkillWireFromProto(s); dto != nil {
+			wire = append(wire, dto)
+		}
+	}
+	json.NewEncoder(w).Encode(wire)
 }
 
 // createSkill creates a KNIRVGRAPH locator.SkillNode.
@@ -965,7 +973,11 @@ func (rpc *RPCServer) createSkill(w http.ResponseWriter, r *http.Request) {
 		Requirements map[string]interface{} `json:"requirements"`
 	}
 
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	// UseNumber keeps integer literals exact; the float64 default would round
+	// anything above 2^53 before the locator could refuse it (T-576).
+	dec := json.NewDecoder(r.Body)
+	dec.UseNumber()
+	if err := dec.Decode(&req); err != nil {
 		http.Error(w, "invalid skill format", http.StatusBadRequest)
 		return
 	}
@@ -989,10 +1001,14 @@ func (rpc *RPCServer) createSkill(w http.ResponseWriter, r *http.Request) {
 		skillNode, err = rpc.nrvSystem.CreateSkillNode(req.SkillType, req.Capabilities, req.Requirements)
 	}
 	if err != nil {
+		if errors.Is(err, locator.ErrInexactRequirement) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	json.NewEncoder(w).Encode(skillNode)
+	json.NewEncoder(w).Encode(locator.SkillWireFromProto(skillNode))
 }
 
 // deleteSkill rolls back a KNIRVGRAPH-registered skill record by ID. DRQ uses

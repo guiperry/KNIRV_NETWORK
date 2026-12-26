@@ -74,20 +74,23 @@ func (s *NRVSkillTowerStore) SkillResolvingError(_ context.Context, errorID stri
 		if node == nil {
 			continue
 		}
-		resolved := resolvedErrorIDs(node.Requirements)
+		// The shared proto keeps requirements as a Struct; AsMap yields the
+		// JSON-native values that resolvedErrorIDs and stringAttr read.
+		requirements := node.GetRequirements().AsMap()
+		resolved := resolvedErrorIDs(requirements)
 		for _, id := range resolved {
 			if id != errorID {
 				continue
 			}
 			return &SkillRecord{
-				SkillID:     node.ID,
-				Creator:     stringAttr(node.Requirements, "creator"),
-				Description: stringAttr(node.Requirements, "description"),
+				SkillID:     node.GetId(),
+				Creator:     stringAttr(requirements, "creator"),
+				Description: stringAttr(requirements, "description"),
 				// The fix document a uLoRA compile trains on: the skill's
 				// description, which the discovery engine builds from the
 				// cluster's real contents rather than a placeholder.
 				ResolvesErrors: resolved,
-				CodePackageURI: stringAttr(node.Requirements, "code_package_uri"),
+				CodePackageURI: stringAttr(requirements, "code_package_uri"),
 			}, nil
 		}
 	}

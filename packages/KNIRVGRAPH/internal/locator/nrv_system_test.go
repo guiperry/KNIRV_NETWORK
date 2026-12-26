@@ -151,16 +151,16 @@ func TestLocatorSystemCreateSkillNode(t *testing.T) {
 		t.Errorf("Expected %d capabilities, got %d", len(capabilities), len(skillNode.Capabilities))
 	}
 
-	if skillNode.Performance == nil {
+	if skillNode.GetRuntimePerformance() == nil {
 		t.Error("Expected performance metrics to be initialized")
 	}
 
-	if skillNode.Validation == nil {
+	if skillNode.GetValidation() == nil {
 		t.Error("Expected validation status to be initialized")
 	}
 
-	if skillNode.Performance.SuccessRate != 0.0 {
-		t.Errorf("Expected initial success rate 0.0, got %f", skillNode.Performance.SuccessRate)
+	if skillNode.GetRuntimePerformance().GetSuccessRate() != 0.0 {
+		t.Errorf("Expected initial success rate 0.0, got %f", skillNode.GetRuntimePerformance().GetSuccessRate())
 	}
 }
 
@@ -198,10 +198,10 @@ func TestLocatorSystemGetSkillsForErrorType(t *testing.T) {
 	foundSkill1 := false
 	foundSkill2 := false
 	for _, skill := range skills {
-		if skill.ID == skill1.ID {
+		if skill.GetId() == skill1.GetId() {
 			foundSkill1 = true
 		}
-		if skill.ID == skill2.ID {
+		if skill.GetId() == skill2.GetId() {
 			foundSkill2 = true
 		}
 	}
@@ -222,7 +222,7 @@ func TestLocatorSystemGetSkillsForErrorType(t *testing.T) {
 	// Should find skill2 because it has "general" capability
 	foundGeneral := false
 	for _, skill := range generalSkills {
-		if skill.ID == skill2.ID {
+		if skill.GetId() == skill2.GetId() {
 			foundGeneral = true
 			break
 		}
@@ -344,14 +344,14 @@ func TestLocatorSystemGetAllSkillNodes(t *testing.T) {
 	// Verify skill nodes are present
 	skillIDs := make(map[string]bool)
 	for _, skillNode := range skillNodes {
-		skillIDs[skillNode.ID] = true
+		skillIDs[skillNode.GetId()] = true
 	}
 
-	if !skillIDs[skill1.ID] {
+	if !skillIDs[skill1.GetId()] {
 		t.Error("Expected skill1 to be in all skill nodes list")
 	}
 
-	if !skillIDs[skill2.ID] {
+	if !skillIDs[skill2.GetId()] {
 		t.Error("Expected skill2 to be in all skill nodes list")
 	}
 }

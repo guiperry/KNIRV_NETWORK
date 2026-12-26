@@ -101,7 +101,7 @@ func (pos *ProofOfSolution) ProcessErrorNodeCreation(errorNode *locator.ErrorNod
 // ProcessSkillNodeCreation processes the creation of a skill node.
 // The reward is calculated locally — no oracle call.
 func (pos *ProofOfSolution) ProcessSkillNodeCreation(skillNode *locator.SkillNode, creatorID string) error {
-	log.Printf("Processing skill node creation: %s by creator %s", skillNode.ID, creatorID)
+	log.Printf("Processing skill node creation: %s by creator %s", skillNode.GetId(), creatorID)
 
 	// Validate the skill node
 	if err := pos.validateSkillNode(skillNode); err != nil {
@@ -111,7 +111,7 @@ func (pos *ProofOfSolution) ProcessSkillNodeCreation(skillNode *locator.SkillNod
 	// Calculate reward based on skill utility and validation score
 	baseReward := new(big.Int).Set(pos.rewardRates.SkillNodeCreation)
 	utilityMultiplier := pos.calculateUtilityMultiplier(skillNode)
-	validationMultiplier := skillNode.Validation.ValidationScore
+	validationMultiplier := skillNode.GetValidation().GetValidationScore()
 
 	finalReward := new(big.Int).Mul(baseReward, big.NewInt(int64(utilityMultiplier*100)))
 	finalReward.Mul(finalReward, big.NewInt(int64(validationMultiplier*100)))
@@ -243,15 +243,15 @@ func (pos *ProofOfSolution) validateErrorNode(errorNode *locator.ErrorNode) erro
 
 // validateSkillNode validates a skill node
 func (pos *ProofOfSolution) validateSkillNode(skillNode *locator.SkillNode) error {
-	if skillNode.ID == "" {
+	if skillNode.GetId() == "" {
 		return fmt.Errorf("missing skill node ID")
 	}
 
-	if skillNode.SkillType == "" {
+	if skillNode.GetSkillType() == "" {
 		return fmt.Errorf("missing skill type")
 	}
 
-	if len(skillNode.Capabilities) == 0 {
+	if len(skillNode.GetCapabilities()) == 0 {
 		return fmt.Errorf("missing skill capabilities")
 	}
 
@@ -276,7 +276,7 @@ func (pos *ProofOfSolution) calculateDemandMultiplier(errorType string) float64 
 // calculateUtilityMultiplier calculates a multiplier based on skill utility
 func (pos *ProofOfSolution) calculateUtilityMultiplier(skillNode *locator.SkillNode) float64 {
 	baseUtility := 1.0
-	capabilityBonus := float64(len(skillNode.Capabilities)) * 0.1
+	capabilityBonus := float64(len(skillNode.GetCapabilities())) * 0.1
 	if capabilityBonus > 1.0 {
 		capabilityBonus = 1.0
 	}

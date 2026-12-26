@@ -46,24 +46,11 @@ type ErrorNode = proto.ErrorNode
 // only, never code or diffs. See source_ref.go.
 type SourceRef = proto.SourceRef
 
-// SkillNode represents a skill that can resolve errors.
-//
-// Deprecated: KNIRVGRAPH's SkillNode is superseded by KNIRVCHAIN's own
-// types.SkillNode (packages/KNIRVCHAIN/internal/types/node_types.go), which
-// is the canonical on-chain skill-mining record (chain_refactor.md Open
-// Decision #3 — "keep the ErrorNode on KNIRVGRAPH but deprecate the
-// SkillNode"). ErrorNode remains KNIRVGRAPH's record; new skill
-// registrations should go through KNIRVCHAIN's mining pipeline instead of
-// creating a second, disconnected SkillNode here.
-type SkillNode struct {
-	ID           string                 `json:"id"`
-	SkillType    string                 `json:"skill_type"`
-	Capabilities []string               `json:"capabilities"`
-	Requirements map[string]interface{} `json:"requirements"`
-	Performance  *PerformanceMetrics    `json:"performance"`
-	Validation   *ValidationStatus      `json:"validation"`
-	Timestamp    time.Time              `json:"timestamp"`
-}
+// SkillNode is the shared proto SkillNode (T-576 step 3: the hand-written graph
+// shape is retired). GET /skills and createSkill serialize it through SkillWire,
+// so the wire JSON is unchanged. Deprecated for new registrations: KNIRVCHAIN's
+// mining pipeline is canonical (chain_refactor.md Open Decision #3).
+type SkillNode = proto.SkillNode
 
 // ResolutionPath and ResolutionStep are the canonical definitions from the
 // shared proto, aliased for the same reason as ErrorNode.

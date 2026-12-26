@@ -164,7 +164,7 @@ func main() {
 			continue
 		}
 		fmt.Printf("  ✓ Created skill node %s (type: %s, capabilities: %v)\n",
-			skillNode.ID[:8], s.skillType, s.capabilities)
+			skillNode.GetId()[:8], s.skillType, s.capabilities)
 	}
 
 	fmt.Println("\n4. Demonstrating Target Resolution...")
@@ -204,7 +204,7 @@ func main() {
 		if len(skills) > 0 {
 			fmt.Printf("  ✓ Found %d skill(s) for error type %s\n", len(skills), errorType)
 			for _, skill := range skills {
-				fmt.Printf("    - Skill %s (type: %s)\n", skill.ID[:8], skill.SkillType)
+				fmt.Printf("    - Skill %s (type: %s)\n", skill.GetId()[:8], skill.SkillType)
 			}
 		} else {
 			fmt.Printf("  ✗ No skills found for error type %s\n", errorType)

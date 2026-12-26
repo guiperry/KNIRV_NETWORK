@@ -199,7 +199,10 @@ func (nrv *LocatorSystem) CreateErrorNode(errorType, description string, context
 func (nrv *LocatorSystem) CreateSkillNode(skillType string, capabilities []string, requirements map[string]interface{}) (*SkillNode, error) {
 	skillID := nrv.generateSkillID(skillType, capabilities)
 
-	skillNode := newSkillNode(skillID, skillType, capabilities, requirements)
+	skillNode, err := newSkillNode(skillID, skillType, capabilities, requirements)
+	if err != nil {
+		return nil, err
+	}
 
 	// Store skill node
 	nrv.skillsMutex.Lock()
@@ -215,36 +218,12 @@ func (nrv *LocatorSystem) CreateSkillNode(skillType string, capabilities []strin
 		"capabilities": capabilities,
 	}
 
-	_, err := nrv.CreateVector(skillID, coordinates, metadata)
+	_, err = nrv.CreateVector(skillID, coordinates, metadata)
 	if err != nil {
 		log.Printf("Warning: Failed to create NRV for skill node: %v", err)
 	}
 
 	return skillNode, nil
-}
-
-// newSkillNode builds the zero-value-plus-defaults SkillNode record shared by
-// CreateSkillNode and CreateSkillNodeWithID.
-func newSkillNode(skillID, skillType string, capabilities []string, requirements map[string]interface{}) *SkillNode {
-	return &SkillNode{
-		ID:           skillID,
-		SkillType:    skillType,
-		Capabilities: capabilities,
-		Requirements: requirements,
-		Performance: &PerformanceMetrics{
-			SuccessRate:      0.0,
-			AverageLatency:   0.0,
-			TotalInvocations: 0,
-			LastUpdated:      time.Now(),
-		},
-		Validation: &ValidationStatus{
-			IsValidated:     false,
-			ValidatedBy:     []string{},
-			ValidationScore: 0.0,
-			LastValidated:   time.Time{},
-		},
-		Timestamp: time.Now(),
-	}
 }
 
 // CreateSkillNodeWithID creates a skill node under a caller-supplied ID.
@@ -268,7 +247,10 @@ func (nrv *LocatorSystem) CreateSkillNodeWithID(skillID, skillType string, capab
 		return nil, fmt.Errorf("skill %s already exists", skillID)
 	}
 
-	skillNode := newSkillNode(skillID, skillType, capabilities, requirements)
+	skillNode, err := newSkillNode(skillID, skillType, capabilities, requirements)
+	if err != nil {
+		return nil, err
+	}
 
 	nrv.skillsMutex.Lock()
 	nrv.skillNodes[skillID] = skillNode
@@ -537,7 +519,7 @@ func (nrv *LocatorSystem) calculateErrorCoordinates(errorNode *ErrorNode) []floa
 
 func (nrv *LocatorSystem) calculateSkillCoordinates(skillNode *SkillNode) []float64 {
 	// Calculate coordinates based on skill characteristics
-	return []float64{float64(len(skillNode.Capabilities)), skillNode.Performance.SuccessRate}
+	return []float64{float64(len(skillNode.Capabilities)), skillNode.GetRuntimePerformance().GetSuccessRate()}
 }
 
 func (nrv *LocatorSystem) calculateContextCoordinates(contextNode *ContextNode) []float64 {
@@ -573,15 +555,15 @@ func (nrv *LocatorSystem) findResolutionPath(errorNode *ErrorNode) (*ResolutionP
 
 	for _, skill := range skills {
 		step, err := NewResolutionStep("invoke_skill", map[string]interface{}{
-			"skill_id": skill.ID,
+			"skill_id": skill.GetId(),
 			"context":  ErrorContextMap(errorNode),
-		}, skill.ID, skill.Validation.ValidationScore)
+		}, skill.GetId(), skill.GetValidation().GetValidationScore())
 		if err != nil {
-			return nil, fmt.Errorf("build resolution step for skill %s: %w", skill.ID, err)
+			return nil, fmt.Errorf("build resolution step for skill %s: %w", skill.GetId(), err)
 		}
 
 		steps = append(steps, &step)
-		totalConfidence += skill.Validation.ValidationScore
+		totalConfidence += skill.GetValidation().GetValidationScore()
 		totalCost += nrv.estimateSkillCost(skill)
 	}
 
@@ -668,8 +650,8 @@ func (nrv *LocatorSystem) estimateSkillCost(skill *SkillNode) float64 {
 	baseCost := 1.0
 
 	// Adjust based on performance metrics
-	if skill.Performance.SuccessRate > 0 {
-		baseCost = baseCost / skill.Performance.SuccessRate
+	if rate := skill.GetRuntimePerformance().GetSuccessRate(); rate > 0 {
+		baseCost = baseCost / rate
 	}
 
 	return baseCost
