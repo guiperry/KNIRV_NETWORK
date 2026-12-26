@@ -52,6 +52,9 @@ type Server struct {
 	operatorService *operator.Service
 	operatorHandler *operator.Handler
 	tunnelService   *tunnel.Service
+	// epochSource raises the gate's epoch floor from verified heads (T-222 E4-H1);
+	// nil when no head_network_id is configured. Run from Start.
+	epochSource     *tunnel.EpochSource
 	tunnelHandler   *tunnel.Handler
 	paymentService  *payment.Service
 	paymentHandler  *payment.Handler
@@ -187,7 +190,10 @@ func New(cfg *config.Config, webguiStaticDir string, logger *zap.Logger, db ...*
 	}
 
 	// T-232 W5 (HELD, Q454/OQ-37 chain; authored only): relay resource ticket gate + DHT directory.
-	wireGatewayTrust(tunnelSvc, dhtMgr, cfg, logger)
+	epochSource, err := wireGatewayTrust(tunnelSvc, dhtMgr, cfg, logger)
+	if err != nil {
+		return nil, fmt.Errorf("gateway trust wiring (fail closed): %w", err)
+	}
 
 	s := &Server{
 		config:          cfg,
@@ -196,6 +202,7 @@ func New(cfg *config.Config, webguiStaticDir string, logger *zap.Logger, db ...*
 		operatorService: operatorSvc,
 		operatorHandler: operatorHdlr,
 		tunnelService:   tunnelSvc,
+		epochSource:     epochSource,
 		tunnelHandler:   tunnelHdlr,
 		paymentService:  paymentSvc,
 		paymentHandler:  paymentHdlr,
@@ -1125,6 +1132,12 @@ func (s *Server) bindGatewayPort(port int) (net.Listener, error) {
 // Start starts the HTTP server
 func (s *Server) Start() error {
 	ctx := context.Background()
+
+	// T-222 E4-H1: the epoch source polls verified heads and raises the gate's
+	// floor (raise-only). It runs for the life of the process.
+	if s.epochSource != nil {
+		go s.epochSource.Run(ctx)
+	}
 
 	// Reserve the public listener first. This prevents the supervisor health
 	// check and Cloudflare tunnel setup from targeting a stale process on 8080
