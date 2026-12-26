@@ -49,7 +49,7 @@ export const NRVVisualization: React.FC<NRVVisualizationProps> = ({
   const systemNotifications: SystemNotification[] = nrvs.map(nrv => ({
     id: nrv.id,
     type: nrv.inputType === 'Error' ? 'Adversarial Drift' : 'Backprop Pulse',
-    message: nrv.problemDescription,
+    message: nrv.networkErrorStatus ? `${nrv.problemDescription} (${nrv.networkErrorStatus})` : nrv.problemDescription,
     severity: nrv.severity,
     timestamp: nrv.temporalContext,
     metadata: {

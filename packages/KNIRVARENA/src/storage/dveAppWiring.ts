@@ -38,3 +38,20 @@ export const buildStagePayload = (fields: ErrorSubmissionFields): Record<string,
   severity: fields.severity,
   context: { source: 'KNIRV-CONTROLLER-user', submissionType: 'manual' },
 });
+
+/**
+ * Known-error status shown after a DVE promotion (T-820 acceptance): the
+ * registrar says whether this DVE created the network error node (originator)
+ * or joined an existing one (witness). The originator DVE id is named for witnesses.
+ */
+export const knownErrorStatusLabel = (
+  role: 'originator' | 'witness',
+  originatorDveId: string | null
+): string => {
+  if (role === 'originator') {
+    return 'Known error: you are the originator';
+  }
+  return originatorDveId
+    ? `Known error: you are a witness (originator ${originatorDveId})`
+    : 'Known error: you are a witness';
+};

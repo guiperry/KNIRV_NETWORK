@@ -1,6 +1,6 @@
 import { createDveStaging, type DveStagingStorage } from '../../../src/storage/dveStaging';
 import { promoteStagedError, parseDveSession, type PromotionRegistrar } from '../../../src/storage/dveSession';
-import { decideErrorSubmission, buildStagePayload } from '../../../src/storage/dveAppWiring';
+import { decideErrorSubmission, buildStagePayload, knownErrorStatusLabel } from '../../../src/storage/dveAppWiring';
 
 // In-memory Storage double, independent of jsdom localStorage.
 const memoryStorage = (): DveStagingStorage => {
@@ -123,6 +123,31 @@ describe('DVE app promote (T-820)', () => {
     expect(promoted).toBe(0);
     expect(written).toEqual([]);
     expect(staging.get(dveId, 'nrv-1')?.state).toBe('rejected');
+  });
+
+  it('known-error status: originator and witness labels, witness names the originator DVE', () => {
+    expect(knownErrorStatusLabel('originator', 'dve-7')).toBe('Known error: you are the originator');
+    expect(knownErrorStatusLabel('witness', 'dve-7')).toBe('Known error: you are a witness (originator dve-7)');
+    expect(knownErrorStatusLabel('witness', null)).toBe('Known error: you are a witness');
+  });
+
+  it('witness promotion returns role and originator, and the status label reaches the UI write-back', async () => {
+    staging.stage(dveId, 'nrv-1', buildStagePayload({ errorType: 'render', description: 'boom', severity: 1 }));
+    const registrar: PromotionRegistrar = {
+      registerNetworkErrorNodeOutcome: jest.fn(async () => ({
+        errorNodeId: 'en-9',
+        role: 'witness' as const,
+        originatorDveId: 'dve-3',
+        announcementRef: null
+      }))
+    };
+    const labels: Record<string, string> = {};
+    const result = await promoteStagedError({ staging, registrar, digest }, dveId, 'nrv-1');
+    labels['nrv-1'] = knownErrorStatusLabel(result.role, result.originatorDveId);
+
+    expect(result).toEqual({ errorNodeId: 'en-9', role: 'witness', originatorDveId: 'dve-3' });
+    expect(labels['nrv-1']).toBe('Known error: you are a witness (originator dve-3)');
+    expect(staging.get(dveId, 'nrv-1')?.state).toBe('promoted');
   });
 
   it('rejected dve session stages nothing and registers nothing', () => {

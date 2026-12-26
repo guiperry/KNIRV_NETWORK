@@ -2,7 +2,7 @@ import React from 'react';
 import { useState, useEffect, useRef, Suspense, lazy, useCallback } from 'react';
 import { parseDveSession, promoteStagedError, sha256Hex } from './storage/dveSession';
 import { dveStaging } from './storage/dveStaging';
-import { decideErrorSubmission, buildStagePayload } from './storage/dveAppWiring';
+import { decideErrorSubmission, buildStagePayload, knownErrorStatusLabel } from './storage/dveAppWiring';
 import { BrowserRouter as Router, Routes, Route, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { QrCode, X } from 'lucide-react';
 import { initSentry } from './utils/sentry';
@@ -117,6 +117,8 @@ export interface NRV {
    * can only be contributed to an NRV that has this.
    */
   networkErrorNodeId?: string;
+  /** Known-error status from a DVE promotion (originator or witness), for display. */
+  networkErrorStatus?: string;
   /** The context's id on the network KNIRVGRAPH (§3.6). */
   networkContextNodeId?: string;
   /** The idea's id on the network KNIRVGRAPH (§3.6). */
@@ -513,7 +515,15 @@ const MenuItem: React.FC<MenuItemProps> = ({ onClick, children, icon, className 
           record.errorId
         );
         setCurrentNRVs(prev =>
-          prev.map(n => (n.id === record.errorId ? { ...n, networkErrorNodeId: result.errorNodeId } : n))
+          prev.map(n =>
+            n.id === record.errorId
+              ? {
+                  ...n,
+                  networkErrorNodeId: result.errorNodeId,
+                  networkErrorStatus: knownErrorStatusLabel(result.role, result.originatorDveId)
+                }
+              : n
+          )
         );
         promoted += 1;
       } catch (error) {
