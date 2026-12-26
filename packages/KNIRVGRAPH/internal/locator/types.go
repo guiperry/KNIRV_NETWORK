@@ -138,52 +138,18 @@ type ValidationStatus struct {
 	LastValidated   time.Time `json:"last_validated"`
 }
 
-// ContextNode represents context data (MCP servers) that becomes capabilities
-type ContextNode struct {
-	ID            string                 `json:"id"`
-	ContextType   string                 `json:"context_type"` // "mcp_server", "api_endpoint", "tool"
-	Description   string                 `json:"description"`
-	Schema        map[string]interface{} `json:"schema"`
-	LocationHints []string               `json:"location_hints"`
-	GasFeeNRN     uint64                 `json:"gas_fee_nrn,omitempty"`
-	Timestamp     time.Time              `json:"timestamp"`
-	Status        string                 `json:"status"` // "pending", "processing", "capability_created"
-}
+// ContextNode is the shared proto ContextCapabilitySource (T-576 rev4; Q-c: the
+// graph-side context-to-capability record). Wire JSON is produced by ContextWire.
+type ContextNode = proto.ContextCapabilitySource
 
-// IdeaNode represents ideas that become properties through collaboration
-type IdeaNode struct {
-	ID              string                 `json:"id"`
-	IdeaType        string                 `json:"idea_type"` // "asset", "characteristic", "attribute"
-	Description     string                 `json:"description"`
-	FeasibilityData map[string]interface{} `json:"feasibility_data"`
-	ExistenceCheck  *ExistenceReport       `json:"existence_check,omitempty"`
-	Collaborators   []string               `json:"collaborators"` // Agent IDs working on this idea
-	Stakes          map[string]float64     `json:"stakes"`        // Agent stakes in resulting property
-	Timestamp       time.Time              `json:"timestamp"`
-	Status          string                 `json:"status"` // "pending", "collaborative", "property_created"
-	// OwnerCortexID is the Cortex that captured the idea. Reads are filtered on it.
-	OwnerCortexID string `json:"owner_cortex_id"`
-	// RepoPath is the absolute repo the idea concerns; empty when it has none.
-	RepoPath string `json:"repo_path,omitempty"`
-	// Visibility is "private" (default) or "public". Q411 private-only: matching and
-	// idea-to-idea links use only private ideas; a public idea is never matched or linked.
-	Visibility string `json:"visibility"`
-	// Symbols are optional symbol names that annotate a repo match. They never surface an idea alone.
-	Symbols []string `json:"symbols,omitempty"`
-	// SimilarIdeaIDs links this idea to earlier ideas of the SAME owner that it resembles (fix b).
-	// Q411 private-only: only private ideas are linked, on both sides. Never holds another owner's idea ID.
-	SimilarIdeaIDs []string `json:"similar_idea_ids,omitempty"`
-	// ProjectLinks are the owner's repo paths this idea concerns (Story 4B). A link needs the
-	// path rule to pass; the semantic Score is recorded alongside it, never used alone.
-	ProjectLinks []ProjectLink `json:"project_links,omitempty"`
-}
+// IdeaNode is the shared proto IdeaNode (T-576 rev4; OQ-1116 added the owner,
+// visibility and repo-link fields). Wire JSON is produced by IdeaWire.
+type IdeaNode = proto.IdeaNode
 
-// ProjectLink ties an idea to one of its owner's repo paths (Story 4B).
-type ProjectLink struct {
-	RepoPath string  `json:"repo_path"`
-	Score    float64 `json:"score"`
-}
+// ProjectLink ties an idea to one of its owner's repo paths (shared proto).
+type ProjectLink = proto.ProjectLink
 
+// TODO(OQ-1115): CapabilityNode has no reader yet; kept on purpose, not in the shared proto.
 // CapabilityNode represents capabilities created from context nodes
 type CapabilityNode struct {
 	ID             string                 `json:"id"`
@@ -197,6 +163,7 @@ type CapabilityNode struct {
 	Timestamp      time.Time              `json:"timestamp"`
 }
 
+// TODO(OQ-1115): PropertyNode has no reader yet; kept on purpose, not in the shared proto.
 // PropertyNode represents properties created from idea nodes
 type PropertyNode struct {
 	ID           string                 `json:"id"`
@@ -211,6 +178,7 @@ type PropertyNode struct {
 	Timestamp    time.Time              `json:"timestamp"`
 }
 
+// TODO(OQ-1115): ExistenceReport was IdeaNode.ExistenceCheck (zero readers); kept on purpose.
 // ExistenceReport tracks whether an idea already exists
 type ExistenceReport struct {
 	Exists       bool                   `json:"exists"`

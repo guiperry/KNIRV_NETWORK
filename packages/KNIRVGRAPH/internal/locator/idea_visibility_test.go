@@ -21,11 +21,11 @@ func mustIdea(t *testing.T, n *LocatorSystem, owner, repo, desc string, symbols 
 func TestIdeaDefaultsToPrivateAndStoresOwnerFields(t *testing.T) {
 	n := newIdeaSystem(t)
 	node := mustIdea(t, n, "cortex-work", "/home/dev/work/app/", "retry queue", []string{"Retry"})
-	if node.Visibility != IdeaVisibilityPrivate || node.OwnerCortexID != "cortex-work" || node.RepoPath != "/home/dev/work/app" {
+	if node.Visibility != IdeaVisibilityPrivate || node.GetOwnerCortexId() != "cortex-work" || node.RepoPath != "/home/dev/work/app" {
 		t.Fatalf("fields not stored: %+v", node)
 	}
-	got, ok := n.GetIdeaNodeForOwner("cortex-work", node.ID)
-	if !ok || got.OwnerCortexID != "cortex-work" || got.RepoPath != "/home/dev/work/app" || got.Visibility != IdeaVisibilityPrivate {
+	got, ok := n.GetIdeaNodeForOwner("cortex-work", node.GetId())
+	if !ok || got.GetOwnerCortexId() != "cortex-work" || got.RepoPath != "/home/dev/work/app" || got.Visibility != IdeaVisibilityPrivate {
 		t.Fatalf("stored record lost owner fields: %+v", got)
 	}
 }
@@ -50,13 +50,13 @@ func TestOwnerListAndGetNeverShowAnotherOwnersIdea(t *testing.T) {
 	mine := mustIdea(t, n, "cortex-personal", "", "personal note", nil)
 
 	list := n.ListIdeaNodesForOwner("cortex-personal")
-	if len(list) != 1 || list[0].ID != mine.ID {
+	if len(list) != 1 || list[0].GetId() != mine.GetId() {
 		t.Fatalf("personal list leaked: %d nodes", len(list))
 	}
-	if _, ok := n.GetIdeaNodeForOwner("cortex-personal", work.ID); ok {
+	if _, ok := n.GetIdeaNodeForOwner("cortex-personal", work.GetId()); ok {
 		t.Fatal("personal Stem read a work idea by id")
 	}
-	if _, ok := n.GetIdeaNodeForOwner("", mine.ID); ok {
+	if _, ok := n.GetIdeaNodeForOwner("", mine.GetId()); ok {
 		t.Fatal("empty caller read an idea")
 	}
 	if got := n.ListIdeaNodesForOwner(""); len(got) != 0 {
@@ -77,21 +77,21 @@ func TestMatchIdeaToOpenedRepoPathRule(t *testing.T) {
 	}
 	got := map[string]bool{}
 	for _, m := range ms {
-		got[m.Idea.ID] = true
+		got[m.Idea.GetId()] = true
 		if !m.NeedsOwnerConfirmation {
 			t.Fatal("match does not ask the owner")
 		}
 	}
-	if !got[exact.ID] || !got[root.ID] || got[sibling.ID] {
-		t.Fatalf("path rule wrong: exact=%v root=%v sibling=%v", got[exact.ID], got[root.ID], got[sibling.ID])
+	if !got[exact.GetId()] || !got[root.GetId()] || got[sibling.GetId()] {
+		t.Fatalf("path rule wrong: exact=%v root=%v sibling=%v", got[exact.GetId()], got[root.GetId()], got[sibling.GetId()])
 	}
 
 	sub, _ := n.MatchIdeasForRepo("c", "/work/app/cmd/tool", nil)
 	subGot := map[string]bool{}
 	for _, m := range sub {
-		subGot[m.Idea.ID] = true
+		subGot[m.Idea.GetId()] = true
 	}
-	if !subGot[exact.ID] || !subGot[root.ID] || subGot[sibling.ID] {
+	if !subGot[exact.GetId()] || !subGot[root.GetId()] || subGot[sibling.GetId()] {
 		t.Fatal("subdirectory of an opened repo did not match its parent idea")
 	}
 }
@@ -124,12 +124,12 @@ func TestMatchReturnsCopiesOfSymbols(t *testing.T) {
 	n := newIdeaSystem(t)
 	node := mustIdea(t, n, "c", "/work/app", "d", []string{"Retry"})
 	ms, _ := n.MatchIdeasForRepo("c", "/work/app", []string{"Retry"})
-	ms[0].Idea.Symbols[0] = "Mutated"
+	ms[0].Idea.GetSymbols()[0] = "Mutated"
 	list := n.ListIdeaNodesForOwner("c")
-	list[0].Symbols[0] = "Mutated"
-	stored, _ := n.GetIdeaNodeForOwner("c", node.ID)
-	if stored.Symbols[0] != "Retry" {
-		t.Fatalf("caller changed stored symbols: %v", stored.Symbols)
+	list[0].GetSymbols()[0] = "Mutated"
+	stored, _ := n.GetIdeaNodeForOwner("c", node.GetId())
+	if stored.GetSymbols()[0] != "Retry" {
+		t.Fatalf("caller changed stored symbols: %v", stored.GetSymbols())
 	}
 }
 
@@ -154,7 +154,7 @@ func TestCreateIdeaRefusesDuplicateID(t *testing.T) {
 		t.Fatal("duplicate idea ID must be refused")
 	}
 	got, ok := n.GetIdeaNodeForOwner("cortex-a", "fixed-id")
-	if !ok || got.Description != "retry queue" || got.OwnerCortexID != "cortex-a" || got.RepoPath != "/home/dev/a" || got.ID != first.ID {
+	if !ok || got.Description != "retry queue" || got.GetOwnerCortexId() != "cortex-a" || got.RepoPath != "/home/dev/a" || got.GetId() != first.GetId() {
 		t.Fatalf("stored idea changed by refused duplicate: %+v", got)
 	}
 	if list := n.ListIdeaNodesForOwner("cortex-b"); len(list) != 0 {
@@ -167,8 +167,8 @@ func TestIdeaLinksToSimilarIdeaOfSameOwner(t *testing.T) {
 	n := newIdeaSystem(t)
 	earlier := mustIdea(t, n, "cortex-a", "", "retry queue for failed uploads", nil)
 	later := mustIdea(t, n, "cortex-a", "", "retry queue for failed uploads with backoff", nil)
-	if len(later.SimilarIdeaIDs) != 1 || later.SimilarIdeaIDs[0] != earlier.ID {
-		t.Fatalf("same-owner similar idea not linked: %v", later.SimilarIdeaIDs)
+	if len(later.GetSimilarIdeaIds()) != 1 || later.GetSimilarIdeaIds()[0] != earlier.GetId() {
+		t.Fatalf("same-owner similar idea not linked: %v", later.GetSimilarIdeaIds())
 	}
 }
 
@@ -177,20 +177,20 @@ func TestIdeaNeverLinksOrReturnsAnotherOwnersSimilarIdea(t *testing.T) {
 	n := newIdeaSystem(t)
 	other := mustIdea(t, n, "cortex-a", "", "retry queue for failed uploads", nil)
 	mine := mustIdea(t, n, "cortex-b", "", "retry queue for failed uploads with backoff", nil)
-	if len(mine.SimilarIdeaIDs) != 0 {
-		t.Fatalf("cross-owner idea was linked: %v", mine.SimilarIdeaIDs)
+	if len(mine.GetSimilarIdeaIds()) != 0 {
+		t.Fatalf("cross-owner idea was linked: %v", mine.GetSimilarIdeaIds())
 	}
 	for _, node := range n.ListIdeaNodesForOwner("cortex-b") {
-		for _, id := range node.SimilarIdeaIDs {
-			if id == other.ID {
-				t.Fatalf("cortex-b sees cortex-a idea %s through a link", other.ID)
+		for _, id := range node.GetSimilarIdeaIds() {
+			if id == other.GetId() {
+				t.Fatalf("cortex-b sees cortex-a idea %s through a link", other.GetId())
 			}
 		}
-		if node.ID == other.ID {
+		if node.GetId() == other.GetId() {
 			t.Fatalf("cortex-b list returned cortex-a idea")
 		}
 	}
-	if _, ok := n.GetIdeaNodeForOwner("cortex-b", other.ID); ok {
+	if _, ok := n.GetIdeaNodeForOwner("cortex-b", other.GetId()); ok {
 		t.Fatal("cortex-b read cortex-a idea by id")
 	}
 }
@@ -209,7 +209,7 @@ func TestPublicCreateIdeaRefusesForcedIDCollision(t *testing.T) {
 		t.Fatal("public CreateIdeaNode accepted a colliding ID")
 	}
 	got, ok := n.GetIdeaNodeForOwner("cortex-a", "forced-collision-id")
-	if !ok || got.ID != first.ID || got.Description != "retry queue" || got.OwnerCortexID != "cortex-a" || got.RepoPath != "/home/dev/a" {
+	if !ok || got.GetId() != first.GetId() || got.Description != "retry queue" || got.GetOwnerCortexId() != "cortex-a" || got.RepoPath != "/home/dev/a" {
 		t.Fatalf("stored idea changed by refused public create: %+v", got)
 	}
 	if list := n.ListIdeaNodesForOwner("cortex-b"); len(list) != 0 {

@@ -30,7 +30,7 @@ func TestQ411PrivateIdeaStillMatchedBesidePublicIdea(t *testing.T) {
 	if err != nil {
 		t.Fatalf("match: %v", err)
 	}
-	if len(ms) != 1 || ms[0].Idea.ID != priv.ID {
+	if len(ms) != 1 || ms[0].Idea.GetId() != priv.GetId() {
 		t.Fatalf("expected only the private idea, got %d matches", len(ms))
 	}
 }
@@ -45,13 +45,13 @@ func TestQ411PublicNewIdeaNotLinkedToPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create public idea: %v", err)
 	}
-	for _, id := range pub.SimilarIdeaIDs {
-		if id == priv.ID {
+	for _, id := range pub.GetSimilarIdeaIds() {
+		if id == priv.GetId() {
 			t.Fatal("Q411 violated: public idea linked to private idea (new public side)")
 		}
 	}
-	if len(pub.SimilarIdeaIDs) != 0 {
-		t.Fatalf("public idea must have no similar links, got %v", pub.SimilarIdeaIDs)
+	if len(pub.GetSimilarIdeaIds()) != 0 {
+		t.Fatalf("public idea must have no similar links, got %v", pub.GetSimilarIdeaIds())
 	}
 }
 
@@ -65,8 +65,8 @@ func TestQ411PrivateNewIdeaNotLinkedToPublic(t *testing.T) {
 		t.Fatalf("create public idea: %v", err)
 	}
 	priv := mustIdea(t, n, "c", "", "retry backoff for the app client", nil)
-	for _, id := range priv.SimilarIdeaIDs {
-		if id == pub.ID {
+	for _, id := range priv.GetSimilarIdeaIds() {
+		if id == pub.GetId() {
 			t.Fatal("Q411 violated: private idea linked to earlier public idea (existing public side)")
 		}
 	}

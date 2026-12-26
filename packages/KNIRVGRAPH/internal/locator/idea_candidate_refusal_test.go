@@ -15,9 +15,9 @@ func TestIdeaCandidateRefusalGate(t *testing.T) {
 		want  string
 	}{
 		{"nil record", "c", nil, "missing record"},
-		{"other owner", "c", &IdeaNode{OwnerCortexID: "x", Visibility: IdeaVisibilityPrivate}, "other owner"},
-		{"public candidate", "c", &IdeaNode{OwnerCortexID: "c", Visibility: IdeaVisibilityPublic}, "not private"},
-		{"own private allowed", "c", &IdeaNode{OwnerCortexID: "c", Visibility: IdeaVisibilityPrivate}, ""},
+		{"other owner", "c", &IdeaNode{OwnerCortexId: "x", Visibility: IdeaVisibilityPrivate}, "other owner"},
+		{"public candidate", "c", &IdeaNode{OwnerCortexId: "c", Visibility: IdeaVisibilityPublic}, "not private"},
+		{"own private allowed", "c", &IdeaNode{OwnerCortexId: "c", Visibility: IdeaVisibilityPrivate}, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

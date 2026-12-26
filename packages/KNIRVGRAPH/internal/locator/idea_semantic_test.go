@@ -62,12 +62,12 @@ func TestIdeaToProjectMatchByPath(t *testing.T) {
 	n := newIdeaSystem(t)
 	mustIdea(t, n, "cortex-a", "/home/dev/app", "parser cleanup", nil)
 	idea := mustIdea(t, n, "cortex-a", "/home/dev/app/src/lib", "tighten parser errors", nil)
-	if len(idea.ProjectLinks) != 1 || idea.ProjectLinks[0].RepoPath != "/home/dev/app" {
-		t.Fatalf("idea not matched to its project by path: %+v", idea.ProjectLinks)
+	if len(idea.GetProjectLinks()) != 1 || idea.GetProjectLinks()[0].RepoPath != "/home/dev/app" {
+		t.Fatalf("idea not matched to its project by path: %+v", idea.GetProjectLinks())
 	}
 	sibling := mustIdea(t, n, "cortex-a", "/home/dev/application", "unrelated sibling repo", nil)
-	if len(sibling.ProjectLinks) != 0 {
-		t.Fatalf("sibling path linked as project: %+v", sibling.ProjectLinks)
+	if len(sibling.GetProjectLinks()) != 0 {
+		t.Fatalf("sibling path linked as project: %+v", sibling.GetProjectLinks())
 	}
 }
 
@@ -76,8 +76,8 @@ func TestIdeaToProjectNeedsPathNotSymbols(t *testing.T) {
 	n := newIdeaSystem(t)
 	mustIdea(t, n, "cortex-a", "/home/dev/app", "parser cleanup", []string{"ParseConfig"})
 	idea := mustIdea(t, n, "cortex-a", "", "parser cleanup", []string{"ParseConfig"})
-	if len(idea.ProjectLinks) != 0 {
-		t.Fatalf("symbols alone linked a project: %+v", idea.ProjectLinks)
+	if len(idea.GetProjectLinks()) != 0 {
+		t.Fatalf("symbols alone linked a project: %+v", idea.GetProjectLinks())
 	}
 }
 
@@ -86,8 +86,8 @@ func TestIdeaToIdeaLinkWithinOneOwner(t *testing.T) {
 	n := newIdeaSystem(t)
 	earlier := mustIdeaVis(t, n, "cortex-a", "", "retry queue for failed uploads", IdeaVisibilityPrivate)
 	later := mustIdeaVis(t, n, "cortex-a", "", "retry queue for failed uploads with backoff", IdeaVisibilityPrivate)
-	if len(later.SimilarIdeaIDs) != 1 || later.SimilarIdeaIDs[0] != earlier.ID {
-		t.Fatalf("same-owner similar idea not linked: %v", later.SimilarIdeaIDs)
+	if len(later.GetSimilarIdeaIds()) != 1 || later.GetSimilarIdeaIds()[0] != earlier.GetId() {
+		t.Fatalf("same-owner similar idea not linked: %v", later.GetSimilarIdeaIds())
 	}
 }
 
@@ -97,14 +97,14 @@ func TestCrossOwnerSimilarIdeaRefused(t *testing.T) {
 	other := mustIdeaVis(t, n, "cortex-a", "", "retry queue for failed uploads", IdeaVisibilityPrivate)
 	before := n.IdeaCandidateRefusals()
 	mine := mustIdeaVis(t, n, "cortex-b", "", "retry queue for failed uploads with backoff", IdeaVisibilityPrivate)
-	if len(mine.SimilarIdeaIDs) != 0 {
-		t.Fatalf("cross-owner idea was linked: %v", mine.SimilarIdeaIDs)
+	if len(mine.GetSimilarIdeaIds()) != 0 {
+		t.Fatalf("cross-owner idea was linked: %v", mine.GetSimilarIdeaIds())
 	}
 	if n.IdeaCandidateRefusals() <= before {
 		t.Fatal("owner gate did not refuse the other owner's candidate")
 	}
 	for _, node := range n.ListIdeaNodesForOwner("cortex-b") {
-		if node.ID == other.ID {
+		if node.GetId() == other.GetId() {
 			t.Fatal("cortex-b list returned cortex-a idea")
 		}
 	}
@@ -115,8 +115,8 @@ func TestCrossOwnerProjectNeverLinked(t *testing.T) {
 	n := newIdeaSystem(t)
 	mustIdeaVis(t, n, "cortex-a", "/home/dev/app", "parser cleanup", IdeaVisibilityPrivate)
 	idea := mustIdeaVis(t, n, "cortex-b", "/home/dev/app/src", "tighten parser errors", IdeaVisibilityPrivate)
-	if len(idea.ProjectLinks) != 0 {
-		t.Fatalf("cross-owner project linked: %+v", idea.ProjectLinks)
+	if len(idea.GetProjectLinks()) != 0 {
+		t.Fatalf("cross-owner project linked: %+v", idea.GetProjectLinks())
 	}
 }
 
@@ -125,12 +125,12 @@ func TestPublicIdeaIsNeverACandidate(t *testing.T) {
 	n := newIdeaSystem(t)
 	pub := mustIdeaVis(t, n, "cortex-a", "/home/dev/app", "retry queue for failed uploads", IdeaVisibilityPublic)
 	idea := mustIdeaVis(t, n, "cortex-a", "/home/dev/app/src", "retry queue for failed uploads with backoff", IdeaVisibilityPrivate)
-	for _, id := range idea.SimilarIdeaIDs {
-		if id == pub.ID {
+	for _, id := range idea.GetSimilarIdeaIds() {
+		if id == pub.GetId() {
 			t.Fatal("public idea linked as similar")
 		}
 	}
-	if len(idea.ProjectLinks) != 0 {
-		t.Fatalf("public idea's project linked: %+v", idea.ProjectLinks)
+	if len(idea.GetProjectLinks()) != 0 {
+		t.Fatalf("public idea's project linked: %+v", idea.GetProjectLinks())
 	}
 }

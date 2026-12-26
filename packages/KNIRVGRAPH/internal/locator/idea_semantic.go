@@ -24,9 +24,9 @@ func ideaCandidateRefusal(owner string, other *IdeaNode) string {
 	switch {
 	case other == nil:
 		return "missing record"
-	case other.OwnerCortexID != owner:
+	case other.GetOwnerCortexId() != owner:
 		return "other owner"
-	case other.Visibility != IdeaVisibilityPrivate:
+	case other.GetVisibility() != IdeaVisibilityPrivate:
 		return "not private"
 	}
 	return ""
@@ -49,14 +49,14 @@ func (nrv *LocatorSystem) embedIdeaText(text string) ([]float64, error) {
 // ideaMutex for writing. It returns the same-owner idea IDs whose description vector
 // reaches ideaLinkMinCosine, the project links for node's repo path, and the number of
 // candidates refused at the owner gate.
-func (nrv *LocatorSystem) semanticMatchLocked(node *IdeaNode, descVec, pathVec []float64) (links []string, projects []ProjectLink, refused int, err error) {
+func (nrv *LocatorSystem) semanticMatchLocked(node *IdeaNode, descVec, pathVec []float64) (links []string, projects []*ProjectLink, refused int, err error) {
 	// Q411 private-only, both sides: a public idea is never linked or matched by semantics.
 	// Fail closed: anything that is not exactly "private" makes no links.
-	if node.Visibility != IdeaVisibilityPrivate {
+	if node.GetVisibility() != IdeaVisibilityPrivate {
 		return nil, nil, 0, nil
 	}
 	for id, vec := range nrv.ideaVectors {
-		if ideaCandidateRefusal(node.OwnerCortexID, nrv.ideaNodes[id]) != "" {
+		if ideaCandidateRefusal(node.GetOwnerCortexId(), nrv.ideaNodes[id]) != "" {
 			refused++
 			continue
 		}
@@ -66,27 +66,27 @@ func (nrv *LocatorSystem) semanticMatchLocked(node *IdeaNode, descVec, pathVec [
 	}
 	sort.Strings(links)
 
-	if node.RepoPath == "" || pathVec == nil {
+	if node.GetRepoPath() == "" || pathVec == nil {
 		return links, nil, refused, nil
 	}
 	seen := make(map[string]bool)
 	for _, other := range nrv.ideaNodes {
-		if ideaCandidateRefusal(node.OwnerCortexID, other) != "" {
+		if ideaCandidateRefusal(node.GetOwnerCortexId(), other) != "" {
 			refused++
 			continue
 		}
 		// Path rule: the candidate project must equal the idea's repo path or be a parent of it.
-		if other.RepoPath == "" || seen[other.RepoPath] || !ideaRepoMatches(other.RepoPath, node.RepoPath) {
+		if other.GetRepoPath() == "" || seen[other.GetRepoPath()] || !ideaRepoMatches(other.GetRepoPath(), node.GetRepoPath()) {
 			continue
 		}
-		seen[other.RepoPath] = true
-		candVec, err := nrv.embedIdeaText(other.RepoPath)
+		seen[other.GetRepoPath()] = true
+		candVec, err := nrv.embedIdeaText(other.GetRepoPath())
 		if err != nil {
 			return nil, nil, refused, err
 		}
-		projects = append(projects, ProjectLink{RepoPath: other.RepoPath, Score: cosineSim(pathVec, candVec)})
+		projects = append(projects, &ProjectLink{RepoPath: other.GetRepoPath(), Score: cosineSim(pathVec, candVec)})
 	}
-	sort.Slice(projects, func(i, j int) bool { return projects[i].RepoPath < projects[j].RepoPath })
+	sort.Slice(projects, func(i, j int) bool { return projects[i].GetRepoPath() < projects[j].GetRepoPath() })
 	return links, projects, refused, nil
 }
 

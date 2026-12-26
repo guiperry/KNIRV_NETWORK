@@ -2,6 +2,7 @@ package network
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -92,13 +93,17 @@ func (rpc *RPCServer) createContext(w http.ResponseWriter, r *http.Request) {
 	}
 	node, err := rpc.nrvSystem.CreateContextNode(req.ContextType, strings.TrimSpace(req.Description), schema, req.LocationHints, req.GasFeeNRN)
 	if err != nil {
+		if errors.Is(err, locator.ErrInexactRequirement) {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	if rpc.logger != nil {
-		rpc.logger.Info("Context node created", zap.String("id", node.ID), zap.String("type", node.ContextType))
+		rpc.logger.Info("Context node created", zap.String("id", node.GetId()), zap.String("type", node.GetContextType()))
 	}
-	writeJSON(w, http.StatusCreated, node)
+	writeJSON(w, http.StatusCreated, locator.ContextWireFromProto(node))
 }
 
 func (rpc *RPCServer) createIdea(w http.ResponseWriter, r *http.Request) {
@@ -151,16 +156,21 @@ func (rpc *RPCServer) createIdea(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rpc.logger != nil {
-		rpc.logger.Info("Idea node created", zap.String("id", node.ID), zap.String("type", node.IdeaType))
+		rpc.logger.Info("Idea node created", zap.String("id", node.GetId()), zap.String("type", node.GetIdeaType()))
 	}
-	writeJSON(w, http.StatusCreated, node)
+	writeJSON(w, http.StatusCreated, locator.IdeaWireFromProto(node))
 }
 
 func (rpc *RPCServer) getAllContexts(w http.ResponseWriter, _ *http.Request) {
 	if !rpc.requireNRV(w) {
 		return
 	}
-	writeJSON(w, http.StatusOK, rpc.nrvSystem.GetAllContextNodes())
+	nodes := rpc.nrvSystem.GetAllContextNodes()
+	out := make([]*locator.ContextWire, 0, len(nodes))
+	for _, n := range nodes {
+		out = append(out, locator.ContextWireFromProto(n))
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (rpc *RPCServer) getContext(w http.ResponseWriter, r *http.Request) {
@@ -172,7 +182,7 @@ func (rpc *RPCServer) getContext(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "context node not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, node)
+	writeJSON(w, http.StatusOK, locator.ContextWireFromProto(node))
 }
 
 // callerCortex authenticates an idea read: the internal token, plus the
@@ -195,7 +205,12 @@ func (rpc *RPCServer) getAllIdeas(w http.ResponseWriter, r *http.Request) {
 	if !ok || !rpc.requireNRV(w) {
 		return
 	}
-	writeJSON(w, http.StatusOK, rpc.nrvSystem.ListIdeaNodesForOwner(cortex))
+	nodes := rpc.nrvSystem.ListIdeaNodesForOwner(cortex)
+	out := make([]*locator.IdeaWire, 0, len(nodes))
+	for _, n := range nodes {
+		out = append(out, locator.IdeaWireFromProto(n))
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (rpc *RPCServer) getIdea(w http.ResponseWriter, r *http.Request) {
@@ -208,5 +223,5 @@ func (rpc *RPCServer) getIdea(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "idea node not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, node)
+	writeJSON(w, http.StatusOK, locator.IdeaWireFromProto(node))
 }

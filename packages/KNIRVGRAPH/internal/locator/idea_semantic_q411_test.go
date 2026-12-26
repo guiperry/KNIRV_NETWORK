@@ -12,14 +12,14 @@ func TestQ411PublicNewIdeaHasNoSemanticOrProjectLinks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create public idea: %v", err)
 	}
-	if len(pub.SimilarIdeaIDs) != 0 {
-		t.Fatalf("Q411 violated: public new idea linked by similarity: %v", pub.SimilarIdeaIDs)
+	if len(pub.GetSimilarIdeaIds()) != 0 {
+		t.Fatalf("Q411 violated: public new idea linked by similarity: %v", pub.GetSimilarIdeaIds())
 	}
-	if len(pub.ProjectLinks) != 0 {
-		t.Fatalf("Q411 violated: public new idea linked to a project: %+v", pub.ProjectLinks)
+	if len(pub.GetProjectLinks()) != 0 {
+		t.Fatalf("Q411 violated: public new idea linked to a project: %+v", pub.GetProjectLinks())
 	}
-	if got := n.ideaNodes[priv.ID]; len(got.SimilarIdeaIDs) != 0 || len(got.ProjectLinks) != 0 {
-		t.Fatalf("Q411 violated: private idea gained a link to a public idea: %v %+v", got.SimilarIdeaIDs, got.ProjectLinks)
+	if got := n.ideaNodes[priv.GetId()]; len(got.GetSimilarIdeaIds()) != 0 || len(got.GetProjectLinks()) != 0 {
+		t.Fatalf("Q411 violated: private idea gained a link to a public idea: %v %+v", got.GetSimilarIdeaIds(), got.GetProjectLinks())
 	}
 }
 
@@ -29,10 +29,10 @@ func TestQ411PrivateNewIdeaStillLinksPrivate(t *testing.T) {
 	n := newIdeaSystem(t)
 	first := mustIdea(t, n, "c", "/work/app", "retry backoff for the app client", nil)
 	second := mustIdea(t, n, "c", "/work/app", "retry backoff for the app client", nil)
-	if len(second.SimilarIdeaIDs) != 1 || second.SimilarIdeaIDs[0] != first.ID {
-		t.Fatalf("private similarity link missing: %v", second.SimilarIdeaIDs)
+	if len(second.GetSimilarIdeaIds()) != 1 || second.GetSimilarIdeaIds()[0] != first.GetId() {
+		t.Fatalf("private similarity link missing: %v", second.GetSimilarIdeaIds())
 	}
-	if len(second.ProjectLinks) != 1 || second.ProjectLinks[0].RepoPath != "/work/app" {
-		t.Fatalf("private project link missing: %+v", second.ProjectLinks)
+	if len(second.GetProjectLinks()) != 1 || second.GetProjectLinks()[0].RepoPath != "/work/app" {
+		t.Fatalf("private project link missing: %+v", second.GetProjectLinks())
 	}
 }

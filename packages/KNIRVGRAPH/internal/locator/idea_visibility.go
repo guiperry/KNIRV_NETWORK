@@ -5,6 +5,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	gproto "google.golang.org/protobuf/proto"
 )
 
 // Idea visibility and owner filtering (arena_fixes.md Story 4, owner decision Q412).
@@ -63,7 +65,7 @@ func normalizeIdeaRepo(p string) (string, error) {
 // IdeaMatch is an owner's idea whose repo path matches an opened repo.
 // NeedsOwnerConfirmation is always true: a match is shown and asked, never acted on.
 type IdeaMatch struct {
-	Idea                   IdeaNode
+	Idea                   *IdeaNode
 	SymbolHits             []string
 	NeedsOwnerConfirmation bool
 }
@@ -73,12 +75,12 @@ func (nrv *LocatorSystem) ListIdeaNodesForOwner(ownerCortexID string) []*IdeaNod
 	nrv.ideaMutex.RLock()
 	out := make([]*IdeaNode, 0)
 	for _, node := range nrv.ideaNodes {
-		if ownerCortexID != "" && node.OwnerCortexID == ownerCortexID {
+		if ownerCortexID != "" && node.GetOwnerCortexId() == ownerCortexID {
 			out = append(out, copyIdeaNode(node))
 		}
 	}
 	nrv.ideaMutex.RUnlock()
-	sort.Slice(out, func(i, j int) bool { return out[i].Timestamp.After(out[j].Timestamp) })
+	sort.Slice(out, func(i, j int) bool { return timeOrZero(out[i].GetTimestamp()).After(timeOrZero(out[j].GetTimestamp())) })
 	return out
 }
 
@@ -88,7 +90,7 @@ func (nrv *LocatorSystem) GetIdeaNodeForOwner(ownerCortexID, id string) (*IdeaNo
 	nrv.ideaMutex.RLock()
 	defer nrv.ideaMutex.RUnlock()
 	node, ok := nrv.ideaNodes[id]
-	if !ok || ownerCortexID == "" || node.OwnerCortexID != ownerCortexID {
+	if !ok || ownerCortexID == "" || node.GetOwnerCortexId() != ownerCortexID {
 		return nil, false
 	}
 	return copyIdeaNode(node), true
@@ -111,16 +113,16 @@ func (nrv *LocatorSystem) MatchIdeasForRepo(ownerCortexID, openedRepo string, op
 	for _, node := range nrv.ideaNodes {
 		// Q411 private-only: a public idea is never matched by repo path. Fail closed:
 		// anything that is not exactly "private" is skipped.
-		if node.OwnerCortexID != ownerCortexID || node.Visibility != IdeaVisibilityPrivate || node.RepoPath == "" || !ideaRepoMatches(node.RepoPath, repo) {
+		if node.GetOwnerCortexId() != ownerCortexID || node.GetVisibility() != IdeaVisibilityPrivate || node.GetRepoPath() == "" || !ideaRepoMatches(node.GetRepoPath(), repo) {
 			continue
 		}
 		out = append(out, IdeaMatch{
-			Idea:                   *copyIdeaNode(node),
-			SymbolHits:             intersectSymbols(node.Symbols, openedSymbols),
+			Idea:                   copyIdeaNode(node),
+			SymbolHits:             intersectSymbols(node.GetSymbols(), openedSymbols),
 			NeedsOwnerConfirmation: true,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Idea.ID < out[j].Idea.ID })
+	sort.Slice(out, func(i, j int) bool { return out[i].Idea.GetId() < out[j].Idea.GetId() })
 	return out, nil
 }
 
@@ -146,11 +148,7 @@ func intersectSymbols(a, b []string) []string {
 	return out
 }
 
-// copyIdeaNode returns a copy whose slices do not alias the stored record.
+// copyIdeaNode returns a deep copy, so no slice aliases the stored record.
 func copyIdeaNode(n *IdeaNode) *IdeaNode {
-	c := *n
-	c.Symbols = append([]string(nil), n.Symbols...)
-	c.SimilarIdeaIDs = append([]string(nil), n.SimilarIdeaIDs...)
-	c.ProjectLinks = append([]ProjectLink(nil), n.ProjectLinks...)
-	return &c
+	return gproto.Clone(n).(*IdeaNode)
 }

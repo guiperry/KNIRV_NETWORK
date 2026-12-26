@@ -43,7 +43,7 @@ func TestContextNodeLifecycle(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
-	var created locator.ContextNode
+	var created locator.ContextWire
 	_ = json.Unmarshal(rec.Body.Bytes(), &created)
 	if created.ID == "" || created.Schema["submitted_by"] != "user-42" || created.Status != "pending" {
 		t.Fatalf("unexpected node: %+v", created)
@@ -54,7 +54,7 @@ func TestContextNodeLifecycle(t *testing.T) {
 	if rec := doJSON(t, h, "GET", "/graph/contexts/missing", "", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("missing node: %d", rec.Code)
 	}
-	var all []locator.ContextNode
+	var all []locator.ContextWire
 	_ = json.Unmarshal(doJSON(t, h, "GET", "/graph/contexts", "", nil).Body.Bytes(), &all)
 	if len(all) != 1 {
 		t.Fatalf("list: %d nodes", len(all))
@@ -73,7 +73,7 @@ func TestIdeaNodeLifecycle(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
-	var created locator.IdeaNode
+	var created locator.IdeaWire
 	_ = json.Unmarshal(rec.Body.Bytes(), &created)
 	if created.FeasibilityData["submitted_by"] != "user-42" || created.FeasibilityData["score"] != 0.7 {
 		t.Fatalf("unexpected node: %+v", created)

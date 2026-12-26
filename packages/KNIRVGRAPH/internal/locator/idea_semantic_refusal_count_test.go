@@ -16,8 +16,8 @@ func TestRefusalCountFirstLoopCrossOwnerPrivate(t *testing.T) {
 	mustIdeaVis(t, n, "cortex-a", "", "retry queue for failed uploads", IdeaVisibilityPrivate)
 	before := n.IdeaCandidateRefusals()
 	mine := mustIdeaVis(t, n, "cortex-b", "", "retry queue for failed uploads with backoff", IdeaVisibilityPrivate)
-	if len(mine.SimilarIdeaIDs) != 0 {
-		t.Fatalf("cross-owner idea linked as similar: %v", mine.SimilarIdeaIDs)
+	if len(mine.GetSimilarIdeaIds()) != 0 {
+		t.Fatalf("cross-owner idea linked as similar: %v", mine.GetSimilarIdeaIds())
 	}
 	if got := n.IdeaCandidateRefusals() - before; got != 1 {
 		t.Fatalf("first-loop refusal count = %d, want 1", got)
@@ -32,13 +32,13 @@ func TestRefusalCountSecondLoopPublicSameOwner(t *testing.T) {
 	pub := mustIdeaVis(t, n, "c", "/work/app", "retry backoff for the app client", IdeaVisibilityPublic)
 	before := n.IdeaCandidateRefusals()
 	mine := mustIdeaVis(t, n, "c", "/work/app/src", "retry backoff for the app client with backoff", IdeaVisibilityPrivate)
-	for _, id := range mine.SimilarIdeaIDs {
-		if id == pub.ID {
+	for _, id := range mine.GetSimilarIdeaIds() {
+		if id == pub.GetId() {
 			t.Fatal("public idea linked as similar")
 		}
 	}
-	if len(mine.ProjectLinks) != 0 {
-		t.Fatalf("public idea's project linked: %+v", mine.ProjectLinks)
+	if len(mine.GetProjectLinks()) != 0 {
+		t.Fatalf("public idea's project linked: %+v", mine.GetProjectLinks())
 	}
 	if got := n.IdeaCandidateRefusals() - before; got != 1 {
 		t.Fatalf("second-loop refusal count = %d, want 1", got)
@@ -55,12 +55,12 @@ func TestRefusalCountBothLoopsMixedCandidates(t *testing.T) {
 	before := n.IdeaCandidateRefusals()
 	mine := mustIdeaVis(t, n, "c", "/work/app/sub", "shared parser module private", IdeaVisibilityPrivate)
 
-	for _, id := range mine.SimilarIdeaIDs {
-		if id == cross.ID || id == pub.ID {
+	for _, id := range mine.GetSimilarIdeaIds() {
+		if id == cross.GetId() || id == pub.GetId() {
 			t.Fatal("refused candidate linked as similar")
 		}
 	}
-	for _, p := range mine.ProjectLinks {
+	for _, p := range mine.GetProjectLinks() {
 		if p.RepoPath == "/work/app" {
 			t.Fatal("refused candidate linked as project")
 		}
@@ -81,7 +81,7 @@ func TestSemanticMatchPublicEarlyReturnCountsNoRefusals(t *testing.T) {
 	mustIdeaVis(t, n, "cortex-a", "/work/app", "shared parser module", IdeaVisibilityPrivate)
 	mustIdeaVis(t, n, "c", "/work/app", "shared parser module own", IdeaVisibilityPrivate)
 
-	node := &IdeaNode{OwnerCortexID: "c", RepoPath: "/work/app/sub", Visibility: IdeaVisibilityPublic}
+	node := &IdeaNode{OwnerCortexId: "c", RepoPath: "/work/app/sub", Visibility: IdeaVisibilityPublic}
 	descVec, err := n.embedIdeaText("shared parser module public")
 	if err != nil {
 		t.Fatalf("embed description: %v", err)

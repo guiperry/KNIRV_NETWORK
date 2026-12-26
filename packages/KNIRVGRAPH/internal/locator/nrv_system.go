@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // EmbeddingProvider generates vector embeddings for text.
@@ -308,14 +310,18 @@ func (nrv *LocatorSystem) DeleteSkillNode(skillID string) error {
 func (nrv *LocatorSystem) CreateContextNode(contextType, description string, schema map[string]interface{}, locationHints []string, gasFeeNRN uint64) (*ContextNode, error) {
 	contextID := nrv.generateContextID(contextType, description)
 
+	schemaStruct, err := skillRequirementsStruct(schema)
+	if err != nil {
+		return nil, err
+	}
 	contextNode := &ContextNode{
-		ID:            contextID,
+		Id:            contextID,
 		ContextType:   contextType,
 		Description:   description,
-		Schema:        schema,
+		Schema:        schemaStruct,
 		LocationHints: locationHints,
-		GasFeeNRN:     gasFeeNRN,
-		Timestamp:     time.Now(),
+		GasFeeNrn:     gasFeeNRN,
+		Timestamp:     timestamppb.New(time.Now()),
 		Status:        "pending",
 	}
 
@@ -334,7 +340,7 @@ func (nrv *LocatorSystem) CreateContextNode(contextType, description string, sch
 		"transformation": "context_to_capability",
 	}
 
-	_, err := nrv.CreateVector(contextID, coordinates, metadata)
+	_, err = nrv.CreateVector(contextID, coordinates, metadata)
 	if err != nil {
 		log.Printf("Warning: Failed to create NRV for context node: %v", err)
 	}
@@ -355,16 +361,18 @@ func (nrv *LocatorSystem) createIdeaNodeWithID(ideaID, ideaType, description str
 		return nil, err
 	}
 
+	feasibility, err := skillRequirementsStruct(feasibilityData)
+	if err != nil {
+		return nil, err
+	}
 	ideaNode := &IdeaNode{
-		ID:              ideaID,
+		Id:              ideaID,
 		IdeaType:        ideaType,
 		Description:     description,
-		FeasibilityData: feasibilityData,
-		Collaborators:   []string{},
-		Stakes:          make(map[string]float64),
-		Timestamp:       time.Now(),
+		FeasibilityData: feasibility,
+		Timestamp:       timestamppb.New(time.Now()),
 		Status:          "pending",
-		OwnerCortexID:   owner.OwnerCortexID,
+		OwnerCortexId:   owner.OwnerCortexID,
 		RepoPath:        owner.RepoPath,
 		Visibility:      owner.Visibility,
 		Symbols:         append([]string(nil), owner.Symbols...),
@@ -392,7 +400,7 @@ func (nrv *LocatorSystem) createIdeaNodeWithID(ideaID, ideaType, description str
 			nrv.ideaMutex.Unlock()
 			return nil, err
 		}
-		ideaNode.SimilarIdeaIDs = links
+		ideaNode.SimilarIdeaIds = links
 		ideaNode.ProjectLinks = projects
 		nrv.ideaRefusals += refused
 		nrv.ideaVectors[ideaID] = descVec
@@ -524,14 +532,14 @@ func (nrv *LocatorSystem) calculateSkillCoordinates(skillNode *SkillNode) []floa
 
 func (nrv *LocatorSystem) calculateContextCoordinates(contextNode *ContextNode) []float64 {
 	// Calculate coordinates based on context characteristics
-	schemaComplexity := float64(len(contextNode.Schema))
-	gasFeeNormalized := float64(contextNode.GasFeeNRN) / 1000.0 // Normalize gas fee
+	schemaComplexity := float64(len(contextNode.GetSchema().GetFields()))
+	gasFeeNormalized := float64(contextNode.GetGasFeeNrn()) / 1000.0 // Normalize gas fee
 	return []float64{schemaComplexity, gasFeeNormalized}
 }
 
 func (nrv *LocatorSystem) calculateIdeaCoordinates(ideaNode *IdeaNode) []float64 {
 	// Calculate coordinates based on idea characteristics
-	feasibilityComplexity := float64(len(ideaNode.FeasibilityData))
+	feasibilityComplexity := float64(len(ideaNode.GetFeasibilityData().GetFields()))
 	collaborationPotential := 1.0 // Default high collaboration potential for new ideas
 	return []float64{feasibilityComplexity, collaborationPotential}
 }
@@ -698,6 +706,6 @@ func (nrv *LocatorSystem) GetAllContextNodes() []*ContextNode {
 		out = append(out, node)
 	}
 	nrv.contextMutex.RUnlock()
-	sort.Slice(out, func(i, j int) bool { return out[i].Timestamp.After(out[j].Timestamp) })
+	sort.Slice(out, func(i, j int) bool { return timeOrZero(out[i].GetTimestamp()).After(timeOrZero(out[j].GetTimestamp())) })
 	return out
 }

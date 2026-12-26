@@ -45,10 +45,10 @@ func TestPersonalStemNeverSeesWorkIdea(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create work idea: %d %s", rec.Code, rec.Body.String())
 	}
-	var work locator.IdeaNode
+	var work locator.IdeaWire
 	_ = json.Unmarshal(rec.Body.Bytes(), &work)
 
-	var list []locator.IdeaNode
+	var list []locator.IdeaWire
 	lr := doJSONAs(t, h, "GET", "/graph/ideas", "secret", "cortex-personal", nil)
 	if lr.Code != http.StatusOK {
 		t.Fatalf("personal list: %d", lr.Code)
@@ -60,7 +60,7 @@ func TestPersonalStemNeverSeesWorkIdea(t *testing.T) {
 	if rec := doJSONAs(t, h, "GET", "/graph/ideas/"+work.ID, "secret", "cortex-personal", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("personal Stem read work idea by id: %d", rec.Code)
 	}
-	var mine []locator.IdeaNode
+	var mine []locator.IdeaWire
 	_ = json.Unmarshal(doJSONAs(t, h, "GET", "/graph/ideas", "secret", "cortex-work", nil).Body.Bytes(), &mine)
 	if len(mine) != 1 || mine[0].ID != work.ID || mine[0].OwnerCortexID != "cortex-work" || mine[0].RepoPath != "/home/dev/work/app" || mine[0].Visibility != "private" {
 		t.Fatalf("owner list wrong: %+v", mine)
@@ -88,7 +88,7 @@ func TestIdeaCreateRequiresOwnerAndValidVisibility(t *testing.T) {
 		t.Fatalf("bad visibility must be refused, got %d", rec.Code)
 	}
 	rec := doJSON(t, h, "POST", "/graph/ideas", "secret", map[string]interface{}{"idea_type": "asset", "description": "x", "submitted_by": "c1"})
-	var n locator.IdeaNode
+	var n locator.IdeaWire
 	_ = json.Unmarshal(rec.Body.Bytes(), &n)
 	if rec.Code != http.StatusCreated || n.Visibility != "private" || n.OwnerCortexID != "c1" {
 		t.Fatalf("default must be private and owned: %d %+v", rec.Code, n)
