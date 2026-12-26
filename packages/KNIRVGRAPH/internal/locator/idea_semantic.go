@@ -60,6 +60,11 @@ func (nrv *LocatorSystem) semanticMatchLocked(node *IdeaNode, descVec, pathVec [
 			refused++
 			continue
 		}
+		// T-348 / design §2.3: an idea link never crosses a Stem partition. Same-owner ideas
+		// from another Stem are not linked (their IDs would reveal them).
+		if nrv.ideaNodes[id].GetCapturedByStemId() != node.GetCapturedByStemId() {
+			continue
+		}
 		if cosineSim(descVec, vec) >= ideaLinkMinCosine {
 			links = append(links, id)
 		}

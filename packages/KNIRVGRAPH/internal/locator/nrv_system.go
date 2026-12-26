@@ -37,6 +37,7 @@ type LocatorSystem struct {
 	skillNodes         map[string]*SkillNode
 	contextNodes       map[string]*ContextNode
 	ideaNodes          map[string]*IdeaNode
+	ideaStore          IdeaStore            // T-348: durable per-partition store; nil keeps ideas in memory only
 	ideaVectors        map[string][]float64 // Story 4B: description embedding per private idea ID
 	ideaRefusals       int                  // Story 4B: candidates refused at the owner gate
 	capabilityNodes    map[string]*CapabilityNode
@@ -376,6 +377,9 @@ func (nrv *LocatorSystem) createIdeaNodeWithID(ideaID, ideaType, description str
 		RepoPath:        owner.RepoPath,
 		Visibility:      owner.Visibility,
 		Symbols:         append([]string(nil), owner.Symbols...),
+		// T-348 / design §2.1: partition key and cross-device repo identity.
+		CapturedByStemId: owner.CapturedByStemID,
+		RepoId:           owner.RepoID,
 	}
 
 	// Embed outside the lock: providers can be slow. Nil vectors mean semantic matching is off.
@@ -394,15 +398,28 @@ func (nrv *LocatorSystem) createIdeaNodeWithID(ideaID, ideaType, description str
 		nrv.ideaMutex.Unlock()
 		return nil, fmt.Errorf("idea %s already exists", ideaID)
 	}
+	var links []string
+	var projects []*ProjectLink
+	refused := 0
 	if descVec != nil && ideaNode.Visibility == IdeaVisibilityPrivate {
-		links, projects, refused, err := nrv.semanticMatchLocked(ideaNode, descVec, pathVec)
+		links, projects, refused, err = nrv.semanticMatchLocked(ideaNode, descVec, pathVec)
 		if err != nil {
 			nrv.ideaMutex.Unlock()
 			return nil, err
 		}
 		ideaNode.SimilarIdeaIds = links
 		ideaNode.ProjectLinks = projects
-		nrv.ideaRefusals += refused
+	}
+	// T-348: persist before the record becomes visible. A failed write leaves no record in
+	// memory, so a restart and the live node never disagree.
+	if nrv.ideaStore != nil {
+		if err := nrv.ideaStore.Put(ideaNode); err != nil {
+			nrv.ideaMutex.Unlock()
+			return nil, err
+		}
+	}
+	nrv.ideaRefusals += refused
+	if descVec != nil && ideaNode.Visibility == IdeaVisibilityPrivate {
 		nrv.ideaVectors[ideaID] = descVec
 	}
 	nrv.ideaNodes[ideaID] = ideaNode
@@ -514,6 +531,32 @@ var ideaIDGenerator = func(ideaType, description string) string {
 	data := fmt.Sprintf("idea:%s:%s:%d", ideaType, description, time.Now().UnixNano())
 	hash := sha256.Sum256([]byte(data))
 	return hex.EncodeToString(hash[:])
+}
+
+// SetIdeaStore attaches the durable idea store and loads the records already in it. It
+// refuses to attach when the node already holds ideas, so a store is never mixed with
+// records it did not write. T-348 / design §2.3.
+func (nrv *LocatorSystem) SetIdeaStore(store IdeaStore) error {
+	if store == nil {
+		return fmt.Errorf("idea store is required")
+	}
+	loaded, err := store.Load()
+	if err != nil {
+		return err
+	}
+	nrv.ideaMutex.Lock()
+	defer nrv.ideaMutex.Unlock()
+	if len(nrv.ideaNodes) != 0 {
+		return fmt.Errorf("idea store must be attached before any idea is created")
+	}
+	for _, node := range loaded {
+		if _, dup := nrv.ideaNodes[node.GetId()]; dup {
+			return fmt.Errorf("idea store holds duplicate id %s", node.GetId())
+		}
+		nrv.ideaNodes[node.GetId()] = node
+	}
+	nrv.ideaStore = store
+	return nil
 }
 
 func (nrv *LocatorSystem) generateIdeaID(ideaType, description string) string {

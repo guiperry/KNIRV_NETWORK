@@ -375,6 +375,9 @@ func NewApp(homeDir string, rpcPort int, enableAutoRelay bool) (*App, error) {
 
 	// Initialize NRV system
 	nrvSystem := locator.NewLocatorSystem("local-peer", nil)
+	if err := attachIdeaStore(nrvSystem, homeDir); err != nil {
+		return nil, fmt.Errorf("failed to attach idea store: %w", err)
+	}
 
 	// Initialize NRN integration (local-only — no oracle dependency)
 	nrnIntegration := economics.NewNRNIntegration()
@@ -634,6 +637,9 @@ func NewAppWithConfig(homeDir string, rpcPort int, appConfig *Config, enableAuto
 
 	// Initialize NRV system
 	nrvSystem := locator.NewLocatorSystem("local-peer", nil)
+	if err := attachIdeaStore(nrvSystem, homeDir); err != nil {
+		return nil, fmt.Errorf("failed to attach idea store: %w", err)
+	}
 
 	// Initialize NRN integration (local-only — no oracle dependency)
 	nrnIntegration := economics.NewNRNIntegration()

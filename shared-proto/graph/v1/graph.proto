@@ -484,6 +484,11 @@ message IdeaNode {
   repeated string symbols = 15;           // Symbols (graph; annotate a repo match)
   repeated string similar_idea_ids = 16;  // SimilarIdeaIDs (graph; same-owner private links)
   repeated ProjectLink project_links = 17; // ProjectLinks (graph; owner repo paths + score)
+  // T-348 / T-244 design §2.1: the Stem that captured the idea (from the Connection row, never
+  // the body); with owner_cortex_id it is the partition key. Read-filtered in KNIRVGRAPH.
+  string captured_by_stem_id = 18;        // CapturedByStemID (graph; partition key)
+  // T-348 / design §2.1: cross-device repo identity (normalised remote URL or fingerprint).
+  string repo_id = 19;                    // RepoID (graph; cross-device repo match)
 }
 
 // ProjectLink ties an IdeaNode to one of its owner's repo paths (T-576; Go: locator.ProjectLink).

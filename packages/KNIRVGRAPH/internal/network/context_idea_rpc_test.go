@@ -67,7 +67,7 @@ func TestIdeaNodeLifecycle(t *testing.T) {
 	if rec := doJSON(t, h, "POST", "/graph/ideas", "secret", map[string]interface{}{"idea_type": "User Innovation Concept", "description": "x"}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("free-text idea_type must be rejected, got %d", rec.Code)
 	}
-	rec := doJSON(t, h, "POST", "/graph/ideas", "secret", map[string]interface{}{
+	rec := doJSONAs(t, h, "POST", "/graph/ideas", "secret", "user-42", map[string]interface{}{
 		"idea_type": "innovation", "description": "Self-healing build cache", "feasibility_data": map[string]interface{}{"score": 0.7}, "submitted_by": "user-42",
 	})
 	if rec.Code != http.StatusCreated {

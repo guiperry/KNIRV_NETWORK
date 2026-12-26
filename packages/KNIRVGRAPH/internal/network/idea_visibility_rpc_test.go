@@ -26,6 +26,9 @@ func doJSONAs(t *testing.T, h http.Handler, method, path, token, cortex string, 
 	}
 	if cortex != "" {
 		req.Header.Set("X-KNIRV-Cortex-ID", cortex)
+		// T-348: every idea call carries a Stem. Tests use one Stem per Cortex unless they
+		// set their own via doJSONAsStem.
+		req.Header.Set("X-KNIRV-Stem-ID", "stem-"+cortex)
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -38,7 +41,7 @@ func doJSONAs(t *testing.T, h http.Handler, method, path, token, cortex string, 
 func TestPersonalStemNeverSeesWorkIdea(t *testing.T) {
 	t.Setenv("KNIRV_INTERNAL_AUTH_TOKEN", "secret")
 	h := contextIdeaRouter(t, true)
-	rec := doJSON(t, h, "POST", "/graph/ideas", "secret", map[string]interface{}{
+	rec := doJSONAs(t, h, "POST", "/graph/ideas", "secret", "cortex-work", map[string]interface{}{
 		"idea_type": "feature", "description": "Work-only retry queue", "submitted_by": "cortex-work",
 		"repo_path": "/home/dev/work/app", "visibility": "private",
 	})
@@ -84,10 +87,10 @@ func TestIdeaCreateRequiresOwnerAndValidVisibility(t *testing.T) {
 	if rec := doJSON(t, h, "POST", "/graph/ideas", "secret", map[string]interface{}{"idea_type": "asset", "description": "x"}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("ownerless idea must be refused, got %d", rec.Code)
 	}
-	if rec := doJSON(t, h, "POST", "/graph/ideas", "secret", map[string]interface{}{"idea_type": "asset", "description": "x", "submitted_by": "c1", "visibility": "world"}); rec.Code != http.StatusBadRequest {
+	if rec := doJSONAs(t, h, "POST", "/graph/ideas", "secret", "c1", map[string]interface{}{"idea_type": "asset", "description": "x", "submitted_by": "c1", "visibility": "world"}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad visibility must be refused, got %d", rec.Code)
 	}
-	rec := doJSON(t, h, "POST", "/graph/ideas", "secret", map[string]interface{}{"idea_type": "asset", "description": "x", "submitted_by": "c1"})
+	rec := doJSONAs(t, h, "POST", "/graph/ideas", "secret", "c1", map[string]interface{}{"idea_type": "asset", "description": "x", "submitted_by": "c1"})
 	var n locator.IdeaWire
 	_ = json.Unmarshal(rec.Body.Bytes(), &n)
 	if rec.Code != http.StatusCreated || n.Visibility != "private" || n.OwnerCortexID != "c1" {

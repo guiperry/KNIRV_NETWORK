@@ -118,6 +118,9 @@ func (rpc *RPCServer) createIdea(w http.ResponseWriter, r *http.Request) {
 		RepoPath        string                 `json:"repo_path"`
 		Visibility      string                 `json:"visibility"`
 		Symbols         []string               `json:"symbols"`
+		RepoID          string                 `json:"repo_id"`
+		// Accepted only to be checked against the caller's Stem header; never trusted.
+		CapturedByStemID string `json:"captured_by_stem_id"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid idea node")
@@ -136,6 +139,21 @@ func (rpc *RPCServer) createIdea(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "submitted_by (the owner cortex) is required")
 		return
 	}
+	// T-348 / design n1, R3: the owner must be the caller's Cortex, and the partition Stem
+	// comes from the caller's Stem header. A body value is only checked, never used.
+	cortexHeader := strings.TrimSpace(r.Header.Get("X-KNIRV-Cortex-ID"))
+	if cortexHeader == "" || cortexHeader != owner {
+		writeJSONError(w, http.StatusBadRequest, "submitted_by must match X-KNIRV-Cortex-ID")
+		return
+	}
+	stemID, ok := callerStem(w, r)
+	if !ok {
+		return
+	}
+	if req.CapturedByStemID != "" && req.CapturedByStemID != stemID {
+		writeJSONError(w, http.StatusBadRequest, "captured_by_stem_id does not match X-KNIRV-Stem-ID")
+		return
+	}
 	if req.Visibility != "" && req.Visibility != locator.IdeaVisibilityPrivate && req.Visibility != locator.IdeaVisibilityPublic {
 		writeJSONError(w, http.StatusBadRequest, "visibility must be private or public")
 		return
@@ -146,10 +164,12 @@ func (rpc *RPCServer) createIdea(w http.ResponseWriter, r *http.Request) {
 	}
 	feasibility["submitted_by"] = owner
 	node, err := rpc.nrvSystem.CreateIdeaNode(req.IdeaType, strings.TrimSpace(req.Description), feasibility, locator.IdeaOwnership{
-		OwnerCortexID: owner,
-		RepoPath:      req.RepoPath,
-		Visibility:    req.Visibility,
-		Symbols:       req.Symbols,
+		OwnerCortexID:    owner,
+		RepoPath:         req.RepoPath,
+		Visibility:       req.Visibility,
+		Symbols:          req.Symbols,
+		CapturedByStemID: stemID,
+		RepoID:           strings.TrimSpace(req.RepoID),
 	})
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -200,12 +220,31 @@ func callerCortex(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return cortex, true
 }
 
+// callerStem reads the caller's capturing Stem from X-KNIRV-Stem-ID. Idea partitions are
+// (owner Cortex, Stem), so a request without a valid Stem is refused.
+func callerStem(w http.ResponseWriter, r *http.Request) (string, bool) {
+	stem := strings.TrimSpace(r.Header.Get("X-KNIRV-Stem-ID"))
+	if stem == "" {
+		writeJSONError(w, http.StatusBadRequest, "X-KNIRV-Stem-ID header is required")
+		return "", false
+	}
+	if !locator.ValidIdeaPartitionID(stem) {
+		writeJSONError(w, http.StatusBadRequest, "X-KNIRV-Stem-ID is not a valid Stem id")
+		return "", false
+	}
+	return stem, true
+}
+
 func (rpc *RPCServer) getAllIdeas(w http.ResponseWriter, r *http.Request) {
 	cortex, ok := callerCortex(w, r)
+	if !ok {
+		return
+	}
+	stem, ok := callerStem(w, r)
 	if !ok || !rpc.requireNRV(w) {
 		return
 	}
-	nodes := rpc.nrvSystem.ListIdeaNodesForOwner(cortex)
+	nodes := rpc.nrvSystem.ListIdeaNodesForStem(cortex, stem)
 	out := make([]*locator.IdeaWire, 0, len(nodes))
 	for _, n := range nodes {
 		out = append(out, locator.IdeaWireFromProto(n))
@@ -215,10 +254,14 @@ func (rpc *RPCServer) getAllIdeas(w http.ResponseWriter, r *http.Request) {
 
 func (rpc *RPCServer) getIdea(w http.ResponseWriter, r *http.Request) {
 	cortex, ok := callerCortex(w, r)
+	if !ok {
+		return
+	}
+	stem, ok := callerStem(w, r)
 	if !ok || !rpc.requireNRV(w) {
 		return
 	}
-	node, ok := rpc.nrvSystem.GetIdeaNodeForOwner(cortex, mux.Vars(r)["id"])
+	node, ok := rpc.nrvSystem.GetIdeaNodeForStem(cortex, stem, mux.Vars(r)["id"])
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, "idea node not found")
 		return
