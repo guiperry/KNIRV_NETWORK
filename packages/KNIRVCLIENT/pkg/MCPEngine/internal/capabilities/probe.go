@@ -86,7 +86,15 @@ func Probe(ctx context.Context, serverID, command string, args, env []string) (*
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, command, args...)
-	cmd.Env = append(os.Environ(), env...)
+	// Minimal host env: PATH and HOME only, plus the server's own configured env.
+	// The host environment (tokens, cloud creds) must not reach the server process.
+	base := make([]string, 0, 2+len(env))
+	for _, k := range []string{"PATH", "HOME"} {
+		if v, ok := os.LookupEnv(k); ok {
+			base = append(base, k+"="+v)
+		}
+	}
+	cmd.Env = append(base, env...)
 	cmd.Stderr = io.Discard
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

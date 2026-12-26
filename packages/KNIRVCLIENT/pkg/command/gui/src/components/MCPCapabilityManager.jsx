@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { startServer, stopServer, getServer } from '../utils/mcpClient.gen';
 import {
   Search,
   Filter,
@@ -377,21 +378,11 @@ export const MCPCapabilityManager = () => {
     setRefreshing(true);
 
     try {
-      // Make real API call to activate/deactivate server
-      const endpoint = newStatus === 'connected'
-        ? `/svc/mcp/servers/${server.id}/start`
-        : `/svc/mcp/servers/${server.id}/stop`;
-
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({})
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to ${newStatus === 'connected' ? 'activate' : 'deactivate'} server`);
+      // Generated MCPEngine client (/svc/mcp); throws MCPApiError on non-2xx.
+      if (newStatus === 'connected') {
+        await startServer(server.id);
+      } else {
+        await stopServer(server.id);
       }
 
       // Update server status on success
@@ -429,18 +420,7 @@ export const MCPCapabilityManager = () => {
 
     try {
       // Make real API call to refresh server status
-      const response = await fetch(`/svc/mcp/servers/${server.id}`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        }
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to refresh server status');
-      }
-
-      const data = await response.json();
+      const data = (await getServer(server.id));
       const updatedServer = data.server;
 
       // Update server with fresh data

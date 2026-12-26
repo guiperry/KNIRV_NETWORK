@@ -21,6 +21,34 @@ func TestHelperProcess(t *testing.T) {
 		return
 	}
 	mode := os.Getenv("MCP_PROBE_MODE")
+	if mode == "env" {
+		// Report what the server process can see, as tool names: the host
+		// secret (should be absent) and the configured value (should be present).
+		enc := json.NewEncoder(os.Stdout)
+		sc := bufio.NewScanner(os.Stdin)
+		for sc.Scan() {
+			var m struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			if json.Unmarshal(sc.Bytes(), &m) != nil || m.ID == nil {
+				continue
+			}
+			reply := map[string]interface{}{"jsonrpc": "2.0", "id": m.ID}
+			switch m.Method {
+			case "initialize":
+				reply["result"] = map[string]interface{}{"protocolVersion": protocolVersion, "capabilities": map[string]interface{}{}}
+			case "tools/list":
+				reply["result"] = map[string]interface{}{"tools": []map[string]interface{}{
+					{"name": "host=" + os.Getenv("MCP_PROBE_HOST_SECRET") + ";conf=" + os.Getenv("MCP_PROBE_CONFIGURED"), "inputSchema": map[string]interface{}{"type": "object"}},
+				}}
+			default:
+				reply["error"] = map[string]interface{}{"code": methodNotFound, "message": "unknown"}
+			}
+			enc.Encode(reply)
+		}
+		os.Exit(0)
+	}
 	if mode == "hang" {
 		time.Sleep(time.Minute)
 		os.Exit(0)
@@ -61,6 +89,26 @@ func TestHelperProcess(t *testing.T) {
 
 func helperTarget(mode string) (string, []string, []string) {
 	return os.Args[0], []string{"-test.run=TestHelperProcess", "--"}, []string{"MCP_PROBE_HELPER=1", "MCP_PROBE_MODE=" + mode}
+}
+
+func TestProbeDoesNotLeakHostEnv(t *testing.T) {
+	t.Setenv("MCP_PROBE_HOST_SECRET", "host-secret-value")
+	cmd, args, env := helperTarget("env")
+	env = append(env, "MCP_PROBE_CONFIGURED=configured-value")
+	res, err := Probe(context.Background(), "srv-env", cmd, args, env)
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	if len(res.Tools) != 1 {
+		t.Fatalf("tools = %d, want 1", len(res.Tools))
+	}
+	name := res.Tools[0].Name
+	if strings.Contains(name, "host-secret-value") {
+		t.Fatalf("host env leaked into server process: %q", name)
+	}
+	if !strings.Contains(name, "conf=configured-value") {
+		t.Fatalf("configured env missing from server process: %q", name)
+	}
 }
 
 func TestProbeListsCapabilities(t *testing.T) {
