@@ -45,7 +45,7 @@ export function unregisterServerFromAgent(agent: string, id: string): Promise<Js
 }
 
 /** GET /alerts — Alerts */
-export function listAlerts(query?: { status?: string }): Promise<Json> {
+export function listAlerts(query?: { server_id?: string, status?: string }): Promise<Json> {
   return call('GET', `/alerts`, query, undefined);
 }
 

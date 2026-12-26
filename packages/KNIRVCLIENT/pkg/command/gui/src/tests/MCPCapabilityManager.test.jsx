@@ -490,11 +490,10 @@ describe('MCPCapabilityManager', () => {
 
     // Verify fetch was called
     expect(fetch).toHaveBeenCalledWith(
-      expect.stringContaining('/api/v1/mcp/servers/'),
+      expect.stringContaining('/svc/mcp/servers/'),
       expect.objectContaining({
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
+        credentials: 'include'
       })
     );
   });

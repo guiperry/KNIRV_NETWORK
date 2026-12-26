@@ -1,4 +1,4 @@
-import { MCP_BASE } from './mcpClient.gen';
+import * as mcp from './mcpClient.gen';
 // API utility functions for the Agentic Engine
 
 // API configuration - detect if running in Electron
@@ -1160,22 +1160,9 @@ export const fetchMCPServers = async (params?: {
   offset?: number;
 }): Promise<{ servers: MCPServer[]; count: number; last_sync: string }> => {
   try {
-    const queryParams = new URLSearchParams();
-    if (params?.category) queryParams.append('category', params.category);
-    if (params?.type) queryParams.append('type', params.type);
-    if (params?.status) queryParams.append('status', params.status);
-    if (params?.search) queryParams.append('search', params.search);
-    if (params?.limit) queryParams.append('limit', params.limit.toString());
-    if (params?.offset) queryParams.append('offset', params.offset.toString());
+    const res = await mcp.browseServers({ q: params?.search, category: params?.category, type: params?.type, status: params?.status, limit: params?.limit, offset: params?.offset });
+    return res as unknown as { servers: MCPServer[]; count: number; last_sync: string };
 
-    const url = `${MCP_BASE}/servers${queryParams.toString() ? '?' + queryParams.toString() : ''}`;
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch MCP servers: ${response.statusText}`);
-    }
-
-    return await response.json();
   } catch (error) {
     console.error('Error fetching MCP servers:', error);
     throw error;
@@ -1184,14 +1171,9 @@ export const fetchMCPServers = async (params?: {
 
 export const fetchMCPServer = async (serverId: string): Promise<MCPServer> => {
   try {
-    const response = await fetch(`${MCP_BASE}/servers/${serverId}`);
+    const res = (await mcp.getServer(serverId)) as unknown as { server: MCPServer };
+    return res.server;
 
-    if (!response.ok) {
-      throw new Error(`Failed to fetch MCP server: ${response.statusText}`);
-    }
-
-    const data = await response.json();
-    return data.server;
   } catch (error) {
     console.error(`Error fetching MCP server ${serverId}:`, error);
     throw error;
@@ -1200,15 +1182,8 @@ export const fetchMCPServer = async (serverId: string): Promise<MCPServer> => {
 
 export const installMCPServer = async (serverId: string): Promise<{ message: string }> => {
   try {
-    const response = await fetch(`${MCP_BASE}/servers/${serverId}/install`, {
-      method: 'POST',
-    });
+    return (await mcp.installServer(serverId)) as unknown as { message: string };
 
-    if (!response.ok) {
-      throw new Error(`Failed to install MCP server: ${response.statusText}`);
-    }
-
-    return await response.json();
   } catch (error) {
     console.error(`Error installing MCP server ${serverId}:`, error);
     throw error;
@@ -1217,15 +1192,8 @@ export const installMCPServer = async (serverId: string): Promise<{ message: str
 
 export const uninstallMCPServer = async (serverId: string): Promise<{ message: string }> => {
   try {
-    const response = await fetch(`${MCP_BASE}/servers/${serverId}/install`, {
-      method: 'DELETE',
-    });
+    return (await mcp.uninstallServer(serverId)) as unknown as { message: string };
 
-    if (!response.ok) {
-      throw new Error(`Failed to uninstall MCP server: ${response.statusText}`);
-    }
-
-    return await response.json();
   } catch (error) {
     console.error(`Error uninstalling MCP server ${serverId}:`, error);
     throw error;
@@ -1234,13 +1202,8 @@ export const uninstallMCPServer = async (serverId: string): Promise<{ message: s
 
 export const getMCPServerInstallStatus = async (serverId: string): Promise<{ status: MCPServerInstallStatus }> => {
   try {
-    const response = await fetch(`${MCP_BASE}/servers/${serverId}/status`);
+    return (await mcp.getInstallationStatus(serverId)) as unknown as { status: MCPServerInstallStatus };
 
-    if (!response.ok) {
-      throw new Error(`Failed to get MCP server status: ${response.statusText}`);
-    }
-
-    return await response.json();
   } catch (error) {
     console.error(`Error getting MCP server status ${serverId}:`, error);
     throw error;
@@ -1249,15 +1212,8 @@ export const getMCPServerInstallStatus = async (serverId: string): Promise<{ sta
 
 export const startMCPServer = async (serverId: string): Promise<{ message: string }> => {
   try {
-    const response = await fetch(`${MCP_BASE}/servers/${serverId}/start`, {
-      method: 'POST',
-    });
+    return (await mcp.startServer(serverId)) as unknown as { message: string };
 
-    if (!response.ok) {
-      throw new Error(`Failed to start MCP server: ${response.statusText}`);
-    }
-
-    return await response.json();
   } catch (error) {
     console.error(`Error starting MCP server ${serverId}:`, error);
     throw error;
@@ -1266,15 +1222,8 @@ export const startMCPServer = async (serverId: string): Promise<{ message: strin
 
 export const stopMCPServer = async (serverId: string): Promise<{ message: string }> => {
   try {
-    const response = await fetch(`${MCP_BASE}/servers/${serverId}/stop`, {
-      method: 'POST',
-    });
+    return (await mcp.stopServer(serverId)) as unknown as { message: string };
 
-    if (!response.ok) {
-      throw new Error(`Failed to stop MCP server: ${response.statusText}`);
-    }
-
-    return await response.json();
   } catch (error) {
     console.error(`Error stopping MCP server ${serverId}:`, error);
     throw error;
@@ -1283,15 +1232,8 @@ export const stopMCPServer = async (serverId: string): Promise<{ message: string
 
 export const restartMCPServer = async (serverId: string): Promise<{ message: string }> => {
   try {
-    const response = await fetch(`${MCP_BASE}/servers/${serverId}/restart`, {
-      method: 'POST',
-    });
+    return (await mcp.restartServer(serverId)) as unknown as { message: string };
 
-    if (!response.ok) {
-      throw new Error(`Failed to restart MCP server: ${response.statusText}`);
-    }
-
-    return await response.json();
   } catch (error) {
     console.error(`Error restarting MCP server ${serverId}:`, error);
     throw error;
@@ -1300,13 +1242,8 @@ export const restartMCPServer = async (serverId: string): Promise<{ message: str
 
 export const getMCPServerConfig = async (serverId: string): Promise<{ config: MCPServerConfig }> => {
   try {
-    const response = await fetch(`${MCP_BASE}/servers/${serverId}/config`);
+    return (await mcp.getServerConfig(serverId)) as unknown as { config: MCPServerConfig };
 
-    if (!response.ok) {
-      throw new Error(`Failed to get MCP server config: ${response.statusText}`);
-    }
-
-    return await response.json();
   } catch (error) {
     console.error(`Error getting MCP server config ${serverId}:`, error);
     throw error;
@@ -1315,19 +1252,8 @@ export const getMCPServerConfig = async (serverId: string): Promise<{ config: MC
 
 export const updateMCPServerConfig = async (serverId: string, config: Partial<MCPServerConfig>): Promise<{ config: MCPServerConfig }> => {
   try {
-    const response = await fetch(`${MCP_BASE}/servers/${serverId}/config`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(config),
-    });
+    return (await mcp.updateServerConfig(serverId, config)) as unknown as { config: MCPServerConfig };
 
-    if (!response.ok) {
-      throw new Error(`Failed to update MCP server config: ${response.statusText}`);
-    }
-
-    return await response.json();
   } catch (error) {
     console.error(`Error updating MCP server config ${serverId}:`, error);
     throw error;
@@ -1336,15 +1262,8 @@ export const updateMCPServerConfig = async (serverId: string, config: Partial<MC
 
 export const syncMCPServers = async (): Promise<{ count: number; last_sync: string }> => {
   try {
-    const response = await fetch(`${MCP_BASE}/servers/sync`, {
-      method: 'POST',
-    });
+    return (await mcp.syncServers()) as unknown as { count: number; last_sync: string };
 
-    if (!response.ok) {
-      throw new Error(`Failed to sync MCP servers: ${response.statusText}`);
-    }
-
-    return await response.json();
   } catch (error) {
     console.error('Error syncing MCP servers:', error);
     throw error;
@@ -1353,14 +1272,8 @@ export const syncMCPServers = async (): Promise<{ count: number; last_sync: stri
 
 export const getMCPServerMetrics = async (serverId?: string): Promise<{ metrics: Record<string, MCPServerMetrics>; count: number }> => {
   try {
-    const url = `${MCP_BASE}/metrics${serverId ? `?server_id=${serverId}` : ''}`;
-    const response = await fetch(url);
+    return (await mcp.getMetrics(serverId ? { server_id: serverId } : undefined)) as unknown as { metrics: Record<string, MCPServerMetrics>; count: number };
 
-    if (!response.ok) {
-      throw new Error(`Failed to get MCP server metrics: ${response.statusText}`);
-    }
-
-    return await response.json();
   } catch (error) {
     console.error('Error getting MCP server metrics:', error);
     throw error;
@@ -1373,19 +1286,8 @@ export const getMCPServerLogs = async (params?: {
   limit?: number;
 }): Promise<{ logs: MCPLogEntry[]; count: number }> => {
   try {
-    const queryParams = new URLSearchParams();
-    if (params?.server_id) queryParams.append('server_id', params.server_id);
-    if (params?.level) queryParams.append('level', params.level);
-    if (params?.limit) queryParams.append('limit', params.limit.toString());
+    return (await mcp.getLogs({ server_id: params?.server_id, level: params?.level, limit: params?.limit })) as unknown as { logs: MCPLogEntry[]; count: number };
 
-    const url = `${MCP_BASE}/logs${queryParams.toString() ? '?' + queryParams.toString() : ''}`;
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      throw new Error(`Failed to get MCP server logs: ${response.statusText}`);
-    }
-
-    return await response.json();
   } catch (error) {
     console.error('Error getting MCP server logs:', error);
     throw error;
@@ -1397,18 +1299,8 @@ export const getMCPServerAlerts = async (params?: {
   status?: string;
 }): Promise<{ alerts: MCPAlert[]; count: number }> => {
   try {
-    const queryParams = new URLSearchParams();
-    if (params?.server_id) queryParams.append('server_id', params.server_id);
-    if (params?.status) queryParams.append('status', params.status);
+    return (await mcp.listAlerts({ server_id: params?.server_id, status: params?.status })) as unknown as { alerts: MCPAlert[]; count: number };
 
-    const url = `${MCP_BASE}/alerts${queryParams.toString() ? '?' + queryParams.toString() : ''}`;
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      throw new Error(`Failed to get MCP server alerts: ${response.statusText}`);
-    }
-
-    return await response.json();
   } catch (error) {
     console.error('Error getting MCP server alerts:', error);
     throw error;
@@ -1417,15 +1309,8 @@ export const getMCPServerAlerts = async (params?: {
 
 export const resolveMCPAlert = async (alertId: string): Promise<{ message: string }> => {
   try {
-    const response = await fetch(`${MCP_BASE}/alerts/${alertId}/resolve`, {
-      method: 'POST',
-    });
+    return (await mcp.resolveAlert(alertId)) as unknown as { message: string };
 
-    if (!response.ok) {
-      throw new Error(`Failed to resolve MCP alert: ${response.statusText}`);
-    }
-
-    return await response.json();
   } catch (error) {
     console.error(`Error resolving MCP alert ${alertId}:`, error);
     throw error;
