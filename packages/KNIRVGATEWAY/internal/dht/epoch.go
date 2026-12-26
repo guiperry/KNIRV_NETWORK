@@ -28,6 +28,12 @@ type Ticket struct {
 }
 
 // EpochGate tracks the highest promoted root epoch this gateway has learned of.
+//
+// TODO(T-826): no production caller. The gateway has no DHT ticket type and no
+// DHT ticket check, so nothing calls Accept or reads Promoted. The live epoch
+// floor is raised through tunnel ResourceTicketGate.SetMinRootEpoch
+// (tunnel/gate_wiring.go). Keep this type until a DHT ticket type exists, then
+// mount Accept on that path and pass Promote as a raiser.
 type EpochGate struct {
 	mu       sync.Mutex
 	promoted uint64
