@@ -21,15 +21,15 @@ func (gs *guiState) trayMenu() *fyne.Menu {
 		fyne.NewMenuItem("Pair Controller with Host", gs.pairControllerWithHost),
 		fyne.NewMenuItem("Pair Controller with CLI", gs.startCLISupervisorPairing),
 		fyne.NewMenuItem("Open CLI", gs.openCLI),
-		fyne.NewMenuItem("See Logs", openExternalLogs),
+		fyne.NewMenuItem("See Logs", func() { openExternalLogs(gs.rt.ContainerName()) }),
 		fyne.NewMenuItemSeparator(),
 		gs.servicesMenuItem(),
 		fyne.NewMenuItemSeparator(),
 		fyne.NewMenuItem("Stop Server", func() {
-			go func() { _ = dockerSilent("stop", containerName) }()
+			go func() { _ = gs.rt.DockerSilent("stop", gs.rt.ContainerName()) }()
 		}),
 		fyne.NewMenuItem("Start Server", func() {
-			go func() { _ = dockerSilent("start", containerName) }()
+			go func() { _ = gs.rt.DockerSilent("start", gs.rt.ContainerName()) }()
 		}),
 		fyne.NewMenuItemSeparator(),
 		// Quit goes through the app's stop hook (see gui.go), which stops every

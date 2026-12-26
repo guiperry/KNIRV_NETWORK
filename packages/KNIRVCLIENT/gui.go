@@ -272,12 +272,15 @@ type guiState struct {
 	quitOnce sync.Once
 	// svcMgr owns every client-started child (services_menu.go, S-1 C2.5).
 	svcMgr *services.Manager
+
+	// rt is the installer runtime main.go hands in (see installer_runtime.go).
+	rt installerRuntime
 }
 
 var gState *guiState
 
 // guiAvailable reports whether the GUI should be shown for this invocation.
-func guiAvailable() bool { return !flagQuiet }
+func guiAvailable(rt installerRuntime) bool { return !rt.FlagQuiet() }
 
 // AppendLog is a no-op kept for call-site compatibility with main.go.
 func AppendLog(_ string) {}
@@ -288,7 +291,7 @@ func AppendLog(_ string) {}
 
 // launchGUI initialises the Fyne application and shows the monitor window.
 // Blocks until the event loop exits.
-func launchGUI() {
+func launchGUI(rt installerRuntime) {
 	iconRes := fyne.NewStaticResource("icon.png", iconBytes)
 
 	a := app.NewWithID("com.knirvcorp.client")
@@ -306,6 +309,7 @@ func launchGUI() {
 		healthStatus: healthUnknown,
 		healthDetail: "Waiting for the first health probe.",
 		svcMgr:       services.NewManager(), // S-1 C2.5
+		rt:           rt,
 	}
 	gState = gs
 	gs.cleanOrphansAtStart()
@@ -353,7 +357,7 @@ func launchGUI() {
 	// Manager Plus are exec.Command child processes with no PR_SET_PDEATHSIG,
 	// so they would otherwise keep running as orphans after this process
 	// exits; stop them explicitly before quitting.
-	stopModelBridgeRuntime()
+	rt.StopModelBridgeRuntime()
 	testlab.StopTestlab()
 	gs.quitOnce.Do(func() { close(gs.quit) })
 }
@@ -371,7 +375,7 @@ func (gs *guiState) buildUI(win fyne.Window, iconRes fyne.Resource) {
 	titleText.TextStyle = fyne.TextStyle{Bold: true}
 	titleText.TextSize = 17
 
-	subText := canvas.NewText(fmt.Sprintf("v%s  ·  Controller entitlement required for server installation", Version), colMuted)
+	subText := canvas.NewText(fmt.Sprintf("v%s  ·  Controller entitlement required for server installation", gs.rt.Version()), colMuted)
 	subText.TextSize = 11
 
 	titleCol := container.NewVBox(titleText, subText)
@@ -392,7 +396,7 @@ func (gs *guiState) buildUI(win fyne.Window, iconRes fyne.Resource) {
 	healthContent := gs.buildHealthPanel()
 
 	// ── Bottom toolbar ────────────────────────────────────────────────────
-	logsBtn := widget.NewButton("See Server Logs", openExternalLogs)
+	logsBtn := widget.NewButton("See Server Logs", func() { openExternalLogs(gs.rt.ContainerName()) })
 
 	gs.serverBtn = widget.NewButton("Stop Server", gs.stopServer)
 
@@ -433,7 +437,7 @@ func (gs *guiState) buildDesktopPanel() fyne.CanvasObject {
 	title.TextSize = 10
 	title.TextStyle = fyne.TextStyle{Bold: true}
 
-	gs.cliStatus = widget.NewLabel(cliStateText())
+	gs.cliStatus = widget.NewLabel(gs.rt.CLIStateText())
 	gs.cliStatus.Wrapping = fyne.TextWrapWord
 
 	var modeTile, frontendTile, accessTile fyne.CanvasObject
@@ -529,7 +533,7 @@ func (gs *guiState) refreshControllerEntitlement() {
 			gs.entitlementMode.Refresh()
 		}
 		if gs.entitlementFrontend != nil {
-			gs.entitlementFrontend.Text = serverFrontendURL(entitlement.mode)
+			gs.entitlementFrontend.Text = gs.rt.ServerFrontendURL(entitlement.mode)
 			gs.entitlementFrontend.Refresh()
 		}
 		if gs.entitlementAccess != nil {
@@ -541,7 +545,7 @@ func (gs *guiState) refreshControllerEntitlement() {
 			gs.entitlementAccess.Refresh()
 		}
 		if gs.serverFrontendBtn != nil {
-			if serverFrontendURL(entitlement.mode) == "" {
+			if gs.rt.ServerFrontendURL(entitlement.mode) == "" {
 				gs.serverFrontendBtn.Disable()
 			} else {
 				gs.serverFrontendBtn.Enable()
@@ -556,7 +560,7 @@ func (gs *guiState) refreshControllerEntitlement() {
 			canvas.Refresh(gs.serverActions)
 		}
 		if gs.cliStatus != nil {
-			gs.cliStatus.SetText(fmt.Sprintf("%s · Controller entitlement verified", cliStateText()))
+			gs.cliStatus.SetText(fmt.Sprintf("%s · Controller entitlement verified", gs.rt.CLIStateText()))
 		}
 	})
 }
@@ -624,9 +628,9 @@ func (gs *guiState) buildHealthPanel() fyne.CanvasObject {
 	metricsLabel.TextStyle = fyne.TextStyle{Bold: true}
 
 	endpointTile := makeMetricTile("HEALTH ENDPOINT",
-		fmt.Sprintf("http://localhost:%s%s", flagPort, healthPath))
-	portTile := makeMetricTile("PORT", flagPort)
-	containerTile := makeMetricTile("CONTAINER", containerName)
+		fmt.Sprintf("http://localhost:%s%s", gs.rt.FlagPort(), gs.rt.HealthPath()))
+	portTile := makeMetricTile("PORT", gs.rt.FlagPort())
+	containerTile := makeMetricTile("CONTAINER", gs.rt.ContainerName())
 	// Secondary, operator-local surface for root-down alerting (§8's last
 	// bullet) — the primary network-wide alert is the Prometheus
 	// knirv_root_status rule; this is just per-install convenience.
@@ -694,20 +698,20 @@ func (gs *guiState) buildHealthPanel() fyne.CanvasObject {
 
 func (gs *guiState) stopServer() {
 	go func() {
-		if err := dockerSilent("stop", containerName); err != nil {
-			warn("stop via GUI failed: %v", err)
+		if err := gs.rt.DockerSilent("stop", gs.rt.ContainerName()); err != nil {
+			gs.rt.Warn("stop via GUI failed: %v", err)
 		} else {
-			ok("Container stopped via GUI")
+			gs.rt.Ok("Container stopped via GUI")
 		}
 	}()
 }
 
 func (gs *guiState) restartServer() {
 	go func() {
-		if err := dockerSilent("start", containerName); err != nil {
-			warn("restart via GUI failed: %v", err)
+		if err := gs.rt.DockerSilent("start", gs.rt.ContainerName()); err != nil {
+			gs.rt.Warn("restart via GUI failed: %v", err)
 		} else {
-			ok("Container restarted via GUI")
+			gs.rt.Ok("Container restarted via GUI")
 		}
 	}()
 }
@@ -717,7 +721,7 @@ func (gs *guiState) restartServer() {
 // ---------------------------------------------------------------------------
 
 func (gs *guiState) refreshHealthStatus() {
-	status, detail := probeServerHealth()
+	status, detail := probeServerHealth(gs.rt)
 	gs.updateHealthStatus(status, detail)
 }
 
@@ -785,7 +789,7 @@ func (gs *guiState) monitorHealth() {
 // and updates the installer's ROOT FAILOVER tile. Best-effort: a node with
 // failover disabled, or one that hasn't started yet, just shows "n/a".
 func (gs *guiState) refreshFailoverStatus() {
-	value := probeFailoverStatus()
+	value := probeFailoverStatus(gs.rt)
 	gs.failoverMu.Lock()
 	tile := gs.failoverValue
 	gs.failoverMu.Unlock()
@@ -798,12 +802,12 @@ func (gs *guiState) refreshFailoverStatus() {
 	})
 }
 
-func probeFailoverStatus() string {
-	if !containerRunning() {
+func probeFailoverStatus(rt installerRuntime) string {
+	if !rt.ContainerRunning() {
 		return "n/a"
 	}
 	client := &http.Client{Timeout: 2 * time.Second}
-	url := fmt.Sprintf("http://localhost:%s/api/v1/monitor/root-failover", flagPort)
+	url := fmt.Sprintf("http://localhost:%s/api/v1/monitor/root-failover", rt.FlagPort())
 	resp, err := client.Get(url) //nolint:gosec
 	if err != nil {
 		return "unreachable"
@@ -830,13 +834,13 @@ func probeFailoverStatus() string {
 	return parsed.Data.Phase + " (root down)"
 }
 
-func probeServerHealth() (serverHealthStatus, string) {
-	if !containerRunning() {
+func probeServerHealth(rt installerRuntime) (serverHealthStatus, string) {
+	if !rt.ContainerRunning() {
 		return healthStopped, healthStopped.detail()
 	}
 
 	client := &http.Client{Timeout: 800 * time.Millisecond}
-	url := fmt.Sprintf("http://localhost:%s%s", flagPort, healthPath)
+	url := fmt.Sprintf("http://localhost:%s%s", rt.FlagPort(), rt.HealthPath())
 	resp, err := client.Get(url) //nolint:gosec
 	if err != nil {
 		return healthStarting, fmt.Sprintf("%s (%v)", healthStarting.detail(), err)
@@ -859,7 +863,7 @@ func probeServerHealth() (serverHealthStatus, string) {
 // External terminal — opened on demand via "See Logs" button
 // ---------------------------------------------------------------------------
 
-func openExternalLogs() {
+func openExternalLogs(containerName string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
