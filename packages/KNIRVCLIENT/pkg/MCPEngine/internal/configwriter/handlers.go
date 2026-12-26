@@ -19,6 +19,7 @@ func (w *ConfigWriterService) RegisterHandlers(router *mux.Router) {
 	mcpRouter.HandleFunc("/servers/{id}/register", w.RegisterServerHandler).Methods("POST")
 	mcpRouter.HandleFunc("/servers/{id}/register", w.UnregisterServerHandler).Methods("DELETE")
 	mcpRouter.HandleFunc("/servers/{id}/registrations", w.GetRegistrationsHandler).Methods("GET")
+	mcpRouter.HandleFunc("/agents/{agent}/servers/{id}", w.UnregisterAgentServerHandler).Methods("DELETE")
 
 	router.HandleFunc("/api/v1/agents/{agent}/rollback", w.RollbackHandler).Methods("POST")
 }
