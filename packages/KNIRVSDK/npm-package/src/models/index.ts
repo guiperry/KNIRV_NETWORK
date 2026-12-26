@@ -492,7 +492,22 @@ export interface LlamaStatus { frames?: FrameStatus; queue?: QueueStatus; ready:
 /** One harness decision, without any prompt or output text. */
 export interface RoutingEvent {
   id: string; time: string; kind: string; skill?: string; chosen?: string; model_version?: string; adapter?: string;
-  degraded?: boolean; fallbacks?: string[]; reason?: string; notes?: string[]; latency_ms: number; error?: string;
+  degraded?: boolean; fallbacks?: string[]; reason?: string; notes?: string[];
+  /** Set only for a Verify decision (T-821: decoded by the Rust core). */
+  verify?: RouteVerify; latency_ms: number; error?: string;
+}
+/** The verify trace of one Verify decision: counts, names and the gate, never claim or evidence text. */
+export interface RouteVerify {
+  mode: string; delivery?: string; hit_rate: number; flash_used: boolean; gate: string; gate_level: number; claims: number;
+  degraded?: boolean; pending?: boolean; index_version?: string; judge?: string;
+}
+/** The verify trace of one routing event, or null when it is not a Verify decision. Decoded by the Rust core (models.route_verify). */
+export function routeVerifyOf(event: RoutingEvent): RouteVerify | null {
+  return callLocal<{ verify: RouteVerify | null }>("models.route_verify", { event }).verify;
+}
+/** The verify trace of the last routing event that carries one (last wins), or null. Core op models.last_route_verify. */
+export function lastRouteVerify(routing: RoutingEvent[]): RouteVerify | null {
+  return callLocal<{ verify: RouteVerify | null }>("models.last_route_verify", { routing }).verify;
 }
 export interface RouteStats { calls: number; failures: number; p50_ms: number; p95_ms: number; circuit: string; last_error?: string }
 export interface PlatformStatus {

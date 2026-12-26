@@ -1,0 +1,139 @@
+{
+  "event_cases": {
+    "present": {
+      "event": {
+        "id": "v1",
+        "time": "2026-12-25T18:00:00Z",
+        "kind": "verify",
+        "verify": {
+          "mode": "verify",
+          "delivery": "batch",
+          "hit_rate": 0.75,
+          "flash_used": true,
+          "gate": "admit",
+          "gate_level": 2,
+          "claims": 3,
+          "degraded": false,
+          "pending": true,
+          "index_version": "idx-7",
+          "judge": "hasher"
+        }
+      },
+      "want": {
+        "mode": "verify",
+        "delivery": "batch",
+        "hit_rate": 0.75,
+        "flash_used": true,
+        "gate": "admit",
+        "gate_level": 2,
+        "claims": 3,
+        "pending": true,
+        "index_version": "idx-7",
+        "judge": "hasher"
+      }
+    },
+    "absent": {
+      "event": {
+        "id": "g1",
+        "kind": "generate",
+        "chosen": "heart",
+        "latency_ms": 12.5
+      },
+      "want": null
+    },
+    "null": {
+      "event": {
+        "id": "g2",
+        "verify": null
+      },
+      "want": null
+    },
+    "malformed_type": {
+      "event": {
+        "id": "v2",
+        "verify": {
+          "mode": "verify",
+          "hit_rate": "high",
+          "flash_used": true,
+          "gate": "admit",
+          "gate_level": 2,
+          "claims": 3
+        }
+      },
+      "error": true
+    },
+    "malformed_missing_mode": {
+      "event": {
+        "id": "v3",
+        "verify": {
+          "hit_rate": 0.1,
+          "flash_used": false,
+          "gate": "x",
+          "gate_level": 0,
+          "claims": 0
+        }
+      },
+      "error": true
+    },
+    "malformed_not_object": {
+      "event": {
+        "id": "v4",
+        "verify": "oops"
+      },
+      "error": true
+    }
+  },
+  "routing_cases": {
+    "last_wins": {
+      "routing": [
+        {
+          "id": "1",
+          "verify": {
+            "mode": "verify",
+            "hit_rate": 0.1,
+            "flash_used": false,
+            "gate": "a",
+            "gate_level": 0,
+            "claims": 1
+          }
+        },
+        {
+          "id": "2",
+          "kind": "generate"
+        },
+        {
+          "id": "3",
+          "verify": {
+            "mode": "verify",
+            "hit_rate": 0.9,
+            "flash_used": true,
+            "gate": "b",
+            "gate_level": 3,
+            "claims": 5
+          }
+        },
+        {
+          "id": "4",
+          "kind": "generate"
+        }
+      ],
+      "want": {
+        "mode": "verify",
+        "hit_rate": 0.9,
+        "flash_used": true,
+        "gate": "b",
+        "gate_level": 3,
+        "claims": 5
+      }
+    },
+    "none": {
+      "routing": [
+        {
+          "id": "1",
+          "kind": "generate"
+        }
+      ],
+      "want": null
+    }
+  }
+}

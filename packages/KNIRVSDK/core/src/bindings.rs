@@ -186,6 +186,8 @@ pub fn local_operation(operation: &str, payload: &Value) -> Option<Result<Value,
         "models.platform_roles" => models_platform_roles(&payload),
         "models.verify_check" => models_verify_check(&payload),
         "models.verify_request_check" => models_verify_request_check(&payload),
+        "models.route_verify" => models_route_verify(&payload),
+        "models.last_route_verify" => models_last_route_verify(&payload),
         "noderole.resolve" => payload_as::<crate::noderole::Inputs>(&payload)
             .map(|inputs| crate::noderole::resolve(&inputs))
             .and_then(to_value),
@@ -545,6 +547,20 @@ fn models_verify_check(payload: &Value) -> Result<Value, BindingError> {
 fn models_verify_request_check(payload: &Value) -> Result<Value, BindingError> {
     payload_as::<crate::models::VerifyRequestView>(&payload.get("request").cloned().unwrap_or(Value::Null))
         .map(|req| json!({ "error": crate::models::check_verify_request(&req) }))
+}
+/// `{"event": <routing event>}` -> `{"verify": <RouteVerify> | null}`. Malformed is invalid input.
+fn models_route_verify(payload: &Value) -> Result<Value, BindingError> {
+    payload_as::<crate::models::RoutingEventView>(
+        &payload.get("event").cloned().unwrap_or(Value::Null),
+    )
+    .map(|event| json!({ "verify": event.verify }))
+}
+/// `{"routing": [<routing event>...]}` -> `{"verify": <last RouteVerify> | null}` (last wins).
+fn models_last_route_verify(payload: &Value) -> Result<Value, BindingError> {
+    payload_as::<Vec<crate::models::RoutingEventView>>(
+        &payload.get("routing").cloned().unwrap_or(Value::Null),
+    )
+    .map(|routing| json!({ "verify": crate::models::last_route_verify(&routing) }))
 }
 fn models_platform_roles(payload: &Value) -> Result<Value, BindingError> {
     payload_as::<crate::models::PlatformStatus>(&payload.get("status").cloned().unwrap_or(Value::Null))

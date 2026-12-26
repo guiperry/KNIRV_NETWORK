@@ -625,6 +625,52 @@ pub struct RoleLine {
     pub detail: String,
 }
 
+// ---- routing verify (T-821, owner OQ-1032) ----------------------------------
+//
+// The per-event verify trace lives here, in the Rust core. Go and npm only bind to
+// the ops `models.route_verify` and `models.last_route_verify`. Field names follow
+// `RouteVerify` in go-package/models/status.go (json `verify`). A missing or null
+// `verify` is "not a Verify decision" (None, no error). A present but malformed one
+// is an error, never a zero value and never a panic.
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// The verify trace of one Verify decision: counts, names and the gate, never
+/// claim, prompt or evidence text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RouteVerify {
+    pub mode: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub delivery: String,
+    pub hit_rate: f64,
+    pub flash_used: bool,
+    pub gate: String,
+    pub gate_level: i64,
+    pub claims: i64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub degraded: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pending: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub index_version: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub judge: String,
+}
+
+/// The slice of one routing event this core reads. Other fields are ignored.
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
+pub struct RoutingEventView {
+    #[serde(default)]
+    pub verify: Option<RouteVerify>,
+}
+
+/// Last wins: the verify trace of the latest event that carries one, or None.
+pub fn last_route_verify(routing: &[RoutingEventView]) -> Option<RouteVerify> {
+    routing.iter().rev().find_map(|event| event.verify.clone())
+}
+
 fn sha12(s: &str) -> String {
     s.chars().take(12).collect()
 }
@@ -1085,6 +1131,73 @@ mod tests {
 }
 
 #[cfg(test)]
+mod route_verify_tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    fn vector() -> Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../testvectors/models/route_verify.json");
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    fn check_verify(got: Option<RouteVerify>, want: &Value, name: &str) {
+        if want.is_null() {
+            assert!(got.is_none(), "{name}: want no verify");
+            return;
+        }
+        let got = got.unwrap_or_else(|| panic!("{name}: want verify, got none"));
+        let got = serde_json::to_value(&got).unwrap();
+        // Go omits empty and false optional keys; compare only the keys the case names.
+        for (key, value) in want.as_object().unwrap() {
+            assert_eq!(&got[key], value, "{name}: {key}");
+        }
+    }
+
+    #[test]
+    fn verify_present_absent_null_and_malformed() {
+        let v = vector();
+        for (name, case) in v["event_cases"].as_object().unwrap() {
+            let parsed: Result<RoutingEventView, _> = serde_json::from_value(case["event"].clone());
+            if case.get("error").and_then(Value::as_bool) == Some(true) {
+                assert!(parsed.is_err(), "{name}: malformed must be an error");
+                continue;
+            }
+            let event = parsed.unwrap_or_else(|e| panic!("{name}: {e}"));
+            check_verify(event.verify, &case["want"], name);
+        }
+    }
+
+    #[test]
+    fn several_events_last_verify_wins() {
+        let v = vector();
+        let case = &v["routing_cases"]["last_wins"];
+        let routing: Vec<RoutingEventView> =
+            serde_json::from_value(case["routing"].clone()).unwrap();
+        check_verify(last_route_verify(&routing), &case["want"], "last_wins");
+
+        let none = &v["routing_cases"]["none"];
+        let routing: Vec<RoutingEventView> =
+            serde_json::from_value(none["routing"].clone()).unwrap();
+        check_verify(last_route_verify(&routing), &none["want"], "none");
+    }
+
+    #[test]
+    fn route_verify_serializes_like_go() {
+        // Go always emits mode..claims and omits empty or false optional keys.
+        let v: RouteVerify = serde_json::from_value(json!({
+            "mode": "verify", "hit_rate": 0.5, "flash_used": false,
+            "gate": "g", "gate_level": 1, "claims": 0
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&v).unwrap(),
+            json!({"mode": "verify", "hit_rate": 0.5, "flash_used": false, "gate": "g", "gate_level": 1, "claims": 0})
+        );
+    }
+}
+
+#[cfg(test)]
 mod null_tests {
     use super::*;
     use serde_json::json;
@@ -1236,5 +1349,151 @@ mod clef_tests {
         let a = advice_from_reasoning(&r, &ctx(), "now");
         assert_eq!(a.recommended_action, "allow");
         assert!((a.confidence - 0.7).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod route_verify_edge_tests {
+    use super::*;
+    use crate::bindings::local_operation;
+    use serde_json::{json, Value};
+
+    #[test]
+    fn unknown_fields_are_ignored_like_go() {
+        let v: RouteVerify = serde_json::from_value(json!({
+            "mode": "verify", "hit_rate": 0.5, "flash_used": true,
+            "gate": "g", "gate_level": 2, "claims": 3, "future_field": {"x": 1}
+        }))
+        .unwrap();
+        assert_eq!(v.claims, 3);
+        assert!(v.flash_used);
+    }
+
+    #[test]
+    fn malformed_verify_is_error_never_zero() {
+        let bad = [
+            json!({"verify": "verify"}),
+            json!({"verify": []}),
+            json!({"verify": {"mode": "verify"}}),
+            json!({"verify": {"mode": "verify", "hit_rate": "0.5", "flash_used": false,
+                              "gate": "g", "gate_level": 1, "claims": 0}}),
+            json!({"verify": {"mode": "verify", "hit_rate": 0.5, "flash_used": false,
+                              "gate": "g", "gate_level": 1, "claims": 0.5}}),
+        ];
+        for case in bad {
+            assert!(
+                serde_json::from_value::<RoutingEventView>(case.clone()).is_err(),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn non_object_event_is_error_not_panic() {
+        assert!(serde_json::from_value::<RoutingEventView>(json!(5)).is_err());
+        assert!(serde_json::from_value::<RoutingEventView>(json!("x")).is_err());
+        assert!(serde_json::from_value::<RoutingEventView>(Value::Null).is_err());
+    }
+
+    #[test]
+    fn binding_absent_is_null_and_malformed_is_error() {
+        let ok = local_operation("models.route_verify", &json!({"event": {}}))
+            .expect("op exists")
+            .expect("absent verify is not an error");
+        assert_eq!(ok, json!({"verify": null}));
+
+        let bad = local_operation("models.route_verify", &json!({"event": {"verify": "nope"}}))
+            .expect("op exists");
+        assert!(bad.is_err());
+
+        let last_bad = local_operation(
+            "models.last_route_verify",
+            &json!({"routing": [{"verify": 3}]}),
+        )
+        .expect("op exists");
+        assert!(last_bad.is_err());
+    }
+}
+
+#[cfg(test)]
+mod route_verify_gap_tests {
+    use super::*;
+    use crate::bindings::local_operation;
+    use serde_json::{json, Value};
+
+    fn full() -> Value {
+        json!({
+            "mode": "verify", "delivery": "inline", "hit_rate": 0.25, "flash_used": true,
+            "gate": "strict", "gate_level": 3, "claims": 4, "degraded": true, "pending": true,
+            "index_version": "idx-7", "judge": "flash"
+        })
+    }
+
+    #[test]
+    fn all_fields_round_trip_and_serialize() {
+        let v: RouteVerify = serde_json::from_value(full()).unwrap();
+        assert!(v.degraded && v.pending);
+        assert_eq!(v.index_version, "idx-7");
+        assert_eq!(v.judge, "flash");
+        assert_eq!(serde_json::to_value(&v).unwrap(), full());
+    }
+
+    #[test]
+    fn wrong_typed_field_is_error_not_default() {
+        for field in ["flash_used", "gate_level", "claims", "hit_rate"] {
+            let mut case = full();
+            case[field] = json!("wrong");
+            assert!(
+                serde_json::from_value::<RouteVerify>(case).is_err(),
+                "{field}: wrong type must be an error"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_earlier_event_fails_whole_list() {
+        // A malformed event anywhere in the list is an error, even if a later event is valid.
+        let routing = json!([
+            {"verify": full()},
+            {"verify": 3},
+            {"verify": full()}
+        ]);
+        assert!(serde_json::from_value::<Vec<RoutingEventView>>(routing).is_err());
+    }
+
+    #[test]
+    fn last_present_verify_wins_over_later_absent_or_null() {
+        let routing: Vec<RoutingEventView> = serde_json::from_value(json!([
+            {"verify": full()},
+            {},
+            {"verify": null}
+        ]))
+        .unwrap();
+        let got = last_route_verify(&routing).expect("earlier present verify is kept");
+        assert_eq!(got.index_version, "idx-7");
+    }
+
+    #[test]
+    fn binding_missing_or_non_array_payload_is_error() {
+        assert!(local_operation("models.route_verify", &json!({}))
+            .expect("op exists")
+            .is_err());
+        assert!(local_operation("models.last_route_verify", &json!({"routing": "x"}))
+            .expect("op exists")
+            .is_err());
+        assert!(local_operation("models.last_route_verify", &json!({}))
+            .expect("op exists")
+            .is_err());
+    }
+
+    #[test]
+    fn binding_last_wins_matches_core() {
+        let got = local_operation(
+            "models.last_route_verify",
+            &json!({"routing": [{"verify": full()}, {}]}),
+        )
+        .expect("op exists")
+        .expect("valid input");
+        assert_eq!(got["verify"]["index_version"], json!("idx-7"));
     }
 }

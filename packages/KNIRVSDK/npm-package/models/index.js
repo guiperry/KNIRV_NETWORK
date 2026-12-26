@@ -275,3 +275,11 @@ export const GATE_NAMES = ["refused", "discouraged", "uncommitted", "seen", "att
 export function checkVerify(r) {
     return callLocal("models.verify_check", { response: r }).error;
 }
+/** The RouteVerify of one routing event, or null when absent. Malformed throws (core decode). T-821: binding only, decode in the Rust core. */
+export function routeVerifyOf(event) {
+    return callLocal("models.route_verify", { event }).verify ?? null;
+}
+/** The last RouteVerify across routing events (last wins), or null. T-821: binding only. */
+export function lastRouteVerify(routing) {
+    return callLocal("models.last_route_verify", { routing }).verify ?? null;
+}
