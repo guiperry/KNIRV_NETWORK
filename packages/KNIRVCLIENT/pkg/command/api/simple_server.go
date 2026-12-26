@@ -409,8 +409,8 @@ func NewSimpleAPIServer(port int, dbPath string, shutdownSignal chan<- struct{},
 	}
 
 	apiServer.httpServer = &http.Server{
-		Addr:         fmt.Sprintf(":%d", apiServer.port),
-		Handler:      apiServer.router, // Use the apiServer's router
+		Addr:         fmt.Sprintf("127.0.0.1:%d", apiServer.port), // loopback only (T-659 C3.4)
+		Handler:      apiServer.router,                            // Use the apiServer's router
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 	}
@@ -438,6 +438,12 @@ func (s *SimpleAPIServer) setupRoutes() {
 
 	// CORS middleware
 	s.router.Use(s.corsMiddleware)
+
+	// Client token gate (T-659 C3.4): active only when the KNIRV client started this backend.
+	if tok := clientTokenFromEnv(); tok != "" {
+		s.router.Use(clientTokenMiddleware(tok))
+		log.Println("Client token required for /api/v1 (KNIRV_CLIENT_TOKEN set)")
+	}
 
 	// Register authentication routes (if auth service is available)
 	if s.authService != nil {

@@ -68,16 +68,18 @@ func GetInt64Ptr(m map[string]interface{}, key string) *int64 {
 
 // PortConfig holds port configuration
 type PortConfig struct {
-	APIPort int
-	GUIPort int
+	APIPort    int
+	GUIPort    int
+	PluginPort int
 }
 
 // ReadPortConfig reads port configuration from ports.config file
 func ReadPortConfig(configPath string) (*PortConfig, error) {
 	// Default values
 	config := &PortConfig{
-		APIPort: 8081,
-		GUIPort: 8080,
+		APIPort:    8081,
+		GUIPort:    8080,
+		PluginPort: 8082,
 	}
 
 	file, err := os.Open(configPath)
@@ -116,6 +118,10 @@ func ReadPortConfig(configPath string) (*PortConfig, error) {
 		case "GUI_PORT":
 			if port, err := strconv.Atoi(value); err == nil {
 				config.GUIPort = port
+			}
+		case "PLUGIN_PORT":
+			if port, err := strconv.Atoi(value); err == nil {
+				config.PluginPort = port
 			}
 		}
 	}

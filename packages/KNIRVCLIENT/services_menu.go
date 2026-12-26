@@ -21,6 +21,7 @@ func (gs *guiState) trayMenu() *fyne.Menu {
 		fyne.NewMenuItem("Pair Controller with Host", gs.pairControllerWithHost),
 		fyne.NewMenuItem("Pair Controller with CLI", gs.startCLISupervisorPairing),
 		fyne.NewMenuItem("Open CLI", gs.openCLI),
+		fyne.NewMenuItem("Open KNIRV Command Center", gs.openCommandCenter),
 		fyne.NewMenuItem("See Logs", func() { openExternalLogs(gs.rt.ContainerName()) }),
 		fyne.NewMenuItemSeparator(),
 		gs.servicesMenuItem(),
@@ -100,6 +101,7 @@ func (gs *guiState) cleanOrphansAtStart() {
 // stopServicesOnExit stops every child. It runs from the app's stop hook, which
 // fires on every quit path: the tray item, the window, SIGTERM and SIGINT.
 func (gs *guiState) stopServicesOnExit() {
+	stopCommandCenterFrontDoor()
 	if gs.svcMgr == nil {
 		return
 	}

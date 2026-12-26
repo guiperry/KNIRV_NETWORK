@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/color"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -349,6 +350,12 @@ func launchGUI(rt installerRuntime) {
 	})
 
 	go gs.monitorHealth()
+	// Command Center backend + front door come up with the client (T-659 C3.3).
+	go func() {
+		if err := gs.startCommandCenter(); err != nil {
+			log.Printf("command center: %v", err)
+		}
+	}()
 
 	win.ShowAndRun()
 	// win.ShowAndRun only returns on real app shutdown (the tray's "Quit
@@ -397,6 +404,7 @@ func (gs *guiState) buildUI(win fyne.Window, iconRes fyne.Resource) {
 
 	// ── Bottom toolbar ────────────────────────────────────────────────────
 	logsBtn := widget.NewButton("See Server Logs", func() { openExternalLogs(gs.rt.ContainerName()) })
+	ccBtn := widget.NewButton("Open KNIRV Command Center", gs.openCommandCenter)
 
 	gs.serverBtn = widget.NewButton("Stop Server", gs.stopServer)
 
@@ -410,6 +418,7 @@ func (gs *guiState) buildUI(win fyne.Window, iconRes fyne.Resource) {
 
 	toolbar := container.NewHBox(
 		logsBtn,
+		ccBtn,
 		layout.NewSpacer(),
 		gs.serverBtn,
 		widget.NewSeparator(),

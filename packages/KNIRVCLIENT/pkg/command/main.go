@@ -182,7 +182,7 @@ func main() {
 	portConfig, err := utils.ReadPortConfig("ports.config")
 	if err != nil {
 		log.Printf("⚠️  Warning: Failed to read ports.config: %v. Using defaults.", err)
-		portConfig = &utils.PortConfig{APIPort: 8081, GUIPort: 8080}
+		portConfig = &utils.PortConfig{APIPort: 8081, GUIPort: 8080, PluginPort: 8082}
 	}
 
 	apiPort := portConfig.APIPort
@@ -388,7 +388,7 @@ func main() {
 	}()
 
 	// Start the plugin server
-	pluginServerPort := 8082 // Use a different port from API server
+	pluginServerPort := portConfig.PluginPort // from ports.config PLUGIN_PORT (default 8082)
 	if err := startPluginServer(pluginServerPort); err != nil {
 		log.Printf("⚠️  Warning: Failed to start plugin server: %v", err)
 		log.Printf("   Plugin server functionality will be limited")
@@ -554,7 +554,7 @@ func serveStaticGUI(port int, serverPtr **http.Server) error {
 
 	log.Printf("🎨 Serving static GUI on port %d...", port)
 	server := &http.Server{
-		Addr:    fmt.Sprintf(":%d", port),
+		Addr:    fmt.Sprintf("127.0.0.1:%d", port), // loopback only (T-659 C3.4)
 		Handler: mux,
 	}
 	*serverPtr = server // Assign the server instance to the provided pointer

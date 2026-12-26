@@ -302,3 +302,38 @@ client-arena:
 
 arena-test:
 	cd "$(KNIRVARENA_DIR)" && NODE_OPTIONS=--max-old-space-size=4096 KNIRVSDK_ROOT="$(abspath $(KNIRVARENA_DIR)/../KNIRVSDK)" npx tsc -b && NODE_OPTIONS=--max-old-space-size=4096 npx jest --config config/jest.config.cjs --coverage=false
+
+++ Makefile	2026-12-22 12:10:30.693764964 -0500
+
+# ---------------------------------------------------------------------------
+# Command Center backend (T-659 / C3.1). Builds pkg/command/gui, then the
+# backend with -tags embed, then the per-platform file under internal/cmdcenter
+# picks it up via the cmdembed tag.
+# ---------------------------------------------------------------------------
+CC_SRC      := pkg/command
+CC_BIN_DIR  := internal/cmdcenter/bin
+
+command-gui:
+	cd $(CC_SRC)/gui && npm ci && npm run build
+
+command-backend-linux-amd64: command-gui
+	@mkdir -p $(CC_BIN_DIR)
+	cd $(CC_SRC) && CGO_ENABLED=1 GOOS=linux GOARCH=amd64 $(GO) build -tags embed -trimpath -o $(abspath $(CC_BIN_DIR))/command-backend-linux-amd64 .
+
+command-backend-linux-arm64: command-gui
+	@mkdir -p $(CC_BIN_DIR)
+	cd $(CC_SRC) && CGO_ENABLED=1 CC=$(LINUX_ARM64_CC) GOOS=linux GOARCH=arm64 $(GO) build -tags embed -trimpath -o $(abspath $(CC_BIN_DIR))/command-backend-linux-arm64 .
+
+command-backend-darwin-amd64: command-gui
+	@mkdir -p $(CC_BIN_DIR)
+	cd $(CC_SRC) && CGO_ENABLED=1 CC=$(OSXCROSS_BIN)/o64-clang GOOS=darwin GOARCH=amd64 $(GO) build -tags embed -trimpath -o $(abspath $(CC_BIN_DIR))/command-backend-darwin-amd64 .
+
+command-backend-darwin-arm64: command-gui
+	@mkdir -p $(CC_BIN_DIR)
+	cd $(CC_SRC) && CGO_ENABLED=1 CC=$(OSXCROSS_BIN)/oa64-clang GOOS=darwin GOARCH=arm64 $(GO) build -tags embed -trimpath -o $(abspath $(CC_BIN_DIR))/command-backend-darwin-arm64 .
+
+command-backend-windows-amd64: command-gui
+	@mkdir -p $(CC_BIN_DIR)
+	cd $(CC_SRC) && CGO_ENABLED=1 CC=$(MINGW_AMD64_CC) GOOS=windows GOARCH=amd64 $(GO) build -tags embed -trimpath -o $(abspath $(CC_BIN_DIR))/command-backend-windows-amd64.exe .
+
+command-backends: command-backend-linux-amd64 command-backend-linux-arm64 command-backend-darwin-amd64 command-backend-darwin-arm64 command-backend-windows-amd64

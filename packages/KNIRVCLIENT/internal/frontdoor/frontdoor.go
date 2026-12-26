@@ -49,6 +49,29 @@ type Config struct {
 	// AllowedHosts is the Host-header hostname allow-list. Empty means
 	// DefaultAllowedHosts. Entries are bare hostnames: no port, no wildcard.
 	AllowedHosts []string
+	// Routes sends path prefixes to other upstreams (T-659 C3.5). The first
+	// route whose Prefix matches the request path wins; requests that match no
+	// route go to Upstream. Session and Host checks apply to all routes.
+	Routes []Route
+}
+
+// Route maps a path prefix to its own loopback upstream.
+type Route struct {
+	// Prefix must start and end with "/", e.g. "/api/" or "/svc/mcp/".
+	Prefix string
+	// Upstream is the route's absolute http or https base URL.
+	Upstream *url.URL
+	// UpstreamToken is sent to this route's upstream as a bearer token.
+	UpstreamToken string
+	// StripPrefix removes Prefix before forwarding, so "/svc/mcp/x" reaches the
+	// upstream as "/x". Without it the full path is forwarded.
+	StripPrefix bool
+}
+
+// routeProxy is one compiled Route.
+type routeProxy struct {
+	prefix string
+	proxy  *httputil.ReverseProxy
 }
 
 // FrontDoor is an http.Handler guarding one upstream service.
@@ -57,6 +80,38 @@ type FrontDoor struct {
 	sessionToken string
 	allowed      map[string]struct{}
 	proxy        *httputil.ReverseProxy
+	routes       []routeProxy
+}
+
+// makeProxy builds a reverse proxy to base. strip is the prefix removed from
+// the inbound path ("" for none). Inbound Authorization and the front-door
+// cookie are dropped; token, if set, is injected as the bearer token.
+func makeProxy(cookieName string, base *url.URL, token, strip string) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
+		Director: func(r *http.Request) {
+			path := r.URL.Path
+			if strip != "" {
+				path = "/" + strings.TrimPrefix(path, strip)
+			}
+			r.URL.Scheme = base.Scheme
+			r.URL.Host = base.Host
+			r.URL.Path, r.URL.RawPath = joinPath(base.Path, path), ""
+			r.Host = base.Host
+			r.Header.Del("Authorization")
+			r.Header = stripCookie(r.Header, cookieName)
+			if token != "" {
+				r.Header.Set("Authorization", "Bearer "+token)
+			}
+		},
+	}
+}
+
+// validateUpstream checks an upstream URL is absolute http or https.
+func validateUpstream(u *url.URL) error {
+	if u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("frontdoor: upstream must be an absolute http or https URL")
+	}
+	return nil
 }
 
 // New validates cfg, generates a fresh per-launch session token in memory,
@@ -65,8 +120,8 @@ func New(cfg Config) (*FrontDoor, error) {
 	if !appNameRE.MatchString(cfg.App) {
 		return nil, errors.New("frontdoor: app name must match [a-z0-9][a-z0-9-]{0,62}")
 	}
-	if cfg.Upstream == nil || (cfg.Upstream.Scheme != "http" && cfg.Upstream.Scheme != "https") || cfg.Upstream.Host == "" {
-		return nil, errors.New("frontdoor: upstream must be an absolute http or https URL")
+	if err := validateUpstream(cfg.Upstream); err != nil {
+		return nil, err
 	}
 	hosts := cfg.AllowedHosts
 	if len(hosts) == 0 {
@@ -88,18 +143,22 @@ func New(cfg Config) (*FrontDoor, error) {
 		sessionToken: token,
 		allowed:      allowed,
 	}
-	fd.proxy = &httputil.ReverseProxy{
-		Director: func(r *http.Request) {
-			r.URL.Scheme = cfg.Upstream.Scheme
-			r.URL.Host = cfg.Upstream.Host
-			r.URL.Path, r.URL.RawPath = joinPath(cfg.Upstream.Path, r.URL.Path), ""
-			r.Host = cfg.Upstream.Host
-			r.Header.Del("Authorization")
-			r.Header = stripCookie(r.Header, fd.cookieName)
-			if cfg.UpstreamToken != "" {
-				r.Header.Set("Authorization", "Bearer "+cfg.UpstreamToken)
-			}
-		},
+	fd.proxy = makeProxy(fd.cookieName, cfg.Upstream, cfg.UpstreamToken, "")
+	for _, rt := range cfg.Routes {
+		if !strings.HasPrefix(rt.Prefix, "/") || !strings.HasSuffix(rt.Prefix, "/") {
+			return nil, fmt.Errorf("frontdoor: route prefix %q must start and end with /", rt.Prefix)
+		}
+		if err := validateUpstream(rt.Upstream); err != nil {
+			return nil, err
+		}
+		strip := ""
+		if rt.StripPrefix {
+			strip = rt.Prefix
+		}
+		fd.routes = append(fd.routes, routeProxy{
+			prefix: rt.Prefix,
+			proxy:  makeProxy(fd.cookieName, rt.Upstream, rt.UpstreamToken, strip),
+		})
 	}
 	return fd, nil
 }
@@ -126,6 +185,12 @@ func (fd *FrontDoor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !fd.sessionOK(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
+	}
+	for _, rt := range fd.routes {
+		if strings.HasPrefix(r.URL.Path, rt.prefix) {
+			rt.proxy.ServeHTTP(w, r)
+			return
+		}
 	}
 	fd.proxy.ServeHTTP(w, r)
 }
