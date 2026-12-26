@@ -1086,7 +1086,7 @@ pub struct FactualityCheckResponse {
     #[serde(default)]
     pub degraded: bool,
     #[serde(default)]
-    pub nrv_trail: Option<Value>,
+    pub verification_trail: Option<Value>,
     #[serde(default)]
     pub certificate_of_correctness: Option<Value>,
 }
