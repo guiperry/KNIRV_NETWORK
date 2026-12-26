@@ -337,7 +337,7 @@ func TestULoRAMintingEndToEnd(t *testing.T) {
 		ManifestVersion: "1.0.0",
 	})
 
-	skillNode := &SkillNode{ID: "skill-1", Creator: "agent-a", Description: "d"}
+	skillNode := &MintedSkill{ID: "skill-1", Creator: "agent-a", Description: "d"}
 	if err := protocol.mintULoRABundle(context.Background(), cluster, skillNode); err != nil {
 		t.Fatalf("end-to-end mint failed: %v", err)
 	}
@@ -428,7 +428,7 @@ func TestULoRAMintingEndToEndGateBlocksRegistration(t *testing.T) {
 		ManifestVersion: "1.0.0",
 	})
 
-	err := protocol.mintULoRABundle(context.Background(), corpusCluster(), &SkillNode{ID: "skill-1"})
+	err := protocol.mintULoRABundle(context.Background(), corpusCluster(), &MintedSkill{ID: "skill-1"})
 	if err == nil {
 		t.Fatal("a refusing validator must fail the mint")
 	}

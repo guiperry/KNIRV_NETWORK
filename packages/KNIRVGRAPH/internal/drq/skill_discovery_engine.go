@@ -20,8 +20,8 @@ type KNIRVCHAINClient struct{}
 // implemented in knirvoracle_client.go.
 type KNIRVORACLEClient struct{}
 
-// SkillNode is a minted skill (SDD Section 7.3).
-type SkillNode struct {
+// MintedSkill is a minted skill (SDD Section 7.3).
+type MintedSkill struct {
 	ID              string
 	Creator         string
 	Description     string
@@ -43,7 +43,7 @@ type SkillContentStore interface {
 	Put(ctx context.Context, skillID string, content []byte) (string, error)
 }
 
-// SkillDiscoveryEngine builds a candidate SkillNode from a converged cluster.
+// SkillDiscoveryEngine builds a candidate MintedSkill from a converged cluster.
 type SkillDiscoveryEngine struct {
 	// contentStore is optional; nil falls back to a local content digest.
 	contentStore SkillContentStore
@@ -57,7 +57,7 @@ func NewSkillDiscoveryEngine(store SkillContentStore) *SkillDiscoveryEngine {
 	return &SkillDiscoveryEngine{contentStore: store, now: time.Now}
 }
 
-// DiscoverSkill builds the candidate SkillNode for a converged cluster.
+// DiscoverSkill builds the candidate MintedSkill for a converged cluster.
 //
 // This function is deliberately side-effect free with respect to the network:
 // it performs no KNIRVGRAPH, KNIRVORACLE or KNIRVCHAIN calls and mints nothing.
@@ -71,7 +71,7 @@ func NewSkillDiscoveryEngine(store SkillContentStore) *SkillDiscoveryEngine {
 // Discovery is deterministic for a given cluster: the skill ID and content
 // reference are content-addressed, so re-running discovery over the same
 // cluster yields the same skill rather than a duplicate.
-func (sde *SkillDiscoveryEngine) DiscoverSkill(cluster *ErrorCluster) (*SkillNode, error) {
+func (sde *SkillDiscoveryEngine) DiscoverSkill(cluster *ErrorCluster) (*MintedSkill, error) {
 	if cluster == nil {
 		return nil, errors.New("cluster is required")
 	}
@@ -103,7 +103,7 @@ func (sde *SkillDiscoveryEngine) DiscoverSkill(cluster *ErrorCluster) (*SkillNod
 		return nil, fmt.Errorf("store content for skill %s: %w", skillID, err)
 	}
 
-	return &SkillNode{
+	return &MintedSkill{
 		ID:              skillID,
 		Creator:         cluster.OwnerAgent,
 		Description:     description,

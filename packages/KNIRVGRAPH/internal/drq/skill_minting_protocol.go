@@ -58,7 +58,7 @@ func NewKNIRVGRAPHClient(store SkillTowerStore) *KNIRVGRAPHClient {
 // This was `return nil` — a no-op that reported success, so MintSkillFromCluster
 // believed the skill had been minted on KNIRVGRAPH when nothing had been
 // recorded anywhere, and a later revert attempt had nothing to roll back.
-func (kgc *KNIRVGRAPHClient) MintSkillTower(skillNode *SkillNode, errorNodes []*ErrorNode) error {
+func (kgc *KNIRVGRAPHClient) MintSkillTower(skillNode *MintedSkill, errorNodes []*ErrorNode) error {
 	if skillNode == nil {
 		return errors.New("skill node is required")
 	}
@@ -117,7 +117,7 @@ func (kgc *KNIRVGRAPHClient) RevertSkillMinting(skillID string) error {
 
 // MintCanonicalSkill mints the KNIRVCHAIN EventBundleNFT commit-bundle proof
 // for a skill (see knirvchain_client.go). Idempotent per skillNode.ID.
-func (kc *KNIRVCHAINClient) MintCanonicalSkill(skillNode *SkillNode) error {
+func (kc *KNIRVCHAINClient) MintCanonicalSkill(skillNode *MintedSkill) error {
 	receipt, err := kc.mintSkillEventBundle(skillNode)
 	if err != nil {
 		return fmt.Errorf("mint canonical skill on KNIRVCHAIN: %w", err)
@@ -202,7 +202,7 @@ func NewSkillMintingProtocol(deps SkillMintingDeps) *SkillMintingProtocol {
 }
 
 // MintSkillFromCluster creates a skill from a resolved cluster.
-func (smp *SkillMintingProtocol) MintSkillFromCluster(ctx context.Context, cluster *ErrorCluster) (*SkillNode, error) {
+func (smp *SkillMintingProtocol) MintSkillFromCluster(ctx context.Context, cluster *ErrorCluster) (*MintedSkill, error) {
 	if cluster == nil {
 		return nil, errors.New("cluster is required")
 	}
@@ -292,7 +292,7 @@ func (smp *SkillMintingProtocol) MintSkillFromCluster(ctx context.Context, clust
 // transaction, and reports the rollback result in the same "(rollback: ...)"
 // form as the pre-chain cases. A failed rollback is reported with the step
 // error and not swallowed. The failure is also logged at error level.
-func (smp *SkillMintingProtocol) failAfterChainMint(step string, skillNode *SkillNode, cause error) error {
+func (smp *SkillMintingProtocol) failAfterChainMint(step string, skillNode *MintedSkill, cause error) error {
 	rollbackErr := smp.knirvgraph.RevertSkillMinting(skillNode.ID)
 	err := fmt.Errorf("%s failed after KNIRVCHAIN mint (%s; chain bundle not reversible): %w (rollback: %v)",
 		step, chainMintRef(skillNode), cause, rollbackErr)
@@ -302,7 +302,7 @@ func (smp *SkillMintingProtocol) failAfterChainMint(step string, skillNode *Skil
 
 // chainMintRef identifies the minted KNIRVCHAIN bundle for reconciliation. The
 // receipt is the one MintCanonicalSkill stored in skillNode.ValidationProof.
-func chainMintRef(skillNode *SkillNode) string {
+func chainMintRef(skillNode *MintedSkill) string {
 	var receipt knirvchainEventBundleReceipt
 	if err := json.Unmarshal(skillNode.ValidationProof, &receipt); err != nil || receipt.TransactionID == "" {
 		return fmt.Sprintf("chain event %s, receipt unreadable", skillNode.ID)
@@ -317,7 +317,7 @@ func chainMintRef(skillNode *SkillNode) string {
 // Ordering matters — the bundle is only registered after validation passes, and
 // registration is what makes it fetchable, so an unvalidated adapter cannot
 // become reachable by failing later instead of earlier.
-func (smp *SkillMintingProtocol) mintULoRABundle(ctx context.Context, cluster *ErrorCluster, skillNode *SkillNode) error {
+func (smp *SkillMintingProtocol) mintULoRABundle(ctx context.Context, cluster *ErrorCluster, skillNode *MintedSkill) error {
 	if smp.uloraCompiler == nil {
 		return ErrULoRACompilerUnavailable
 	}
@@ -375,12 +375,12 @@ func (smp *SkillMintingProtocol) mintULoRABundle(ctx context.Context, cluster *E
 
 // DistributeSkillRewards is the exported form of distributeSkillRewards, so
 // the cluster lifecycle can drive payouts through the SkillMinter port.
-func (smp *SkillMintingProtocol) DistributeSkillRewards(cluster *ErrorCluster, skillNode *SkillNode) error {
+func (smp *SkillMintingProtocol) DistributeSkillRewards(cluster *ErrorCluster, skillNode *MintedSkill) error {
 	return smp.distributeSkillRewards(cluster, skillNode)
 }
 
 // InvocationFee exposes the perpetual per-invocation fee for a skill.
-func (smp *SkillMintingProtocol) InvocationFee(skillNode *SkillNode) float64 {
+func (smp *SkillMintingProtocol) InvocationFee(skillNode *MintedSkill) float64 {
 	return smp.calculateInvocationFee(skillNode)
 }
 
@@ -392,7 +392,7 @@ func (smp *SkillMintingProtocol) InvocationFee(skillNode *SkillNode) float64 {
 // royalty backend into that same call would either mask the shortfall or
 // re-pay every bounty on each retry. Returning the error here surfaces the gap
 // without either.
-func (smp *SkillMintingProtocol) DistributeRoyalty(cluster *ErrorCluster, skillNode *SkillNode) error {
+func (smp *SkillMintingProtocol) DistributeRoyalty(cluster *ErrorCluster, skillNode *MintedSkill) error {
 	if cluster == nil || skillNode == nil {
 		return errors.New("cluster and skill node are required")
 	}
@@ -419,7 +419,7 @@ func (smp *SkillMintingProtocol) DistributeRoyalty(cluster *ErrorCluster, skillN
 // distributeSkillRewards handles cluster ownership rewards.
 func (smp *SkillMintingProtocol) distributeSkillRewards(
 	cluster *ErrorCluster,
-	skillNode *SkillNode,
+	skillNode *MintedSkill,
 ) error {
 	if cluster == nil || skillNode == nil {
 		return errors.New("cluster and skill node are required")
@@ -476,7 +476,7 @@ const (
 )
 
 // calculateInvocationFee prices a skill's perpetual per-invocation fee.
-func (smp *SkillMintingProtocol) calculateInvocationFee(skillNode *SkillNode) float64 {
+func (smp *SkillMintingProtocol) calculateInvocationFee(skillNode *MintedSkill) float64 {
 	if skillNode == nil {
 		return minInvocationFeeNRN
 	}
@@ -508,7 +508,7 @@ const broadcastSkillConsensusDefaultMultiaddr = "/ip4/127.0.0.1/tcp/1317"
 // via KNIRVGATEWAY's DHT resource cache. This is a discovery announcement
 // ("this skill exists, here is where to find it"), not validator-consensus
 // gossip: KNIRVGATEWAY exposes no pub/sub route (see internal/dht/adapter.go).
-func (smp *SkillMintingProtocol) broadcastSkillConsensus(skillNode *SkillNode) error {
+func (smp *SkillMintingProtocol) broadcastSkillConsensus(skillNode *MintedSkill) error {
 	if skillNode == nil {
 		return errors.New("skill node is required")
 	}

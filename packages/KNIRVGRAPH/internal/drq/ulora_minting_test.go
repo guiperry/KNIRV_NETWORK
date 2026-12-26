@@ -348,7 +348,7 @@ func TestMintULoRABundleRequiresValidator(t *testing.T) {
 		manifestVersion: "1.0.0",
 		// bundleValidator deliberately nil
 	}
-	err := smp.mintULoRABundle(context.Background(), corpusCluster(), &SkillNode{ID: "skill-1"})
+	err := smp.mintULoRABundle(context.Background(), corpusCluster(), &MintedSkill{ID: "skill-1"})
 	if !errors.Is(err, ErrDVEValidationUnavailable) {
 		t.Fatalf("err = %v, want ErrDVEValidationUnavailable", err)
 	}
@@ -359,7 +359,7 @@ func TestMintULoRABundleRequiresManifestVersion(t *testing.T) {
 		uloraCompiler:   &KNIRVULORAClient{},
 		bundleValidator: stubValidator{},
 	}
-	if err := smp.mintULoRABundle(context.Background(), corpusCluster(), &SkillNode{ID: "skill-1"}); err == nil {
+	if err := smp.mintULoRABundle(context.Background(), corpusCluster(), &MintedSkill{ID: "skill-1"}); err == nil {
 		t.Fatal("a missing manifest version must be rejected")
 	}
 }

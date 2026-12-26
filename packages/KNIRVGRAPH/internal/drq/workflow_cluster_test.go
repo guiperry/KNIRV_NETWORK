@@ -44,8 +44,8 @@ func (v *wfValidator) ValidateBundle(_ context.Context, cluster *ErrorCluster, _
 	return v.err
 }
 
-func wfSkill(id string, errs ...string) *SkillNode {
-	return &SkillNode{ID: id, Creator: "creator-" + id, ResolvesErrors: errs}
+func wfSkill(id string, errs ...string) *MintedSkill {
+	return &MintedSkill{ID: id, Creator: "creator-" + id, ResolvesErrors: errs}
 }
 
 // memberSets returns each workflow's member list joined by "," so tests can
@@ -62,19 +62,19 @@ func TestClusterSkillsIntoWorkflowsEmptyAndSingle(t *testing.T) {
 	if got := ClusterSkillsIntoWorkflows(nil); len(got) != 0 {
 		t.Fatalf("nil input must give no workflows, got %+v", got)
 	}
-	if got := ClusterSkillsIntoWorkflows([]*SkillNode{nil}); len(got) != 0 {
+	if got := ClusterSkillsIntoWorkflows([]*MintedSkill{nil}); len(got) != 0 {
 		t.Fatalf("a nil skill must give no workflows, got %+v", got)
 	}
-	if got := ClusterSkillsIntoWorkflows([]*SkillNode{wfSkill("a", "e1")}); len(got) != 0 {
+	if got := ClusterSkillsIntoWorkflows([]*MintedSkill{wfSkill("a", "e1")}); len(got) != 0 {
 		t.Fatalf("a single skill must not form a workflow, got %+v", got)
 	}
-	if got := ClusterSkillsIntoWorkflows([]*SkillNode{wfSkill("a", "e1"), wfSkill("b", "e2")}); len(got) != 0 {
+	if got := ClusterSkillsIntoWorkflows([]*MintedSkill{wfSkill("a", "e1"), wfSkill("b", "e2")}); len(got) != 0 {
 		t.Fatalf("two skills with no shared error must not form a workflow, got %+v", got)
 	}
 }
 
 func TestClusterSkillsIntoWorkflowsGroupsLinkedSkills(t *testing.T) {
-	skills := []*SkillNode{
+	skills := []*MintedSkill{
 		wfSkill("A", "e1", "e2"),
 		wfSkill("B", "e2"),
 		wfSkill("C", "e3"),
@@ -118,7 +118,7 @@ func TestClusterSkillsIntoWorkflowsGroupsLinkedSkills(t *testing.T) {
 // Links are transitive: A and C share nothing directly, but both share an error
 // with B, so all three form one workflow.
 func TestClusterSkillsIntoWorkflowsLinksTransitively(t *testing.T) {
-	got := ClusterSkillsIntoWorkflows([]*SkillNode{
+	got := ClusterSkillsIntoWorkflows([]*MintedSkill{
 		wfSkill("A", "e1"),
 		wfSkill("B", "e1", "e2"),
 		wfSkill("C", "e2"),
@@ -130,14 +130,14 @@ func TestClusterSkillsIntoWorkflowsLinksTransitively(t *testing.T) {
 }
 
 func TestClusterSkillsIntoWorkflowsIsOrderIndependent(t *testing.T) {
-	forward := []*SkillNode{
+	forward := []*MintedSkill{
 		wfSkill("A", "e1", "e2"),
 		wfSkill("B", "e2"),
 		wfSkill("C", "e3"),
 		wfSkill("D", "e3"),
 		wfSkill("E", "e9"),
 	}
-	reversed := make([]*SkillNode, len(forward))
+	reversed := make([]*MintedSkill, len(forward))
 	for i, s := range forward {
 		reversed[len(forward)-1-i] = s
 	}
@@ -149,16 +149,16 @@ func TestClusterSkillsIntoWorkflowsIsOrderIndependent(t *testing.T) {
 	}
 
 	// A duplicate of an identical skill must not change the result either.
-	withDup := append([]*SkillNode{wfSkill("A", "e1", "e2")}, forward...)
+	withDup := append([]*MintedSkill{wfSkill("A", "e1", "e2")}, forward...)
 	if got := ClusterSkillsIntoWorkflows(withDup); !reflect.DeepEqual(got, want) {
 		t.Fatalf("a duplicate skill changed the result:\nwant %+v\ngot  %+v", want, got)
 	}
 }
 
 func TestWorkflowIDIsDerivedFromMembers(t *testing.T) {
-	a := ClusterSkillsIntoWorkflows([]*SkillNode{wfSkill("A", "e1"), wfSkill("B", "e1")})
-	b := ClusterSkillsIntoWorkflows([]*SkillNode{wfSkill("B", "e1"), wfSkill("A", "e1")})
-	c := ClusterSkillsIntoWorkflows([]*SkillNode{wfSkill("A", "e1"), wfSkill("C", "e1")})
+	a := ClusterSkillsIntoWorkflows([]*MintedSkill{wfSkill("A", "e1"), wfSkill("B", "e1")})
+	b := ClusterSkillsIntoWorkflows([]*MintedSkill{wfSkill("B", "e1"), wfSkill("A", "e1")})
+	c := ClusterSkillsIntoWorkflows([]*MintedSkill{wfSkill("A", "e1"), wfSkill("C", "e1")})
 	if len(a) != 1 || len(b) != 1 || len(c) != 1 {
 		t.Fatalf("each input must give one workflow; got %d, %d, %d", len(a), len(b), len(c))
 	}
@@ -351,7 +351,7 @@ func TestTargetModelParamCountIsValidated(t *testing.T) {
 // The workflow ID is the prefix plus exactly 16 lowercase hex digits (8 bytes
 // of SHA-256). Pin the width so a shorter or longer hash is caught.
 func TestWorkflowIDHasPrefixAndSixteenHexDigits(t *testing.T) {
-	got := ClusterSkillsIntoWorkflows([]*SkillNode{wfSkill("A", "e1"), wfSkill("B", "e1")})
+	got := ClusterSkillsIntoWorkflows([]*MintedSkill{wfSkill("A", "e1"), wfSkill("B", "e1")})
 	if len(got) != 1 {
 		t.Fatalf("two linked skills must give one workflow, got %d", len(got))
 	}

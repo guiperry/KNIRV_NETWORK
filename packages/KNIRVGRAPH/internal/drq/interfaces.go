@@ -30,27 +30,27 @@ type LoRATrainerInterface interface {
 }
 
 // SkillDiscoveryService turns a converged ErrorCluster into a candidate
-// SkillNode. Implemented by *SkillDiscoveryEngine.
+// MintedSkill. Implemented by *SkillDiscoveryEngine.
 //
 // Discovery is side-effect free: it builds the node (description, stable ID,
 // resolved error set, content-addressed skill document URI) but performs no
 // KNIRVGRAPH/KNIRVORACLE/KNIRVCHAIN calls. All minting is orchestrated by
 // SkillMintingProtocol.MintSkillFromCluster (GRAPH-1).
 type SkillDiscoveryService interface {
-	DiscoverSkill(cluster *ErrorCluster) (*SkillNode, error)
+	DiscoverSkill(cluster *ErrorCluster) (*MintedSkill, error)
 }
 
 // SkillTowerMinter mints — and can roll back — KNIRVGRAPH's own skill record.
 // Implemented by *KNIRVGRAPHClient.
 type SkillTowerMinter interface {
-	MintSkillTower(skillNode *SkillNode, errors []*ErrorNode) error
+	MintSkillTower(skillNode *MintedSkill, errors []*ErrorNode) error
 	RevertSkillMinting(skillID string) error
 }
 
 // CanonicalSkillMinter mints the KNIRVCHAIN EventBundleNFT commit-bundle proof
 // for a skill. Implemented by *KNIRVCHAINClient.
 type CanonicalSkillMinter interface {
-	MintCanonicalSkill(skillNode *SkillNode) error
+	MintCanonicalSkill(skillNode *MintedSkill) error
 }
 
 // SkillVerifier is KNIRVORACLE's skill-economics surface (verify + ownership +
@@ -59,7 +59,7 @@ type CanonicalSkillMinter interface {
 // holds no payer key, so the Broker is to perform it as a Cortex-signed burn against
 // KNIRVORACLE's /oracle/v3/skills/burn.
 type SkillVerifier interface {
-	VerifySkillNode(skillNode *SkillNode) (bool, error)
+	VerifySkillNode(skillNode *MintedSkill) (bool, error)
 	GrantOwnershipRights(rights SkillOwnershipRights) error
 	PayBounty(agentID, skillID string, amount uint64) error
 }
@@ -67,16 +67,16 @@ type SkillVerifier interface {
 // SkillMinter mints a validated skill from a resolved cluster and later
 // distributes that cluster's rewards. Implemented by *SkillMintingProtocol.
 type SkillMinter interface {
-	MintSkillFromCluster(ctx context.Context, cluster *ErrorCluster) (*SkillNode, error)
-	DistributeSkillRewards(cluster *ErrorCluster, skillNode *SkillNode) error
+	MintSkillFromCluster(ctx context.Context, cluster *ErrorCluster) (*MintedSkill, error)
+	DistributeSkillRewards(cluster *ErrorCluster, skillNode *MintedSkill) error
 	// DistributeRoyalty pays the perpetual invocation entitlement. It is a
 	// separate step from DistributeSkillRewards because the bounty payout is
 	// once-only guarded, and a missing royalty backend must surface without
 	// re-triggering the bounty.
-	DistributeRoyalty(cluster *ErrorCluster, skillNode *SkillNode) error
+	DistributeRoyalty(cluster *ErrorCluster, skillNode *MintedSkill) error
 	// InvocationFee is the perpetual per-invocation fee this skill commands,
 	// used to price the owner's royalty entitlement.
-	InvocationFee(skillNode *SkillNode) float64
+	InvocationFee(skillNode *MintedSkill) float64
 }
 
 // ConsensusAnnouncer announces a newly canonical skill to the network.
@@ -84,7 +84,7 @@ type SkillMinter interface {
 // cache; tests inject a double so the DRQ call graph can be exercised without
 // a live gateway.
 type ConsensusAnnouncer interface {
-	AnnounceSkill(ctx context.Context, skillNode *SkillNode) error
+	AnnounceSkill(ctx context.Context, skillNode *MintedSkill) error
 }
 
 // ValidationService is the platform DVE validation service: the same machinery

@@ -345,7 +345,7 @@ func newE2EHarness(t *testing.T, opts e2eOpts) *e2eHarness {
 	}
 }
 
-func (h *e2eHarness) mint() (*SkillNode, error) {
+func (h *e2eHarness) mint() (*MintedSkill, error) {
 	return h.smp.MintSkillFromCluster(context.Background(), h.cluster)
 }
 

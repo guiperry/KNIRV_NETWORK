@@ -40,7 +40,7 @@ type knirvchainEventBundleMintRequest struct {
 }
 
 // knirvchainEventBundleReceipt mirrors eventBundleReceipt. Skill nodes store
-// this verbatim (as JSON) in SkillNode.ValidationProof so a verifier can
+// this verbatim (as JSON) in MintedSkill.ValidationProof so a verifier can
 // later re-fetch and re-check the bundle by EventID/BundleHash, the same
 // pattern KNIRVSERVER's native_verifier.go uses for CLI commit proofs.
 type knirvchainEventBundleReceipt struct {
@@ -118,7 +118,7 @@ func knirvchainUnixHTTPClient(socketPath string, timeout time.Duration) *http.Cl
 // skill-minting code paths (SkillDiscoveryEngine.DiscoverSkill and
 // SkillMintingProtocol.MintSkillFromCluster) without coordinating between
 // them.
-func (kc *KNIRVCHAINClient) mintSkillEventBundle(skillNode *SkillNode) ([]byte, error) {
+func (kc *KNIRVCHAINClient) mintSkillEventBundle(skillNode *MintedSkill) ([]byte, error) {
 	if skillNode == nil {
 		return nil, errors.New("skill node is required")
 	}

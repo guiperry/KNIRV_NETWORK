@@ -65,14 +65,14 @@ type fakeMinter struct {
 	mintErr        error
 	rewardErr      error
 	royaltyErr     error
-	mintedSkill    *SkillNode
+	mintedSkill    *MintedSkill
 	mintCalls      int
 	rewardCalls    int
 	royaltyCalls   int
 	lastRewardArgs [2]string
 }
 
-func (f *fakeMinter) MintSkillFromCluster(_ context.Context, cluster *ErrorCluster) (*SkillNode, error) {
+func (f *fakeMinter) MintSkillFromCluster(_ context.Context, cluster *ErrorCluster) (*MintedSkill, error) {
 	f.mintCalls++
 	if f.mintErr != nil {
 		return nil, f.mintErr
@@ -80,7 +80,7 @@ func (f *fakeMinter) MintSkillFromCluster(_ context.Context, cluster *ErrorClust
 	if f.mintedSkill != nil {
 		return f.mintedSkill, nil
 	}
-	return &SkillNode{
+	return &MintedSkill{
 		ID:             "skill-" + cluster.ClusterID,
 		Creator:        cluster.OwnerAgent,
 		Description:    "real description",
@@ -88,18 +88,18 @@ func (f *fakeMinter) MintSkillFromCluster(_ context.Context, cluster *ErrorClust
 	}, nil
 }
 
-func (f *fakeMinter) DistributeSkillRewards(cluster *ErrorCluster, skillNode *SkillNode) error {
+func (f *fakeMinter) DistributeSkillRewards(cluster *ErrorCluster, skillNode *MintedSkill) error {
 	f.rewardCalls++
 	f.lastRewardArgs = [2]string{cluster.ClusterID, skillNode.ID}
 	return f.rewardErr
 }
 
-func (f *fakeMinter) DistributeRoyalty(cluster *ErrorCluster, skillNode *SkillNode) error {
+func (f *fakeMinter) DistributeRoyalty(cluster *ErrorCluster, skillNode *MintedSkill) error {
 	f.royaltyCalls++
 	return f.royaltyErr
 }
 
-func (f *fakeMinter) InvocationFee(*SkillNode) float64 { return 10 }
+func (f *fakeMinter) InvocationFee(*MintedSkill) float64 { return 10 }
 
 // fakeTowerStore records skill tower writes.
 type fakeTowerStore struct {
@@ -443,7 +443,7 @@ func TestProcessClusterRoyaltyShortfallDoesNotDoublePayBounty(t *testing.T) {
 	cm := NewClusterManager(ClusterDeps{Minter: minter})
 	cluster := convergedCluster(t)
 	cluster.Status = CLUSTER_RESOLVED
-	cluster.MintedSkill = &SkillNode{ID: "skill-1"}
+	cluster.MintedSkill = &MintedSkill{ID: "skill-1"}
 	cluster.OwnerAgent = "agent-a"
 	_ = cm.Track(cluster)
 
@@ -763,7 +763,7 @@ func TestDiscoverSkillRejectsUnusableClusters(t *testing.T) {
 func TestMintSkillTowerRecordsAndReverts(t *testing.T) {
 	store := &fakeTowerStore{}
 	client := NewKNIRVGRAPHClient(store)
-	node := &SkillNode{ID: "skill-1", Creator: "agent-a", Description: "d", ResolvesErrors: []string{"e1"}}
+	node := &MintedSkill{ID: "skill-1", Creator: "agent-a", Description: "d", ResolvesErrors: []string{"e1"}}
 
 	if err := client.MintSkillTower(node, []*ErrorNode{{Id: "e1"}}); err != nil {
 		t.Fatalf("MintSkillTower: %v", err)
@@ -782,7 +782,7 @@ func TestMintSkillTowerRecordsAndReverts(t *testing.T) {
 // The old MintSkillTower was `return nil` with no store at all.
 func TestMintSkillTowerFailsLoudlyWithoutStore(t *testing.T) {
 	client := NewKNIRVGRAPHClient(nil)
-	node := &SkillNode{ID: "skill-1", Creator: "agent-a"}
+	node := &MintedSkill{ID: "skill-1", Creator: "agent-a"}
 	if err := client.MintSkillTower(node, nil); err == nil {
 		t.Fatal("expected an error when no tower store is configured")
 	}
@@ -796,10 +796,10 @@ func TestMintSkillTowerValidatesInput(t *testing.T) {
 	if err := client.MintSkillTower(nil, nil); err == nil {
 		t.Fatal("expected an error for a nil skill node")
 	}
-	if err := client.MintSkillTower(&SkillNode{}, nil); err == nil {
+	if err := client.MintSkillTower(&MintedSkill{}, nil); err == nil {
 		t.Fatal("expected an error for a skill with no id")
 	}
-	if err := client.MintSkillTower(&SkillNode{ID: "s1"}, nil); err == nil {
+	if err := client.MintSkillTower(&MintedSkill{ID: "s1"}, nil); err == nil {
 		t.Fatal("expected an error for a skill with no creator")
 	}
 }
@@ -815,7 +815,7 @@ func TestSkillMintingProtocolRequiresCollaborators(t *testing.T) {
 
 func TestDistributeRoyaltyRefusesWithoutBackend(t *testing.T) {
 	smp := NewSkillMintingProtocol(SkillMintingDeps{})
-	err := smp.DistributeRoyalty(convergedCluster(t), &SkillNode{ID: "s1"})
+	err := smp.DistributeRoyalty(convergedCluster(t), &MintedSkill{ID: "s1"})
 	if err == nil {
 		t.Fatal("expected an error when no royalty distributor is configured")
 	}

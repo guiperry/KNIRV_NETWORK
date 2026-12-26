@@ -68,7 +68,7 @@ func TestNRVSkillTowerStoreRoundTripFeedsCorpus(t *testing.T) {
 
 	// Mint through the same path MintSkillTower uses.
 	client := NewKNIRVGRAPHClient(store)
-	skill := &SkillNode{
+	skill := &MintedSkill{
 		ID:             "skill-1",
 		Creator:        "agent-a",
 		Description:    "guard the pointer before dereferencing",

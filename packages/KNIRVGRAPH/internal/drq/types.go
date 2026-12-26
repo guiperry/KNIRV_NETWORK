@@ -94,7 +94,7 @@ type ErrorCluster struct {
 	// Minting result. Set by ClusterManager.mintSkill once
 	// SkillMintingProtocol.MintSkillFromCluster succeeds.
 	MintedSkillID string
-	MintedSkill   *SkillNode
+	MintedSkill   *MintedSkill
 
 	// RewardsDistributed guards the resolved-state payout so a cluster that
 	// stays CLUSTER_RESOLVED across ticks is only paid once.

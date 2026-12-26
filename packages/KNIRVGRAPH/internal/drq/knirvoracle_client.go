@@ -98,7 +98,7 @@ func callOracleSkillEndpoint(path string, request any, out any) error {
 // against its KNIRVCHAIN bundle receipt when one is already present in
 // skillNode.ValidationProof) before it's treated as canonical. See
 // routes/skill_economics.go's handleSkillVerify for exactly what's checked.
-func (koc *KNIRVORACLEClient) VerifySkillNode(skillNode *SkillNode) (bool, error) {
+func (koc *KNIRVORACLEClient) VerifySkillNode(skillNode *MintedSkill) (bool, error) {
 	if skillNode == nil {
 		return false, errors.New("skill node is required")
 	}

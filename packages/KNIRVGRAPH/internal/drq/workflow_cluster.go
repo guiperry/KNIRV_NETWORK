@@ -51,7 +51,7 @@ type WorkflowNode struct {
 // empty ID are ignored. A skill ID that appears more than once is merged: its
 // ResolvesErrors are unioned. Members are sorted, and workflows are ordered by
 // ID.
-func ClusterSkillsIntoWorkflows(skills []*SkillNode) []WorkflowNode {
+func ClusterSkillsIntoWorkflows(skills []*MintedSkill) []WorkflowNode {
 	resolves := make(map[string]map[string]struct{})
 	for _, skill := range skills {
 		if skill == nil {
