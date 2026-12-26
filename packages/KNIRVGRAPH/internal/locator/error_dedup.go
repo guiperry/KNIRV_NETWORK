@@ -134,6 +134,11 @@ type errorDedupRecord struct {
 	Sightings            map[string]int64 `json:"sightings,omitempty"`
 	SuspectedDuplicateOf string           `json:"suspected_duplicate_of,omitempty"`
 	SuspectedScore       float64          `json:"suspected_score,omitempty"`
+	// OwnerDigest is hex(sha256(owner)) of a v2 private node (T-241 U2); the raw
+	// owner is never stored here. IDScheme marks the node ID scheme ("v2"), so
+	// a v1 node stays auditable. Neither is returned by any API.
+	OwnerDigest string `json:"owner_digest,omitempty"`
+	IDScheme    string `json:"id_scheme,omitempty"`
 }
 
 // submitterMayCount reports whether a sighting by submitter dve can raise
@@ -253,12 +258,19 @@ func (nrv *LocatorSystem) SubmitErrorNode(sub ErrorSubmission) (ErrorSubmitResul
 	}
 	signature := ErrorSignature(sub.ErrorType, sub.Description)
 	errorID := errorNodeIDForSignature(signature)
+	legacyID := ""
 	if vis == VisibilityPrivate {
-		// Scoped per owner: another Cortex filing the same failure gets its own node.
-		errorID = errorNodeIDForOwner(sub.Owner, signature)
-		if sub.ContentBinding != "" {
-			errorID = errorNodeIDForOwnerContent(sub.Owner, signature, sub.ContentBinding)
+		// Scoped per owner with the owner's secret salt (T-241 U2, ID v2): another
+		// Cortex filing the same failure gets its own node, and an outsider who
+		// knows owner and failure text cannot compute the ID. The salt is read
+		// before errorsMutex is taken (lock order: ownerSaltMutex, released, then
+		// errorsMutex). No salt, no submission: never the predictable v1 ID.
+		salt, err := nrv.ownerSaltFor(sub.Owner)
+		if err != nil {
+			return ErrorSubmitResult{}, err
 		}
+		errorID = errorNodeIDForOwnerV2(salt, signature, sub.ContentBinding)
+		legacyID = errorNodeIDForOwnerV1(sub.Owner, signature, sub.ContentBinding)
 	}
 	now := errorSightingNow()
 
@@ -285,7 +297,7 @@ func (nrv *LocatorSystem) SubmitErrorNode(sub ErrorSubmission) (ErrorSubmitResul
 		candidate.Resolution = resolutionPath
 	}
 
-	result, created, err := nrv.submitErrorLocked(sub, candidate, now, vis)
+	result, created, err := nrv.submitErrorLocked(sub, candidate, now, vis, legacyID)
 	if err != nil {
 		return ErrorSubmitResult{}, err
 	}
@@ -322,11 +334,30 @@ func (nrv *LocatorSystem) namableLocked(id string) bool {
 // write, so no other submission can interleave. created reports whether the
 // node is new. The stored node is replaced by a clone, so a failed write leaves
 // memory unchanged.
-func (nrv *LocatorSystem) submitErrorLocked(sub ErrorSubmission, candidate *ErrorNode, now time.Time, vis Visibility) (ErrorSubmitResult, bool, error) {
+//
+// legacyID is the v1 private ID of the same owner and content (T-241 U2 §3.5).
+// When a node with that ID exists and its visibility record names this same
+// owner, the submission dedupes into it; otherwise the v2 ID is used. A v1 node
+// of another owner is never looked up, and a v1 ID is never created.
+func (nrv *LocatorSystem) submitErrorLocked(sub ErrorSubmission, candidate *ErrorNode, now time.Time, vis Visibility, legacyID string) (ErrorSubmitResult, bool, error) {
 	nrv.errorsMutex.Lock()
 	defer nrv.errorsMutex.Unlock()
 
 	id := candidate.Id
+	if vis == VisibilityPrivate && legacyID != "" && legacyID != id {
+		if _, ok := nrv.errorNodes[id]; !ok {
+			if _, ok := nrv.errorNodes[legacyID]; ok {
+				rec, err := nrv.errorVisibilityLocked(legacyID)
+				if err != nil {
+					// Fail closed: an unreadable owner record is not this owner's.
+					return ErrorSubmitResult{}, false, fmt.Errorf("read visibility for legacy node: %w", err)
+				}
+				if rec != nil && rec.OwnerCortexID == sub.Owner {
+					id = legacyID
+				}
+			}
+		}
+	}
 	if vis == VisibilityPublic {
 		if _, ok := nrv.errorNodes[id]; !ok {
 			// FINDINGS M7: an owner-scoped node that was published already is
@@ -376,6 +407,10 @@ func (nrv *LocatorSystem) submitErrorLocked(sub ErrorSubmission, candidate *Erro
 
 	// No exact match: a new node, originated by the submitter.
 	rec := &errorDedupRecord{ErrorNodeID: id, OriginatorDVEID: sub.SubmitterDVEID, Sightings: map[string]int64{}}
+	if vis == VisibilityPrivate {
+		rec.OwnerDigest = ownerDigest(sub.Owner)
+		rec.IDScheme = ErrorIDSchemeV2
+	}
 	if sub.SubmitterDVEID != "" {
 		rec.Sightings[sub.SubmitterDVEID] = now.Unix()
 	}

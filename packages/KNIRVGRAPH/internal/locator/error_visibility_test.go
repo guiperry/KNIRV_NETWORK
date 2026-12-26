@@ -260,7 +260,7 @@ func TestPrivateVisibilitySurvivesRestart(t *testing.T) {
 func TestFailedVisibilityPersistCreatesNoNode(t *testing.T) {
 	setClock(t, time.Unix(1_700_000_000, 0))
 	kv := newDedupKV()
-	kv.failPutAfter = 1 // the dedup record goes through; the visibility record fails
+	kv.failPutAfter = 2 // the owner salt (T-241 U2) and the dedup record go through; the visibility record fails
 	sys := NewLocatorSystem("peer", nil)
 	if err := sys.SetErrorNodeStore(kv); err != nil {
 		t.Fatal(err)

@@ -98,7 +98,11 @@ func TestPhase2M3ContentBoundIDResistsSquatting(t *testing.T) {
 		t.Fatalf("same content no longer dedups: id=%s err=%v", again.Node.Id, err)
 	}
 	plain := subOwner("cortex-a", dedupDesc, "")
-	if p, _ := sys.SubmitErrorNode(plain); p.Node.Id != errorNodeIDForOwner("cortex-a", p.Node.ErrorSignature) {
-		t.Fatal("empty ContentBinding changed the legacy owner-scoped ID")
+	salt, err := sys.ownerSaltFor("cortex-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := sys.SubmitErrorNode(plain); p.Node.Id != errorNodeIDForOwnerV2(salt, p.Node.ErrorSignature, "") {
+		t.Fatal("empty ContentBinding changed the owner-scoped (v2) ID")
 	}
 }

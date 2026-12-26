@@ -898,6 +898,11 @@ func (rpc *RPCServer) createErrorCommit(w http.ResponseWriter, r *http.Request) 
 		Visibility:  locator.Visibility(commit.Visibility),
 	})
 	if err != nil {
+		if errors.Is(err, locator.ErrOwnerSaltUnavailable) {
+			// T-241 U2: no salt, no private node (fail closed, never the v1 ID).
+			http.Error(w, "error commit refused: "+locator.ErrOwnerSaltUnavailable.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -907,10 +912,22 @@ func (rpc *RPCServer) createErrorCommit(w http.ResponseWriter, r *http.Request) 
 		zap.String("signer_id", commit.SignerID), zap.String("project_id", commit.ProjectID),
 		zap.String("session_id", commit.SessionID),
 	)
-	reply := map[string]interface{}{"error_root": commit.ErrorRoot, "schema_version": ErrorNodeCommitSchema}
-	// A private node is never echoed to an unauthenticated committer: whoever
-	// sends a repeat of its signature would otherwise read the node back.
-	if vis, _, _, verr := rpc.nrvSystem.ErrorNodeVisibility(errorNode.Id); verr == nil && vis == locator.VisibilityPublic {
+	// T-241 U2 (design §3.5): every successful commit returns the stored node ID
+	// and its visibility, because the CLI cannot compute a v2 private ID. The
+	// committer is the verified signer, and the ID is under that signer's own
+	// salt, so this names only the signer's own node. Private content is never
+	// echoed: whoever sends a repeat of its signature would otherwise read the
+	// node back. An unreadable visibility reads private.
+	visibility := locator.VisibilityPrivate
+	vis, _, _, verr := rpc.nrvSystem.ErrorNodeVisibility(errorNode.Id)
+	if verr == nil && vis == locator.VisibilityPublic {
+		visibility = locator.VisibilityPublic
+	}
+	reply := map[string]interface{}{
+		"error_root": commit.ErrorRoot, "schema_version": ErrorNodeCommitSchema,
+		"error_node_id": errorNode.Id, "visibility": string(visibility),
+	}
+	if visibility == locator.VisibilityPublic {
 		reply["error_node"] = locator.PublicErrorNode(errorNode)
 	}
 	json.NewEncoder(w).Encode(reply)

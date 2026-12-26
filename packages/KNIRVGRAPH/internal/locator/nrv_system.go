@@ -30,6 +30,8 @@ type LocatorSystem struct {
 	nearMatch          NearMatchFunc                     // nil until the DRQ similarity config exists
 	errorVisibility    map[string]*ErrorVisibilityRecord // per-node visibility sidecars (15.1)
 	visibilityVerifier VisibilityVerifier                // nil: visibility changes fail closed
+	ownerSalts         map[string][]byte                 // per-owner dedup salts by owner digest (T-241 U2)
+	ownerSaltMutex     sync.Mutex                        // serializes salt get-or-create; never held with errorsMutex
 	skillNodes         map[string]*SkillNode
 	contextNodes       map[string]*ContextNode
 	ideaNodes          map[string]*IdeaNode
