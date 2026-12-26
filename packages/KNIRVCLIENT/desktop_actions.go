@@ -10,49 +10,16 @@ import (
 	"strings"
 	"time"
 
-	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/dialog"
 	qrcode "github.com/skip2/go-qrcode"
 
 	"knirv-installer/internal/testlab"
 )
 
+// Desktop actions. They take a statusSink (status text) and, for host pairing,
+// a hostSink (QR, badges, approval). They never read guiState fields. The
+// guiState methods that the widgets and menus bind are one-line wrappers in gui.go.
+
 const cliPackageName = "@knirv/cli"
-
-func installedCLI() (string, bool) {
-	path, err := exec.LookPath("knirv")
-	return path, err == nil
-}
-
-func cliStateText() string {
-	if path, ok := installedCLI(); ok {
-		return "CLI ready: " + path
-	}
-	return "CLI not installed"
-}
-
-func setDesktopStatus(label interface{ SetText(string) }, text string) {
-	fyne.Do(func() { label.SetText(text) })
-}
-
-// installCLI uses the official npm package. Its postinstall is the canonical
-// platform-aware downloader, so the desktop client does not duplicate release
-// URL, archive, or architecture-selection logic.
-func (gs *guiState) installCLI() {
-	if gs.cliStatus == nil {
-		return
-	}
-	setDesktopStatus(gs.cliStatus, "Downloading and installing the KNIRV CLI…")
-	go func() {
-		cmd := exec.Command("npm", "install", "-g", cliPackageName)
-		output, err := cmd.CombinedOutput()
-		if err != nil {
-			setDesktopStatus(gs.cliStatus, fmt.Sprintf("CLI installation failed: %s", compactCommandError(output, err)))
-			return
-		}
-		setDesktopStatus(gs.cliStatus, cliStateText())
-	}()
-}
 
 func compactCommandError(output []byte, err error) string {
 	line := strings.TrimSpace(string(output))
@@ -63,51 +30,67 @@ func compactCommandError(output []byte, err error) string {
 	return lines[len(lines)-1]
 }
 
-func (gs *guiState) openCLI() {
+// deskInstallCLI uses the official npm package. Its postinstall is the canonical
+// platform-aware downloader, so the desktop client does not duplicate release
+// URL, archive, or architecture-selection logic.
+func deskInstallCLI(st statusSink) {
+	st.SetDesktopStatus("Downloading and installing the KNIRV CLI…")
+	go func() {
+		cmd := exec.Command("npm", "install", "-g", cliPackageName)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			st.SetDesktopStatus(fmt.Sprintf("CLI installation failed: %s", compactCommandError(output, err)))
+			return
+		}
+		st.SetDesktopStatus(cliStateText())
+	}()
+}
+
+func deskOpenCLI(st statusSink) {
 	cli, ok := installedCLI()
 	if !ok {
-		setDesktopStatus(gs.cliStatus, "Install the KNIRV CLI before opening it.")
+		st.SetDesktopStatus("Install the KNIRV CLI before opening it.")
 		return
 	}
 	if err := openTerminal(cli); err != nil {
-		setDesktopStatus(gs.cliStatus, "Could not open the CLI: "+err.Error())
+		st.SetDesktopStatus("Could not open the CLI: " + err.Error())
 	}
 }
 
-// startCLISupervisorPairing opens the existing, authenticated CLI pairing
+// deskStartCLISupervisorPairing opens the existing, authenticated CLI pairing
 // workflow. The CLI renders the one-time QR; KNIRV Controller already verifies
 // and claims that payload before it can send supervisor commands.
-func (gs *guiState) startCLISupervisorPairing() {
+func deskStartCLISupervisorPairing(st statusSink) {
 	cli, ok := installedCLI()
 	if !ok {
-		setDesktopStatus(gs.cliStatus, "Install the KNIRV CLI before pairing a controller.")
+		st.SetDesktopStatus("Install the KNIRV CLI before pairing a controller.")
 		return
 	}
 	session, err := loadControllerSession()
 	if err != nil {
-		setDesktopStatus(gs.cliStatus, "Connect this desktop to KNIRV Controller by QR before pairing the CLI.")
+		st.SetDesktopStatus("Connect this desktop to KNIRV Controller by QR before pairing the CLI.")
 		return
 	}
 	if err := openTerminalWithEnv(cli, []string{"supervisor", "pair"}, []string{
 		"KNIRV_GATEWAY_URL=" + session.Gateway,
 		"KNIRV_TOKEN=" + session.Token,
 	}); err != nil {
-		setDesktopStatus(gs.cliStatus, "Could not start controller pairing: "+err.Error())
+		st.SetDesktopStatus("Could not start controller pairing: " + err.Error())
 		return
 	}
-	setDesktopStatus(gs.cliStatus, "Pairing terminal opened. Scan its one-time QR with KNIRV Controller.")
+	st.SetDesktopStatus("Pairing terminal opened. Scan its one-time QR with KNIRV Controller.")
 }
 
-// pairControllerWithHost starts the OS counterpart to the bridge DVE. Unlike
+// deskPairControllerWithHost starts the OS counterpart to the bridge DVE. Unlike
 // the bridge worker, the client owns a real host terminal, so controller input
 // and interrupts are always confirmed on this desktop before they execute.
-func (gs *guiState) pairControllerWithHost() {
+func deskPairControllerWithHost(st statusSink, hs hostSink) {
 	session, err := loadControllerSession()
 	if err != nil {
-		gs.setHostStatus("Connect this desktop to KNIRV Controller by QR before pairing host access.")
+		st.SetHostStatus("Connect this desktop to KNIRV Controller by QR before pairing host access.")
 		return
 	}
-	gs.setHostStatus("Registering host DVE and obtaining a one-time Controller pairing…")
+	st.SetHostStatus("Registering host DVE and obtaining a one-time Controller pairing…")
 	go func() {
 		activeHostRuntime.Lock()
 		var pairing hostPairing
@@ -117,9 +100,9 @@ func (gs *guiState) pairControllerWithHost() {
 		}
 		host, createErr := newHostRuntime(session)
 		if createErr == nil {
-			host.status = gs.setHostStatus
-			host.approve = gs.approveHostAction
-			host.badgesChanged = gs.showHostBadges
+			host.status = st.SetHostStatus
+			host.approve = hs.ApproveHostAction
+			host.badgesChanged = hs.ShowHostBadges
 			createErr = host.start()
 		}
 		if createErr == nil {
@@ -135,102 +118,94 @@ func (gs *guiState) pairControllerWithHost() {
 			if host != nil {
 				host.close()
 			}
-			gs.setHostStatus("Host pairing failed: " + createErr.Error())
+			st.SetHostStatus("Host pairing failed: " + createErr.Error())
 			return
 		}
 		payload, marshalErr := json.Marshal(pairing)
 		if marshalErr != nil {
-			gs.setHostStatus("Host pairing was created but its QR payload could not be encoded.")
+			st.SetHostStatus("Host pairing was created but its QR payload could not be encoded.")
 			return
 		}
 		png, qrErr := qrcode.Encode(string(payload), qrcode.Medium, 220)
 		if qrErr != nil {
-			gs.setHostStatus("Host pairing was created but its QR image could not be rendered.")
+			st.SetHostStatus("Host pairing was created but its QR image could not be rendered.")
 			return
 		}
-		gs.showHostQR(png, "Scan this one-time host pairing QR in KNIRV Controller. Controller commands address session host-shell and require local approval here.")
+		hs.ShowHostQR(png, "Scan this one-time host pairing QR in KNIRV Controller. Controller commands address session host-shell and require local approval here.")
 	}()
 }
 
-// enableModelBridge starts the model bridge. The bridge (embedded
+// deskEnableModelBridge starts the model bridge. The bridge (embedded
 // CLIProxyAPI, CPA Manager Plus and the gateway tunnel) runs in KNIRVCLI as
 // `knirv proxy start`; this only supervises it. A Controller session is not
 // required to start it, and is only needed for the tunnel leg a remote
 // Supervisor would use. The Controller never dials the bridge.
-func (gs *guiState) enableModelBridge() {
-	gs.setModelBridgeStatus("Starting model bridge…")
+func deskEnableModelBridge(st statusSink) {
+	st.SetModelBridgeStatus("Starting model bridge…")
 	go func() {
 		// Generous timeout: the CLI may download and install CPA Manager Plus on first run.
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		if _, err := ensureModelBridgeRunning(ctx, gs.setModelBridgeStatus); err != nil {
-			gs.setModelBridgeStatus("Model bridge failed to start: " + err.Error())
+		if _, err := ensureModelBridgeRunning(ctx, st.SetModelBridgeStatus); err != nil {
+			st.SetModelBridgeStatus("Model bridge failed to start: " + err.Error())
 		}
 	}()
 }
 
-func (gs *guiState) disableModelBridge() {
-	gs.setModelBridgeStatus("Stopping model bridge…")
+func deskDisableModelBridge(st statusSink) {
+	st.SetModelBridgeStatus("Stopping model bridge…")
 	go func() {
 		if stopModelBridgeRuntime() {
-			gs.setModelBridgeStatus("Model bridge stopped.")
+			st.SetModelBridgeStatus("Model bridge stopped.")
 		} else {
-			gs.setModelBridgeStatus("Model bridge is not running.")
+			st.SetModelBridgeStatus("Model bridge is not running.")
 		}
 	}()
 }
 
-// openCPAManager opens the CPA Manager Plus panel the CLI-run bridge started.
+// deskOpenCPAManager opens the CPA Manager Plus panel the CLI-run bridge started.
 // It never passes credentials through the URL; the admin key is shown once by
 // the CLI's own output, for the user to paste in.
-func (gs *guiState) openCPAManager() {
+func deskOpenCPAManager(st statusSink) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		st, err := modelProxyStatus(ctx)
-		if err != nil || !st.Running || st.CPAMPURL == "" {
-			gs.setModelBridgeStatus("CPA Manager Plus is not running yet.")
+		status, err := modelProxyStatus(ctx)
+		if err != nil || !status.Running || status.CPAMPURL == "" {
+			st.SetModelBridgeStatus("CPA Manager Plus is not running yet.")
 			return
 		}
-		if err := openURL(st.CPAMPURL); err != nil {
-			gs.setModelBridgeStatus("Could not open CPA Manager Plus: " + err.Error())
+		if err := openURL(status.CPAMPURL); err != nil {
+			st.SetModelBridgeStatus("Could not open CPA Manager Plus: " + err.Error())
 		}
 	}()
 }
 
-func (gs *guiState) setModelBridgeStatus(status string) {
-	fyne.Do(func() {
-		if gs.modelBridgeStatus != nil {
-			gs.modelBridgeStatus.SetText(status)
-		}
-	})
-}
-
-func (gs *guiState) refreshHostBadges() {
+func deskRefreshHostBadges(st statusSink) {
 	activeHostRuntime.Lock()
 	host := activeHostRuntime.runtime
 	activeHostRuntime.Unlock()
 	if host == nil {
-		gs.setHostStatus("Pair Controller with Host before refreshing host badges.")
+		st.SetHostStatus("Pair Controller with Host before refreshing host badges.")
 		return
 	}
-	gs.setHostStatus("Refreshing host DVE badges…")
+	st.SetHostStatus("Refreshing host DVE badges…")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := host.refreshBadges(ctx); err != nil {
-			gs.setHostStatus("Host badge refresh failed: " + err.Error())
+			st.SetHostStatus("Host badge refresh failed: " + err.Error())
 			return
 		}
 		if err := host.syncRegistration(ctx); err != nil {
-			gs.setHostStatus("Host badges refreshed, but synchronization failed: " + err.Error())
+			st.SetHostStatus("Host badges refreshed, but synchronization failed: " + err.Error())
 			return
 		}
-		gs.setHostStatus("Host badges refreshed and synchronized.")
+		st.SetHostStatus("Host badges refreshed and synchronized.")
 	}()
 }
 
-func (gs *guiState) stopHostControl() {
+func deskStopHostControl(st statusSink) {
 	activeHostRuntime.Lock()
 	host := activeHostRuntime.runtime
 	activeHostRuntime.runtime = nil
@@ -238,68 +213,44 @@ func (gs *guiState) stopHostControl() {
 	if host != nil {
 		go host.close()
 	}
-	gs.setHostStatus("Host control stopped and the OS DVE was deregistered.")
+	st.SetHostStatus("Host control stopped and the OS DVE was deregistered.")
 }
 
-func (gs *guiState) approveHostAction(ctx context.Context, capability, detail string) bool {
-	if gs == nil || gs.window == nil {
-		return false
-	}
-	approval := make(chan bool, 1)
-	detail = truncateHostOutput(detail)
-	if len(detail) > 600 {
-		detail = detail[:600] + "…"
-	}
-	fyne.Do(func() {
-		dialog.ShowConfirm("Allow Controller host action?", fmt.Sprintf("%s\n\n%s", capability, detail), func(allowed bool) {
-			approval <- allowed
-		}, gs.window)
-	})
-	select {
-	case allowed := <-approval:
-		return allowed
-	case <-ctx.Done():
-		return false
-	case <-time.After(30 * time.Second):
-		return false
-	}
-}
-
-func (gs *guiState) openServerFrontend() {
+func deskOpenServerFrontend(st statusSink) {
 	entitlement := currentEntitlement()
 	if !entitlement.verified {
-		setDesktopStatus(gs.cliStatus, "Controller entitlement has not been verified yet.")
+		st.SetDesktopStatus("Controller entitlement has not been verified yet.")
 		return
 	}
 	if !containerRunning() {
-		setDesktopStatus(gs.cliStatus, "KNIRVSERVER is not running yet.")
+		st.SetDesktopStatus("KNIRVSERVER is not running yet.")
 		return
 	}
 	url := serverFrontendURL(entitlement.mode)
 	if url == "" {
-		setDesktopStatus(gs.cliStatus, "The verified Controller account has no KNIRVSERVER frontend mode.")
+		st.SetDesktopStatus("The verified Controller account has no KNIRVSERVER frontend mode.")
 		return
 	}
 	if err := openURL(url); err != nil {
-		setDesktopStatus(gs.cliStatus, "Could not open KNIRVSERVER: "+err.Error())
+		st.SetDesktopStatus("Could not open KNIRVSERVER: " + err.Error())
 	}
 }
 
-func (gs *guiState) openServerInstaller() {
+func deskOpenServerInstaller(st statusSink) {
 	if !currentEntitlement().canInstallServer() {
-		setDesktopStatus(gs.cliStatus, serverInstallEntitlementMessage())
+		st.SetDesktopStatus(serverInstallEntitlementMessage())
 		return
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		setDesktopStatus(gs.cliStatus, "Could not find the client executable: "+err.Error())
+		st.SetDesktopStatus("Could not find the client executable: " + err.Error())
 		return
 	}
 	if err := openTerminal(exe, "install"); err != nil {
-		setDesktopStatus(gs.cliStatus, "Could not start the optional installer: "+err.Error())
+		st.SetDesktopStatus("Could not start the optional installer: " + err.Error())
 		return
 	}
-	setDesktopStatus(gs.cliStatus, "Optional KNIRVSERVER installer opened in a terminal.")
+	st.SetDesktopStatus("Optional KNIRVSERVER installer opened in a terminal.")
 }
 
 func openURL(url string) error {
@@ -419,41 +370,41 @@ func terminalShellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\\"'\\\"'") + "'"
 }
 
-// openArena opens the KNIRVARENA web client embedded in this app, pointed at the
+// deskOpenArena opens the KNIRVARENA web client embedded in this app, pointed at the
 // Controller gateway. It runs on a loopback address, and no token is placed in the
 // URL. Pairing with a CLI supervisor (?pair=) is done from the Arena itself.
-func (gs *guiState) openArena() {
+func deskOpenArena(st statusSink) {
 	go func() {
 		target, err := arenaURL(controllerGateway(), "")
 		if err != nil {
-			gs.setModelBridgeStatus("Could not start the Arena: " + err.Error())
+			st.SetModelBridgeStatus("Could not start the Arena: " + err.Error())
 			return
 		}
 		if err := openURL(target); err != nil {
-			gs.setModelBridgeStatus("Could not open the Arena: " + err.Error())
+			st.SetModelBridgeStatus("Could not open the Arena: " + err.Error())
 			return
 		}
-		gs.setModelBridgeStatus("Arena opened in your browser at " + target)
+		st.SetModelBridgeStatus("Arena opened in your browser at " + target)
 	}()
 }
 
-// openTestlab starts the Testlab host and opens it. Testlab is available in
+// deskOpenTestlab starts the Testlab host and opens it. Testlab is available in
 // Developer mode only, and only where the sandbox gate passes (see testlab_host.go).
-func (gs *guiState) openTestlab() {
+func deskOpenTestlab(st statusSink) {
 	if currentEntitlement().mode != userModeDeveloper {
-		gs.setModelBridgeStatus("Testlab is available in Developer mode only.")
+		st.SetModelBridgeStatus("Testlab is available in Developer mode only.")
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		base, err := testlab.EnsureTestlabRunning(ctx, gs.setModelBridgeStatus)
+		base, err := testlab.EnsureTestlabRunning(ctx, st.SetModelBridgeStatus)
 		if err != nil {
-			gs.setModelBridgeStatus("Testlab did not start: " + err.Error())
+			st.SetModelBridgeStatus("Testlab did not start: " + err.Error())
 			return
 		}
 		if err := openURL(base + "/"); err != nil {
-			gs.setModelBridgeStatus("Could not open Testlab: " + err.Error())
+			st.SetModelBridgeStatus("Could not open Testlab: " + err.Error())
 		}
 	}()
 }

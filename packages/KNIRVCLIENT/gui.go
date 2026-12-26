@@ -32,6 +32,7 @@ import (
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
@@ -508,6 +509,70 @@ func (gs *guiState) ShowControllerQR(png []byte, status string) { gs.showControl
 func (gs *guiState) ShowHostQR(png []byte, status string)       { gs.showHostQR(png, status) }
 func (gs *guiState) ShowHostBadges(badges []DVEBadge)           { gs.showHostBadges(badges) }
 func (gs *guiState) RefreshControllerEntitlement()              { gs.refreshControllerEntitlement() }
+
+// statusSink / hostSink implementation (statusSink.go). Desktop actions in
+// desktop_actions.go write through these; they never touch widget fields.
+func (gs *guiState) SetDesktopStatus(text string) {
+	fyne.Do(func() {
+		if gs.cliStatus != nil {
+			gs.cliStatus.SetText(text)
+		}
+	})
+}
+
+func (gs *guiState) SetModelBridgeStatus(status string) {
+	fyne.Do(func() {
+		if gs.modelBridgeStatus != nil {
+			gs.modelBridgeStatus.SetText(status)
+		}
+	})
+}
+
+func (gs *guiState) SetHostStatus(status string) { gs.setHostStatus(status) }
+
+func (gs *guiState) RefreshHostBadges() { deskRefreshHostBadges(gs) }
+
+// ApproveHostAction shows the local approval dialog for a Controller host
+// action. It is the window-bound half of the hostSink.
+func (gs *guiState) ApproveHostAction(ctx context.Context, capability, detail string) bool {
+	if gs == nil || gs.window == nil {
+		return false
+	}
+	approval := make(chan bool, 1)
+	detail = truncateHostOutput(detail)
+	if len(detail) > 600 {
+		detail = detail[:600] + "…"
+	}
+	fyne.Do(func() {
+		dialog.ShowConfirm("Allow Controller host action?", fmt.Sprintf("%s\n\n%s", capability, detail), func(allowed bool) {
+			approval <- allowed
+		}, gs.window)
+	})
+	select {
+	case allowed := <-approval:
+		return allowed
+	case <-ctx.Done():
+		return false
+	case <-time.After(30 * time.Second):
+		return false
+	}
+}
+
+// Widget and menu bindings. Each delegates to the desktop action with this
+// guiState as the sink, so the widget code and services_menu.go are unchanged.
+func (gs *guiState) installCLI()                { deskInstallCLI(gs) }
+func (gs *guiState) openCLI()                   { deskOpenCLI(gs) }
+func (gs *guiState) startCLISupervisorPairing() { deskStartCLISupervisorPairing(gs) }
+func (gs *guiState) pairControllerWithHost()    { deskPairControllerWithHost(gs, gs) }
+func (gs *guiState) stopHostControl()           { deskStopHostControl(gs) }
+func (gs *guiState) refreshHostBadges()         { deskRefreshHostBadges(gs) }
+func (gs *guiState) enableModelBridge()         { deskEnableModelBridge(gs) }
+func (gs *guiState) disableModelBridge()        { deskDisableModelBridge(gs) }
+func (gs *guiState) openCPAManager()            { deskOpenCPAManager(gs) }
+func (gs *guiState) openServerFrontend()        { deskOpenServerFrontend(gs) }
+func (gs *guiState) openServerInstaller()       { deskOpenServerInstaller(gs) }
+func (gs *guiState) openArena()                 { deskOpenArena(gs) }
+func (gs *guiState) openTestlab()               { deskOpenTestlab(gs) }
 
 // refreshControllerEntitlement keeps server capabilities out of the desktop
 // until the gateway accepts the Controller-issued signed bearer token and
