@@ -18,6 +18,9 @@ func (s *MCPRegistryService) RegisterHandlers(router *mux.Router) {
 	mcpRouter.HandleFunc("/servers", s.GetServersHandler).Methods("GET")
 	mcpRouter.HandleFunc("/servers/registry", s.GetRegistryServersHandler).Methods("GET")
 	mcpRouter.HandleFunc("/servers/semantic-search", s.SemanticSearchHandler).Methods("GET")
+	// Contract alias (client_integrations.md C5.3): GET /servers/search/semantic.
+	mcpRouter.HandleFunc("/servers/search/semantic", s.SemanticSearchHandler).Methods("GET")
+	mcpRouter.HandleFunc("/registry/status", s.RegistryStatusHandler).Methods("GET")
 	mcpRouter.HandleFunc("/servers/{id}", s.GetServerHandler).Methods("GET")
 	mcpRouter.HandleFunc("/servers/sync", s.SyncServersHandler).Methods("POST")
 }
@@ -140,4 +143,28 @@ func (s *MCPRegistryService) SyncServersHandler(w http.ResponseWriter, r *http.R
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)
+}
+
+// RegistryStatusHandler reports counts, last refresh and semantic index state
+// for the Command Center's capability views (C5.3: GET /registry/status).
+func (s *MCPRegistryService) RegistryStatusHandler(w http.ResponseWriter, r *http.Request) {
+	indexState := "absent"
+	indexEntries := 0
+	if s.embeddingIndex != nil {
+		indexEntries = s.embeddingIndex.Len()
+		indexState = "building"
+		if s.embeddingIndex.Ready() {
+			indexState = "ready"
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"server_count": len(s.GetServers(MCPServerFilter{})),
+		"last_refresh": s.GetLastSync(),
+		"index": map[string]interface{}{
+			"state":   indexState,
+			"entries": indexEntries,
+		},
+	})
 }

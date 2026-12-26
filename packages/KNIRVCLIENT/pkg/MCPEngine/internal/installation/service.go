@@ -380,7 +380,8 @@ func (s *MCPInstallationService) InstallServerHandler(w http.ResponseWriter, r *
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{"message": "Installation started"})
+	// Install jobs are keyed by server ID, so the job ID is the server ID.
+	json.NewEncoder(w).Encode(map[string]interface{}{"message": "Installation started", "job_id": serverID})
 }
 
 func (s *MCPInstallationService) GetInstallationStatusHandler(w http.ResponseWriter, r *http.Request) {
@@ -400,5 +401,32 @@ func (s *MCPInstallationService) GetInstallationStatusHandler(w http.ResponseWri
 func (s *MCPInstallationService) RegisterHandlers(router *mux.Router) {
 	mcpRouter := router.PathPrefix("/api/v1/mcp").Subrouter()
 	mcpRouter.HandleFunc("/servers/{id}/install", s.InstallServerHandler).Methods("POST")
+	mcpRouter.HandleFunc("/servers/{id}/install", s.UninstallServerHandler).Methods("DELETE")
 	mcpRouter.HandleFunc("/servers/{id}/status", s.GetInstallationStatusHandler).Methods("GET")
+	mcpRouter.HandleFunc("/jobs/{id}", s.GetJobHandler).Methods("GET")
+}
+
+// GetJobHandler reports state and output of an install job (C5.3: GET /jobs/{id}).
+// Install job IDs are the server ID, so this reads the installation record.
+func (s *MCPInstallationService) GetJobHandler(w http.ResponseWriter, r *http.Request) {
+	jobID := mux.Vars(r)["id"]
+
+	status, err := s.GetInstallationStatus(jobID)
+	if err != nil {
+		http.Error(w, `{"error":"job not found"}`, http.StatusNotFound)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"job": map[string]interface{}{
+			"id":         jobID,
+			"kind":       "install",
+			"state":      status.Status,
+			"progress":   status.Progress,
+			"message":    status.Message,
+			"error":      status.Error,
+			"log_output": status.LogOutput,
+		},
+	})
 }
