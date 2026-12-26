@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -62,21 +63,61 @@ func jsonError(w http.ResponseWriter, status int, message string) {
 	json.NewEncoder(w).Encode(map[string]string{"error": message})
 }
 
+// GetServersHandler lists servers. Besides the original filters it accepts the
+// C5.3 contract params: q (text search, same as search), offset and limit.
+// Results are sorted by ID so pages are stable. "items" and "total" follow the
+// contract; "servers", "count" and "last_sync" are kept for existing callers.
 func (s *MCPRegistryService) GetServersHandler(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
 	filter := MCPServerFilter{
-		Category: r.URL.Query().Get("category"),
-		Type:     r.URL.Query().Get("type"),
-		Status:   r.URL.Query().Get("status"),
-		Search:   r.URL.Query().Get("search"),
+		Category: query.Get("category"),
+		Type:     query.Get("type"),
+		Status:   query.Get("status"),
+		Search:   query.Get("search"),
 	}
-	if tagsParam := r.URL.Query().Get("tags"); tagsParam != "" {
+	if q := query.Get("q"); q != "" {
+		filter.Search = q
+	}
+	if tagsParam := query.Get("tags"); tagsParam != "" {
 		filter.Tags = strings.Split(tagsParam, ",")
 	}
 
-	servers := s.GetServers(filter)
+	offset, limit := 0, 0
+	if v := query.Get("offset"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			jsonError(w, http.StatusBadRequest, "offset must be an integer >= 0")
+			return
+		}
+		offset = n
+	}
+	if v := query.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 200 {
+			jsonError(w, http.StatusBadRequest, "limit must be an integer between 1 and 200")
+			return
+		}
+		limit = n
+	}
+
+	all := s.GetServers(filter)
+	sort.Slice(all, func(i, j int) bool { return all[i].ID < all[j].ID })
+	total := len(all)
+	var page []*MCPServer
+	if offset >= total {
+		page = nil
+	} else {
+		page = all[offset:]
+	}
+	if limit > 0 && limit < len(page) {
+		page = page[:limit]
+	}
+
 	response := map[string]interface{}{
-		"servers":   servers,
-		"count":     len(servers),
+		"items":     page,
+		"total":     total,
+		"servers":   page,
+		"count":     len(page),
 		"last_sync": s.GetLastSync(),
 	}
 
