@@ -501,6 +501,40 @@ export class KNIRVSERVERClient {
     return response.data.data.error_node_id;
   }
 
+  /**
+   * Register an error and return the full outcome (DVE-U25). `role` and
+   * `originatorDveId` come from the server duplicate protocol; until the
+   * endpoint returns them, role is null. Unknown role values become null.
+   * Throws when the response carries no error_node_id (no silent undefined).
+   */
+  public async registerNetworkErrorNodeOutcome(error: {
+    error_type: string;
+    description: string;
+    context?: Record<string, unknown>;
+    severity?: number;
+    source_ref?: Record<string, unknown>;
+    announcement_ref?: string;
+  }): Promise<{
+    errorNodeId: string;
+    role: 'originator' | 'witness' | null;
+    originatorDveId: string | null;
+    announcementRef: string | null;
+  }> {
+    const response = await this.client.post<{ success: boolean; data: Record<string, unknown> }>('/api/error-nodes', error);
+    const data = response.data.data ?? {};
+    const errorNodeId = data.error_node_id;
+    if (typeof errorNodeId !== 'string' || errorNodeId === '') {
+      throw new Error('registerNetworkErrorNode: response has no error_node_id');
+    }
+    const role = data.role === 'originator' || data.role === 'witness' ? data.role : null;
+    return {
+      errorNodeId,
+      role,
+      originatorDveId: typeof data.originator_dve_id === 'string' ? data.originator_dve_id : null,
+      announcementRef: typeof data.announcement_ref === 'string' ? data.announcement_ref : null
+    };
+  }
+
   /** Context node on the network KNIRVGRAPH (§3.6). */
   public async registerNetworkContextNode(context: {
     context_type: 'mcp_server' | 'api_endpoint' | 'tool';
