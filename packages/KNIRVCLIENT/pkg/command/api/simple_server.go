@@ -590,7 +590,6 @@ func (s *SimpleAPIServer) setupRoutes() {
 
 	// Capabilities routes
 	api.HandleFunc("/capabilities", s.handleListCapabilities).Methods("GET")
-	api.HandleFunc("/capabilities/mcp", s.handleListMCPCapabilities).Methods("GET")
 
 	// User management routes
 	api.HandleFunc("/users", s.handleListUsers).Methods("GET")
@@ -3787,19 +3786,6 @@ func (s *SimpleAPIServer) handleListCapabilities(w http.ResponseWriter, r *http.
 	// Add MCP-derived capabilities
 	mcpCapabilities := s.getMCPDerivedCapabilities()
 	capabilities = append(capabilities, mcpCapabilities...)
-
-	response := map[string]interface{}{
-		"capabilities": capabilities,
-		"count":        len(capabilities),
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(response)
-}
-
-// handleListMCPCapabilities returns only MCP-derived capabilities
-func (s *SimpleAPIServer) handleListMCPCapabilities(w http.ResponseWriter, r *http.Request) {
-	capabilities := s.getMCPDerivedCapabilities()
 
 	response := map[string]interface{}{
 		"capabilities": capabilities,

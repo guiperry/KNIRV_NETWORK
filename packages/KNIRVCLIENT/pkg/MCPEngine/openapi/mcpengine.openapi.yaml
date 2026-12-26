@@ -1,0 +1,531 @@
+openapi: 3.0.3
+info:
+  title: MCPEngine (via Command Center /svc/mcp)
+  version: 0.2.0
+  description: |
+    Typed contract for the Command Center MCP views (MCPServerBrowser, MCPCapabilityManager).
+    Served under /svc/mcp; the client gateway maps it to MCPEngine /api/v1/mcp/... (spec C5.2, C5.3).
+    rev7 (T-663, SUP OQ-1171 ruling): rev4 list shape landed, CapabilityStore deleted,
+    plan / capabilities / env landed, existing views routes added.
+    x-status reflects the code on live HEAD at the time of the commit:
+      exists        route present in MCPEngine with the same method and path
+      path-differs  route present, different path or name; alias or rename needed
+      shape-differs route present, query/body/response differs from this contract
+      pending       contract op not yet landed in live code
+      missing       no MCPEngine route; must be added in pkg/MCPEngine
+security:
+  - bearerAuth: []
+servers:
+  - url: /svc/mcp
+paths:
+  /servers:
+    get:
+      operationId: browseServers
+      summary: Browse, paginate, text search
+      x-mcpengine-route: GET /api/v1/mcp/servers
+      x-status: exists
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: type, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: tags, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: items and total
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServerPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/search/semantic:
+    get:
+      operationId: semanticSearchServers
+      summary: Semantic search
+      x-mcpengine-route: GET /api/v1/mcp/servers/search/semantic (alias of semantic-search, landed rev2)
+      x-status: exists
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: scored items
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /registry/status:
+    get:
+      operationId: getRegistryStatus
+      summary: Registry status (counts, last refresh, index state)
+      x-mcpengine-route: GET /api/v1/mcp/registry/status (landed rev2)
+      x-status: exists
+      responses:
+        '200':
+          description: registry status
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/sync:
+    post:
+      operationId: syncServers
+      summary: Re-sync the registry from upstream
+      x-mcpengine-route: POST /api/v1/mcp/servers/sync
+      x-status: exists
+      responses:
+        '200':
+          description: sync result
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/running:
+    get:
+      operationId: listRunningServers
+      summary: Running list
+      x-mcpengine-route: GET /api/v1/mcp/servers/running
+      x-status: exists
+      responses:
+        '200':
+          description: run states
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/analyze:
+    post:
+      operationId: analyzeRepository
+      summary: Analyze a repository URL into an installation plan (cached)
+      x-mcpengine-route: POST /api/v1/mcp/servers/analyze
+      x-status: exists
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [repo_url]
+              properties:
+                repo_url: { type: string }
+                force: { type: boolean }
+      responses:
+        '200':
+          description: plan and cached flag
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    get:
+      operationId: getServer
+      summary: Detail (metadata, install state, run state)
+      x-mcpengine-route: GET /api/v1/mcp/servers/{id}
+      x-status: exists
+      responses:
+        '200':
+          description: server detail
+          content:
+            application/json:
+              schema: { type: object }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/{id}/plan:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    post:
+      operationId: planServerInstall
+      summary: Plan an install (commands, env var names, ports) for a registry server
+      x-mcpengine-route: POST /api/v1/mcp/servers/{id}/plan
+      x-status: exists
+      x-note: Landed rev7 (T-663). Reuses the analyze pipeline and plan cache keyed by the server repository.
+      responses:
+        '200':
+          description: plan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { description: server has no repository }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/{id}/install:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    post:
+      operationId: installServer
+      summary: Install, returns job ID
+      x-mcpengine-route: POST /api/v1/mcp/servers/{id}/install
+      x-status: exists
+      responses:
+        '202':
+          description: job accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobRef' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    delete:
+      operationId: uninstallServer
+      summary: Uninstall, returns job ID
+      x-mcpengine-route: DELETE /api/v1/mcp/servers/{id}/install (landed rev3)
+      x-status: exists
+      responses:
+        '202':
+          description: job accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobRef' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    get:
+      operationId: getInstallationStatus
+      summary: Install state of a server
+      x-mcpengine-route: GET /api/v1/mcp/servers/{id}/status
+      x-status: exists
+      responses:
+        '200':
+          description: install state
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /jobs/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getJob
+      summary: Progress and state of an install or uninstall job (job id = server id)
+      x-mcpengine-route: GET /api/v1/mcp/jobs/{id} (landed rev2)
+      x-status: exists
+      responses:
+        '200':
+          description: job state and output
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/{id}/terminal:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    get:
+      operationId: serverTerminal
+      summary: WebSocket upgrade for progress and logs
+      x-mcpengine-route: WS /api/v1/mcp/servers/{id}/terminal
+      x-status: exists
+      x-client: skip
+      responses:
+        '101':
+          description: switching protocols
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/{id}/start:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    post:
+      operationId: startServer
+      summary: Start
+      x-mcpengine-route: POST /api/v1/mcp/servers/{id}/start
+      x-status: exists
+      responses:
+        '200':
+          description: run state
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/{id}/stop:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    post:
+      operationId: stopServer
+      summary: Stop
+      x-mcpengine-route: POST /api/v1/mcp/servers/{id}/stop
+      x-status: exists
+      responses:
+        '200':
+          description: run state
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/{id}/restart:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    post:
+      operationId: restartServer
+      summary: Restart
+      x-mcpengine-route: POST /api/v1/mcp/servers/{id}/restart
+      x-status: exists
+      responses:
+        '200':
+          description: run state
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/{id}/config:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    get:
+      operationId: getServerConfig
+      summary: Per-server run configuration
+      x-mcpengine-route: GET /api/v1/mcp/servers/{id}/config
+      x-status: exists
+      responses:
+        '200':
+          description: config
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    put:
+      operationId: updateServerConfig
+      summary: Update per-server run configuration
+      x-mcpengine-route: PUT /api/v1/mcp/servers/{id}/config
+      x-status: exists
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: config
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /configs:
+    get:
+      operationId: listServerConfigs
+      summary: All per-server configs
+      x-mcpengine-route: GET /api/v1/mcp/configs
+      x-status: exists
+      responses:
+        '200':
+          description: configs
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/{id}/capabilities:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    get:
+      operationId: getServerCapabilities
+      summary: Tools, resources and prompts with schemas (probed from a fresh process)
+      x-mcpengine-route: GET /api/v1/mcp/servers/{id}/capabilities
+      x-status: exists
+      x-note: Landed rev7 (T-663). Starts the server's run command, runs MCP initialize and tools/resources/prompts list, then stops it. Environment values are never returned.
+      responses:
+        '200':
+          description: tools, resources, prompts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Capabilities' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { description: probe failed or timed out }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/{id}/env:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    put:
+      operationId: setServerSecrets
+      summary: Set environment values for a server. Response carries names only, never values.
+      x-mcpengine-route: PUT /api/v1/mcp/servers/{id}/env
+      x-status: exists
+      x-note: Landed rev7 (T-663). Merges into the per-server config Environment; GET config returns masked values.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: { type: string }
+      responses:
+        '200':
+          description: names only
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnvNames' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /servers/{id}/register:
+    parameters:
+      - $ref: '#/components/parameters/ServerId'
+    post:
+      operationId: registerServerWithAgents
+      summary: Register a server with agents (agents in body), returns config diff
+      x-mcpengine-route: POST /api/v1/mcp/servers/{id}/register
+      x-status: exists
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agents]
+              properties:
+                agents: { type: array, items: { type: string } }
+                env: { type: object, additionalProperties: { type: string } }
+      responses:
+        '200':
+          description: config diff
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /agents/{agent}/servers/{id}:
+    parameters:
+      - { name: agent, in: path, required: true, schema: { type: string } }
+      - $ref: '#/components/parameters/ServerId'
+    delete:
+      operationId: unregisterServerFromAgent
+      summary: Undo registration for one agent, returns config diff
+      x-mcpengine-route: DELETE /api/v1/mcp/agents/{agent}/servers/{id} (per-agent undo, landed ec3254b44)
+      x-status: exists
+      responses:
+        '200':
+          description: config diff
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /metrics:
+    get:
+      operationId: getMetrics
+      summary: Metrics, optionally per server
+      x-mcpengine-route: GET /api/v1/mcp/metrics
+      x-status: exists
+      parameters:
+        - { name: server_id, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: metrics
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /logs:
+    get:
+      operationId: getLogs
+      summary: Logs
+      x-mcpengine-route: GET /api/v1/mcp/logs
+      x-status: exists
+      parameters:
+        - { name: server_id, in: query, schema: { type: string } }
+        - { name: level, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: logs
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /alerts:
+    get:
+      operationId: listAlerts
+      summary: Alerts
+      x-mcpengine-route: GET /api/v1/mcp/alerts
+      x-status: exists
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: alerts
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /alerts/{id}/resolve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: resolveAlert
+      summary: Resolve an alert
+      x-mcpengine-route: POST /api/v1/mcp/alerts/{id}/resolve
+      x-status: exists
+      responses:
+        '200':
+          description: resolved
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    ServerId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+  responses:
+    Unauthorized:
+      description: missing or invalid bearer token (E1)
+    NotFound:
+      description: unknown server
+  schemas:
+    JobRef:
+      type: object
+      required: [job_id]
+      properties:
+        job_id: { type: string }
+    ServerPage:
+      type: object
+      required: [items, total]
+      properties:
+        items: { type: array, items: { type: object } }
+        total: { type: integer }
+    PlanResponse:
+      type: object
+      required: [plan, cached]
+      properties:
+        plan: { type: object }
+        cached: { type: boolean }
+    EnvNames:
+      type: object
+      required: [names]
+      properties:
+        names:
+          type: array
+          items: { type: string }
+    Capabilities:
+      type: object
+      required: [server_id, tools, resources, prompts]
+      properties:
+        server_id: { type: string }
+        tools:
+          type: array
+          items:
+            type: object
+            required: [name]
+            properties:
+              name: { type: string }
+              description: { type: string }
+              inputSchema: { type: object }
+        resources:
+          type: array
+          items:
+            type: object
+            required: [uri]
+            properties:
+              uri: { type: string }
+              name: { type: string }
+              mimeType: { type: string }
+              description: { type: string }
+        prompts:
+          type: array
+          items:
+            type: object
+            required: [name]
+            properties:
+              name: { type: string }
+              description: { type: string }
+              arguments: { type: array, items: { type: object } }

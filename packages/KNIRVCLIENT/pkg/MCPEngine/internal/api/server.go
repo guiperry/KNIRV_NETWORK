@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"mcp_engine/internal/capabilities"
 	"mcp_engine/internal/config"
 	"mcp_engine/internal/configwriter"
 	"mcp_engine/internal/inference"
@@ -148,6 +149,8 @@ func (s *Server) registerRoutes() {
 	s.config.RegisterHandlers(s.Router)
 	s.configWriter.RegisterHandlers(s.Router)
 	s.analyzeHandler.RegisterHandlers(s.Router)
+	s.analyzeHandler.RegisterPlanHandler(s.Router, s.repoForServer)
+	capabilities.NewHandler(s.probeTargetForServer).RegisterHandlers(s.Router)
 	s.wsHub.RegisterHandlers(s.Router)
 }
 
@@ -250,4 +253,33 @@ func jsonResponse(w http.ResponseWriter, status int, v interface{}) {
 
 func jsonError(w http.ResponseWriter, status int, message string) {
 	jsonResponse(w, status, map[string]string{"error": message})
+}
+
+// repoForServer resolves a registry server id to its repository URL (plan route).
+func (s *Server) repoForServer(id string) (string, bool) {
+	server, err := s.registry.GetServerByID(id)
+	if err != nil {
+		return "", false
+	}
+	return server.Repository, true
+}
+
+// probeTargetForServer resolves what the capability probe starts: the command
+// the lifecycle runs, with the server's configured environment added.
+func (s *Server) probeTargetForServer(id string) (capabilities.Target, error) {
+	server, err := s.registry.GetServerByID(id)
+	if err != nil {
+		return capabilities.Target{}, capabilities.ErrServerNotFound
+	}
+	command, args := s.lifecycle.CommandFor(server)
+	if command == "" {
+		return capabilities.Target{}, capabilities.ErrNoCommand
+	}
+	target := capabilities.Target{Command: command, Args: args}
+	if cfg, err := s.config.GetServerConfig(id); err == nil {
+		for name, value := range cfg.Environment {
+			target.Env = append(target.Env, name+"="+value)
+		}
+	}
+	return target, nil
 }

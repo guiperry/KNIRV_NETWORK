@@ -1,3 +1,4 @@
+import { MCP_BASE } from './mcpClient.gen';
 // API utility functions for the Agentic Engine
 
 // API configuration - detect if running in Electron
@@ -1167,7 +1168,7 @@ export const fetchMCPServers = async (params?: {
     if (params?.limit) queryParams.append('limit', params.limit.toString());
     if (params?.offset) queryParams.append('offset', params.offset.toString());
 
-    const url = `${API_BASE_URL}/mcp/servers${queryParams.toString() ? '?' + queryParams.toString() : ''}`;
+    const url = `${MCP_BASE}/servers${queryParams.toString() ? '?' + queryParams.toString() : ''}`;
     const response = await fetch(url);
 
     if (!response.ok) {
@@ -1183,7 +1184,7 @@ export const fetchMCPServers = async (params?: {
 
 export const fetchMCPServer = async (serverId: string): Promise<MCPServer> => {
   try {
-    const response = await fetch(`${API_BASE_URL}/mcp/servers/${serverId}`);
+    const response = await fetch(`${MCP_BASE}/servers/${serverId}`);
 
     if (!response.ok) {
       throw new Error(`Failed to fetch MCP server: ${response.statusText}`);
@@ -1199,7 +1200,7 @@ export const fetchMCPServer = async (serverId: string): Promise<MCPServer> => {
 
 export const installMCPServer = async (serverId: string): Promise<{ message: string }> => {
   try {
-    const response = await fetch(`${API_BASE_URL}/mcp/servers/${serverId}/install`, {
+    const response = await fetch(`${MCP_BASE}/servers/${serverId}/install`, {
       method: 'POST',
     });
 
@@ -1216,7 +1217,7 @@ export const installMCPServer = async (serverId: string): Promise<{ message: str
 
 export const uninstallMCPServer = async (serverId: string): Promise<{ message: string }> => {
   try {
-    const response = await fetch(`${API_BASE_URL}/mcp/servers/${serverId}/uninstall`, {
+    const response = await fetch(`${MCP_BASE}/servers/${serverId}/install`, {
       method: 'DELETE',
     });
 
@@ -1233,7 +1234,7 @@ export const uninstallMCPServer = async (serverId: string): Promise<{ message: s
 
 export const getMCPServerInstallStatus = async (serverId: string): Promise<{ status: MCPServerInstallStatus }> => {
   try {
-    const response = await fetch(`${API_BASE_URL}/mcp/servers/${serverId}/status`);
+    const response = await fetch(`${MCP_BASE}/servers/${serverId}/status`);
 
     if (!response.ok) {
       throw new Error(`Failed to get MCP server status: ${response.statusText}`);
@@ -1248,7 +1249,7 @@ export const getMCPServerInstallStatus = async (serverId: string): Promise<{ sta
 
 export const startMCPServer = async (serverId: string): Promise<{ message: string }> => {
   try {
-    const response = await fetch(`${API_BASE_URL}/mcp/servers/${serverId}/start`, {
+    const response = await fetch(`${MCP_BASE}/servers/${serverId}/start`, {
       method: 'POST',
     });
 
@@ -1265,7 +1266,7 @@ export const startMCPServer = async (serverId: string): Promise<{ message: strin
 
 export const stopMCPServer = async (serverId: string): Promise<{ message: string }> => {
   try {
-    const response = await fetch(`${API_BASE_URL}/mcp/servers/${serverId}/stop`, {
+    const response = await fetch(`${MCP_BASE}/servers/${serverId}/stop`, {
       method: 'POST',
     });
 
@@ -1282,7 +1283,7 @@ export const stopMCPServer = async (serverId: string): Promise<{ message: string
 
 export const restartMCPServer = async (serverId: string): Promise<{ message: string }> => {
   try {
-    const response = await fetch(`${API_BASE_URL}/mcp/servers/${serverId}/restart`, {
+    const response = await fetch(`${MCP_BASE}/servers/${serverId}/restart`, {
       method: 'POST',
     });
 
@@ -1299,7 +1300,7 @@ export const restartMCPServer = async (serverId: string): Promise<{ message: str
 
 export const getMCPServerConfig = async (serverId: string): Promise<{ config: MCPServerConfig }> => {
   try {
-    const response = await fetch(`${API_BASE_URL}/mcp/servers/${serverId}/config`);
+    const response = await fetch(`${MCP_BASE}/servers/${serverId}/config`);
 
     if (!response.ok) {
       throw new Error(`Failed to get MCP server config: ${response.statusText}`);
@@ -1314,7 +1315,7 @@ export const getMCPServerConfig = async (serverId: string): Promise<{ config: MC
 
 export const updateMCPServerConfig = async (serverId: string, config: Partial<MCPServerConfig>): Promise<{ config: MCPServerConfig }> => {
   try {
-    const response = await fetch(`${API_BASE_URL}/mcp/servers/${serverId}/config`, {
+    const response = await fetch(`${MCP_BASE}/servers/${serverId}/config`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -1335,7 +1336,7 @@ export const updateMCPServerConfig = async (serverId: string, config: Partial<MC
 
 export const syncMCPServers = async (): Promise<{ count: number; last_sync: string }> => {
   try {
-    const response = await fetch(`${API_BASE_URL}/mcp/servers/sync`, {
+    const response = await fetch(`${MCP_BASE}/servers/sync`, {
       method: 'POST',
     });
 
@@ -1352,7 +1353,7 @@ export const syncMCPServers = async (): Promise<{ count: number; last_sync: stri
 
 export const getMCPServerMetrics = async (serverId?: string): Promise<{ metrics: Record<string, MCPServerMetrics>; count: number }> => {
   try {
-    const url = `${API_BASE_URL}/mcp/metrics${serverId ? `?server_id=${serverId}` : ''}`;
+    const url = `${MCP_BASE}/metrics${serverId ? `?server_id=${serverId}` : ''}`;
     const response = await fetch(url);
 
     if (!response.ok) {
@@ -1377,7 +1378,7 @@ export const getMCPServerLogs = async (params?: {
     if (params?.level) queryParams.append('level', params.level);
     if (params?.limit) queryParams.append('limit', params.limit.toString());
 
-    const url = `${API_BASE_URL}/mcp/logs${queryParams.toString() ? '?' + queryParams.toString() : ''}`;
+    const url = `${MCP_BASE}/logs${queryParams.toString() ? '?' + queryParams.toString() : ''}`;
     const response = await fetch(url);
 
     if (!response.ok) {
@@ -1400,7 +1401,7 @@ export const getMCPServerAlerts = async (params?: {
     if (params?.server_id) queryParams.append('server_id', params.server_id);
     if (params?.status) queryParams.append('status', params.status);
 
-    const url = `${API_BASE_URL}/mcp/alerts${queryParams.toString() ? '?' + queryParams.toString() : ''}`;
+    const url = `${MCP_BASE}/alerts${queryParams.toString() ? '?' + queryParams.toString() : ''}`;
     const response = await fetch(url);
 
     if (!response.ok) {
@@ -1416,7 +1417,7 @@ export const getMCPServerAlerts = async (params?: {
 
 export const resolveMCPAlert = async (alertId: string): Promise<{ message: string }> => {
   try {
-    const response = await fetch(`${API_BASE_URL}/mcp/alerts/${alertId}/resolve`, {
+    const response = await fetch(`${MCP_BASE}/alerts/${alertId}/resolve`, {
       method: 'POST',
     });
 

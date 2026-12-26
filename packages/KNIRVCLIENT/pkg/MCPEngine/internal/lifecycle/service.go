@@ -335,6 +335,12 @@ func (s *MCPLifecycleService) GetRunningServers() []*MCPServerProcess {
 	return running
 }
 
+// CommandFor returns the command and arguments the lifecycle runs for server.
+// The capability probe starts the same command.
+func (s *MCPLifecycleService) CommandFor(server *registry.MCPServer) (string, []string) {
+	return s.prepareCommand(server)
+}
+
 func (s *MCPLifecycleService) prepareCommand(server *registry.MCPServer) (string, []string) {
 	parts := strings.Fields(server.RunCommand)
 	if len(parts) == 0 {

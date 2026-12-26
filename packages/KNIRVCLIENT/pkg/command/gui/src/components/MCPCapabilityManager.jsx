@@ -379,8 +379,8 @@ export const MCPCapabilityManager = () => {
     try {
       // Make real API call to activate/deactivate server
       const endpoint = newStatus === 'connected'
-        ? `/api/v1/mcp/servers/${server.id}/start`
-        : `/api/v1/mcp/servers/${server.id}/stop`;
+        ? `/svc/mcp/servers/${server.id}/start`
+        : `/svc/mcp/servers/${server.id}/stop`;
 
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -429,7 +429,7 @@ export const MCPCapabilityManager = () => {
 
     try {
       // Make real API call to refresh server status
-      const response = await fetch(`/api/v1/mcp/servers/${server.id}`, {
+      const response = await fetch(`/svc/mcp/servers/${server.id}`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',

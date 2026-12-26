@@ -292,7 +292,6 @@ func (sm *SecurityMiddleware) isExemptFromCSRF(path string) bool {
 
 		// Capabilities endpoints
 		"/api/v1/capabilities",
-		"/api/v1/capabilities/mcp",
 	}
 
 	// Check for exact matches first

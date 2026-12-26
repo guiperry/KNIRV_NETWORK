@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"sync"
 	"time"
 
@@ -97,7 +99,8 @@ func (s *MCPConfigService) saveConfiguration(config *MCPServerConfig) error {
 	}
 
 	filename := filepath.Join(s.configDir, fmt.Sprintf("%s.json", config.ServerID))
-	return os.WriteFile(filename, data, 0644)
+	// Environment values can hold secrets (PUT /servers/{id}/env): owner-only.
+	return os.WriteFile(filename, data, 0600)
 }
 
 func (s *MCPConfigService) GetServerConfig(serverID string) (*MCPServerConfig, error) {
@@ -286,6 +289,41 @@ func (s *MCPConfigService) createDefaultConfig(server *registry.MCPServer) *MCPS
 	return config
 }
 
+// redactedEnvValue replaces environment values in every read response. A PUT
+// that sends this marker back keeps the stored value (see mergeEnvUpdate).
+const redactedEnvValue = "********"
+
+// envNamePattern is a valid environment variable name.
+var envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+
+// redactConfig returns a copy of cfg whose environment values are masked.
+func redactConfig(cfg *MCPServerConfig) *MCPServerConfig {
+	view := *cfg
+	view.Environment = make(map[string]string, len(cfg.Environment))
+	for name := range cfg.Environment {
+		view.Environment[name] = redactedEnvValue
+	}
+	return &view
+}
+
+// mergeEnvUpdate applies an incoming environment update to the stored one.
+// Values equal to the redaction marker keep the stored value; names not stored
+// are dropped rather than written as the marker.
+func mergeEnvUpdate(current map[string]string, incoming map[string]interface{}) map[string]interface{} {
+	merged := make(map[string]interface{}, len(incoming))
+	for name, raw := range incoming {
+		str, isString := raw.(string)
+		if isString && str == redactedEnvValue {
+			if old, ok := current[name]; ok {
+				merged[name] = old
+			}
+			continue
+		}
+		merged[name] = raw
+	}
+	return merged
+}
+
 func (s *MCPConfigService) GetServerConfigHandler(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	serverID := vars["id"]
@@ -297,7 +335,51 @@ func (s *MCPConfigService) GetServerConfigHandler(w http.ResponseWriter, r *http
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{"config": config})
+	json.NewEncoder(w).Encode(map[string]interface{}{"config": redactConfig(config)})
+}
+
+// SetEnvHandler handles PUT /servers/{id}/env. The body maps variable names to
+// values; they are merged into the server's environment. The response carries
+// names only, and values are never logged or echoed.
+func (s *MCPConfigService) SetEnvHandler(w http.ResponseWriter, r *http.Request) {
+	serverID := mux.Vars(r)["id"]
+
+	var values map[string]string
+	if err := json.NewDecoder(r.Body).Decode(&values); err != nil {
+		http.Error(w, `{"error":"body must be a JSON object of string values"}`, http.StatusBadRequest)
+		return
+	}
+	for name := range values {
+		if !envNamePattern.MatchString(name) {
+			http.Error(w, `{"error":"invalid environment variable name"}`, http.StatusBadRequest)
+			return
+		}
+	}
+
+	current, err := s.GetServerConfig(serverID)
+	if err != nil {
+		http.Error(w, `{"error":"server not found"}`, http.StatusNotFound)
+		return
+	}
+	incoming := make(map[string]interface{}, len(current.Environment)+len(values))
+	for name, value := range current.Environment {
+		incoming[name] = value
+	}
+	for name, value := range values {
+		incoming[name] = value
+	}
+	if _, err := s.UpdateServerConfig(serverID, map[string]interface{}{"environment": incoming}); err != nil {
+		http.Error(w, `{"error":"failed to store environment"}`, http.StatusInternalServerError)
+		return
+	}
+
+	names := make([]string, 0, len(incoming))
+	for name := range incoming {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{"names": names})
 }
 
 func (s *MCPConfigService) UpdateServerConfigHandler(w http.ResponseWriter, r *http.Request) {
@@ -310,6 +392,15 @@ func (s *MCPConfigService) UpdateServerConfigHandler(w http.ResponseWriter, r *h
 		return
 	}
 
+	if raw, ok := updates["environment"].(map[string]interface{}); ok {
+		current, err := s.GetServerConfig(serverID)
+		if err != nil {
+			http.Error(w, `{"error":"server not found"}`, http.StatusNotFound)
+			return
+		}
+		updates["environment"] = mergeEnvUpdate(current.Environment, raw)
+	}
+
 	config, err := s.UpdateServerConfig(serverID, updates)
 	if err != nil {
 		http.Error(w, fmt.Sprintf(`{"error":"%s"}`, err.Error()), http.StatusInternalServerError)
@@ -317,11 +408,15 @@ func (s *MCPConfigService) UpdateServerConfigHandler(w http.ResponseWriter, r *h
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{"config": config})
+	json.NewEncoder(w).Encode(map[string]interface{}{"config": redactConfig(config)})
 }
 
 func (s *MCPConfigService) GetAllConfigsHandler(w http.ResponseWriter, r *http.Request) {
-	configs := s.GetAllConfigs()
+	all := s.GetAllConfigs()
+	configs := make(map[string]*MCPServerConfig, len(all))
+	for id, cfg := range all {
+		configs[id] = redactConfig(cfg)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{"configs": configs, "count": len(configs)})
 }
@@ -330,5 +425,6 @@ func (s *MCPConfigService) RegisterHandlers(router *mux.Router) {
 	mcpRouter := router.PathPrefix("/api/v1/mcp").Subrouter()
 	mcpRouter.HandleFunc("/servers/{id}/config", s.GetServerConfigHandler).Methods("GET")
 	mcpRouter.HandleFunc("/servers/{id}/config", s.UpdateServerConfigHandler).Methods("PUT")
+	mcpRouter.HandleFunc("/servers/{id}/env", s.SetEnvHandler).Methods("PUT")
 	mcpRouter.HandleFunc("/configs", s.GetAllConfigsHandler).Methods("GET")
 }

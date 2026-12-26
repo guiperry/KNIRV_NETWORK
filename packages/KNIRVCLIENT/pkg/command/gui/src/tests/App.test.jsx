@@ -58,8 +58,9 @@ jest.mock('../components/AgentManager', () => ({
   AgentManager: () => <div data-testid="agent-manager">Agent Manager Content</div>
 }));
 
-jest.mock('../components/CapabilityStore', () => ({
-  CapabilityStore: () => <div data-testid="capability-store">Capability Store Content</div>
+jest.mock('../components/MCPServerBrowser', () => ({
+  __esModule: true,
+  default: () => <div data-testid="mcp-server-browser">MCP Server Browser Content</div>
 }));
 
 jest.mock('../components/TargetManager', () => ({

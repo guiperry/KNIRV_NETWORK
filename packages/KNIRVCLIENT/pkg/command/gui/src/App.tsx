@@ -3,7 +3,7 @@ import { BrowserRouter, HashRouter, Routes, Route, Navigate } from 'react-router
 import { Sidebar } from './components/Sidebar';
 import { Dashboard } from './components/Dashboard';
 import { AgentManager } from './components/AgentManager';
-import { CapabilityStore } from './components/CapabilityStore';
+import MCPServerBrowser from './components/MCPServerBrowser';
 import { TargetManager } from './components/TargetManager';
 
 import { WorkflowOrchestrator } from './components/WorkflowOrchestrator';
@@ -379,7 +379,7 @@ function App() {
           <Route path="/" element={protectedPage(<Dashboard />)} />
           <Route path="/dashboard" element={protectedPage(<Dashboard />, "Dashboard")} />
           <Route path="/agents" element={protectedPage(<AgentManager />, "AgentManager")} />
-          <Route path="/capabilities" element={protectedPage(<CapabilityStore />)} />
+          <Route path="/capabilities" element={protectedPage(<MCPServerBrowser onServerInstalled={() => {}} onNavigateToCapabilities={() => {}} />)} />
           <Route path="/targets" element={protectedPage(<TargetManager />, "TargetManager")} />
           <Route path="/workflows" element={protectedPage(<WorkflowOrchestrator />)} />
           <Route path="/analytics" element={protectedPage(<Analytics />)} />
