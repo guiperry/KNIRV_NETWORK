@@ -1,12 +1,15 @@
 package oracle
 
 import (
+	"bytes"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/guiperry/knirv-sdk-go/signing"
 	"github.com/knirvcorp/knirvoracle/internal/oracle/promotion"
 )
 
@@ -401,5 +404,76 @@ func TestPromotionNotReadyWhileAdoptionMissing(t *testing.T) {
 	}
 	if st.Action != string(promotion.ActionPending) || !strings.Contains(st.Error, "promotion_adoption_missing") {
 		t.Fatalf("status = %+v, want promotion_pending with the promotion_adoption_missing error", st)
+	}
+}
+
+// prVetoKey is a synthetic owner veto key: a fixed scalar and the compressed
+// public key learned through one SDK canonical signature (no key material).
+func prVetoKey(t *testing.T, seed byte) ([]byte, string) {
+	t.Helper()
+	priv := bytes.Repeat([]byte{seed}, 32)
+	msg, err := signing.SignMessage(priv, signing.MessageEnvelope{
+		SchemaVersion: signing.MessageSchemaVersion, Domain: signing.OracleDomain, Purpose: promotion.PurposeVeto,
+		ChainID: prChain, Nonce: "probe", IssuedAtUnix: prDecide.Unix(), ExpiresAtUnix: prDecide.Add(time.Hour).Unix(),
+		Payload: []byte("probe"),
+	})
+	if err != nil {
+		t.Fatalf("SignMessage: %v", err)
+	}
+	return priv, hex.EncodeToString(msg.PublicKey)
+}
+
+// TestVetoBeforeSwapStopsReadiness: an owner veto received inside the window
+// aborts the pending record. At the deadline the pre-swap re-read then reports
+// it aborted and never ready_to_swap, also after a restart. The control runtime
+// with no veto is ready at the same instant, so the refusal comes from the veto.
+func TestVetoBeforeSwapStopsReadiness(t *testing.T) {
+	withAdoption(t)
+	ownerPriv, ownerPub := prVetoKey(t, 0x11)
+	_, rootPub := prVetoKey(t, 0x22)
+
+	e := newPrEnv(t, ModeStandby)
+	p := prRuntime(t, e)
+	p.SetQuorumVerifier(&prVerifier{})
+	r := prRecord(t)
+	if err := p.Submit(r); err != nil {
+		t.Fatal(err)
+	}
+	p.SetVetoKey(promotion.VetoKey{KeyEpoch: 0, Key: ownerPub}, rootPub)
+	h, err := promotion.RecordHash(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := promotion.SignVeto(ownerPriv, promotion.PromotionVeto{
+		Schema: promotion.VetoSchema, NetworkID: prNet, OracleChainID: prChain,
+		PromotionRecordHash: h, ToEpoch: r.ToEpoch, Nonce: "veto-pre-swap",
+	}, "env-veto-pre-swap", prDecide, prDecide.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("SignVeto: %v", err)
+	}
+	e.now = time.Unix(r.VetoDeadlineUnix-1, 0)
+	if err := p.SubmitVeto(msg); err != nil {
+		t.Fatalf("owner veto inside the window refused: %v", err)
+	}
+
+	e.now = time.Unix(r.VetoDeadlineUnix, 0)
+	st := p.Status()
+	if st.ReadyToSwap || st.State != "aborted" || st.AbortReason != "owner veto" {
+		t.Fatalf("pre-swap read after veto: %+v, want aborted by owner veto and not ready", st)
+	}
+	if st := prRuntime(t, e).Status(); st.ReadyToSwap || st.State != "aborted" {
+		t.Fatalf("after restart: %+v, want aborted and not ready", st)
+	}
+
+	ec := newPrEnv(t, ModeStandby)
+	pc := prRuntime(t, ec)
+	pc.SetQuorumVerifier(&prVerifier{})
+	rc := prRecord(t)
+	if err := pc.Submit(rc); err != nil {
+		t.Fatal(err)
+	}
+	ec.now = time.Unix(rc.VetoDeadlineUnix, 0)
+	if st := pc.Status(); !st.ReadyToSwap {
+		t.Fatalf("control without veto: %+v, want ready_to_swap at the deadline", st)
 	}
 }

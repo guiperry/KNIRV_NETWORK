@@ -278,6 +278,8 @@ func (r *OracleRoutes) internalRouteTable() []routeDef {
 		// T-222 E3a: operator-token promotion intake and cancel (standby only).
 		{promotionSubmitPath, classMutating, false, r.handlePromotionSubmit},
 		{promotionCancelPath, classMutating, false, r.handlePromotionCancel},
+		// T-833: the owner's signed veto (operator token + owner signature).
+		{promotionVetoPath, classMutating, false, r.handlePromotionVeto},
 	}
 }
 

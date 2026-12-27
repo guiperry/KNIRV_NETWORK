@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guiperry/knirv-sdk-go/signing"
 	"github.com/knirvcorp/knirvoracle/internal/oracle/promotion"
 )
 
@@ -19,7 +20,9 @@ import (
 //     (E1b; its SDK purpose label still needs a board question). Until a
 //     QuorumVerifier is injected, every submit is refused no_validator_set
 //     (design §10.2: fail closed until the enrolment unit lands);
-//   - the owner veto record, route and pre-swap re-read (OQ-44, OQ-46);
+//   - the owner veto route (POST /oracle/v3/failover/veto), its durable
+//     promotion_veto.json and the production wiring of the genesis veto key
+//     (OQ-44, OQ-46). The verify-and-abort step (SubmitVeto) is built;
 //   - the gateway floor and T3b (E4, OQ-40);
 //   - adoption of the verified replica snapshot by the promoted active (see
 //     ErrPromotionAdoptionMissing). Until it exists, an active Oracle refuses
@@ -108,6 +111,12 @@ type promotionRuntime struct {
 	deps   promotionDeps
 	quorum QuorumVerifier
 	rec    *promotion.Record
+
+	// vetoKey is the chained owner veto key (zero = none held) and rootKey the
+	// Oracle root public key it must never equal (design §11.2, OQ-46 = A).
+	vetoKey promotion.VetoKey
+	rootKey string
+	vetoes  *promotion.VetoLedger
 }
 
 // newPromotionRuntime reads promotion.json and applies the resume rule for the
@@ -116,7 +125,13 @@ func newPromotionRuntime(d promotionDeps) (*promotionRuntime, error) {
 	if d.now == nil {
 		d.now = time.Now
 	}
-	p := &promotionRuntime{deps: d}
+	// The veto nonce ledger is read first. An unreadable ledger refuses the
+	// start (fail closed): it must never read as "no vetoes used".
+	vetoes, err := promotion.ReadVetoLedger(d.dir)
+	if err != nil {
+		return nil, err
+	}
+	p := &promotionRuntime{deps: d, vetoes: vetoes}
 	rec, err := promotion.ReadRecord(d.dir)
 	if err != nil {
 		return nil, err
@@ -166,6 +181,58 @@ func (p *promotionRuntime) SetQuorumVerifier(v QuorumVerifier) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.quorum = v
+}
+
+// SetVetoKey injects the chained owner veto key and the root public key. A zero
+// key means no veto exists on this network (OQ-46 = A).
+func (p *promotionRuntime) SetVetoKey(vk promotion.VetoKey, rootKey string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.vetoKey = vk
+	p.rootKey = rootKey
+}
+
+// SubmitVeto verifies an owner veto against the pending record and, when it
+// holds, aborts the promotion before the swap (design §10.1: the veto is
+// re-read immediately before the swap, and it can only stop a swap, never undo
+// one). Standby only, pending only. The abort is written durably, so a restart
+// or a pre-swap status read sees the record as aborted and never ready.
+func (p *promotionRuntime) SubmitVeto(msg signing.SignedMessage) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.deps.mode != ModeStandby {
+		return ErrPromotionNotStandby
+	}
+	if p.rec == nil || p.rec.State() != promotion.StatePending {
+		return ErrPromotionNothingPending
+	}
+	now := p.deps.now()
+	if err := promotion.VerifyVeto(*p.rec, msg, p.vetoKey, p.rootKey, now, p.vetoes); err != nil {
+		return err
+	}
+	// VerifyVeto has recorded the nonce in memory. It parsed the same payload
+	// just now, so VetoNonce cannot fail here. If the abort cannot be written,
+	// the veto did not take effect: release the nonce so the owner can resend
+	// the same veto.
+	nonce, err := promotion.VetoNonce(msg)
+	if err != nil {
+		return err
+	}
+	next := *p.rec
+	next.AbortedAtUnix = now.Unix()
+	next.AbortReason = "owner veto"
+	if err := promotion.WriteRecord(p.deps.dir, next); err != nil {
+		p.vetoes.Release(nonce)
+		return err
+	}
+	p.rec = &next
+	// The abort is durable first. If the nonce ledger cannot be written, the
+	// record is still aborted and never ready, and a replay finds no pending
+	// record, so this error only reports that the replay store is not durable.
+	if err := p.vetoes.Persist(p.deps.dir); err != nil {
+		return fmt.Errorf("promotion: veto applied, nonce ledger not persisted: %w", err)
+	}
+	return nil
 }
 
 // Status reports the record and the resume decision now.
@@ -372,6 +439,22 @@ func (o *Oracle) CancelPromotion(reason string) error {
 		return ErrPromotionNothingPending
 	}
 	return o.promotion.Cancel(reason)
+}
+
+// SetPromotionVetoKey injects the owner veto key and the root public key.
+func (o *Oracle) SetPromotionVetoKey(vk promotion.VetoKey, rootKey string) {
+	if o.promotion != nil {
+		o.promotion.SetVetoKey(vk, rootKey)
+	}
+}
+
+// SubmitPromotionVeto verifies a signed owner veto and aborts the pending
+// promotion on a standby before its swap.
+func (o *Oracle) SubmitPromotionVeto(msg signing.SignedMessage) error {
+	if o.promotion == nil {
+		return ErrPromotionNothingPending
+	}
+	return o.promotion.SubmitVeto(msg)
 }
 
 // SetPromotionQuorumVerifier injects the E1b quorum verifier.
