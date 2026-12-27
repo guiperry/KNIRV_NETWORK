@@ -36,6 +36,9 @@ func (rpc *RPCServer) registerContextIdeaRoutes(router *mux.Router) {
 	handleLocatorRoute(router, rpc.logger, "/contexts/{id}", rpc.getContext, "GET", "OPTIONS")
 	handleLocatorRoute(router, rpc.logger, "/ideas", rpc.getAllIdeas, "GET", "OPTIONS")
 	handleLocatorRoute(router, rpc.logger, "/ideas", rpc.createIdea, "POST")
+	// T-349 I3: the literal /ideas/match route must be registered before /ideas/{id}.
+	handleLocatorRoute(router, rpc.logger, "/ideas/match", rpc.matchIdeas, "GET", "OPTIONS")
+	handleLocatorRoute(router, rpc.logger, "/ideas/{id}/linked", rpc.getIdeaLinked, "GET", "OPTIONS")
 	handleLocatorRoute(router, rpc.logger, "/ideas/{id}", rpc.getIdea, "GET", "OPTIONS")
 }
 
@@ -244,7 +247,7 @@ func (rpc *RPCServer) getAllIdeas(w http.ResponseWriter, r *http.Request) {
 	if !ok || !rpc.requireNRV(w) {
 		return
 	}
-	nodes := rpc.nrvSystem.ListIdeaNodesForStem(cortex, stem)
+	nodes := rpc.nrvSystem.ListIdeaNodesForReader(cortex, stem, callerCrossStem(r))
 	out := make([]*locator.IdeaWire, 0, len(nodes))
 	for _, n := range nodes {
 		out = append(out, locator.IdeaWireFromProto(n))
@@ -261,7 +264,7 @@ func (rpc *RPCServer) getIdea(w http.ResponseWriter, r *http.Request) {
 	if !ok || !rpc.requireNRV(w) {
 		return
 	}
-	node, ok := rpc.nrvSystem.GetIdeaNodeForStem(cortex, stem, mux.Vars(r)["id"])
+	node, ok := rpc.nrvSystem.GetIdeaNodeForReader(cortex, stem, mux.Vars(r)["id"], callerCrossStem(r))
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, "idea node not found")
 		return
