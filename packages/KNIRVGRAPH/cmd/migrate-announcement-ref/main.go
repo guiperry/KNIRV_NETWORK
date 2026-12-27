@@ -1,6 +1,6 @@
 // Command migrate-announcement-ref is the one-shot, idempotent cutover for
 // error-node rows: nrv:error_nodes: -> graph:error_nodes:, and nrvSource /
-// nrv_source -> announcementRef inside each row. Test-suite rows move in the
+// legacy snake_case source key -> announcementRef inside each row. Test-suite rows move in the
 // same run: nrv:error_tests: -> graph:error_tests:, with separate counts. It
 // refuses to run twice. A run that skips any row does not write the marker and
 // exits 4, so the legacy rows stay tracked; fix or remove the skipped rows and

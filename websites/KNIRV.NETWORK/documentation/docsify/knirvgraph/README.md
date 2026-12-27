@@ -34,7 +34,7 @@ A comprehensive graph-based blockchain application featuring Network Resolution 
 ## Features
 
 ### 🧠 Network Resolution Vector (NRV) System
-- **Vector Management**: Create, resolve, and maintain NetworkResolutionVectors
+- **Vector Management**: Create, resolve, and maintain ResolutionLocators
 - **ErrorNodes**: Specialized nodes for tracking and resolving network errors
 - **SkillNodes**: Capability-based nodes for AI agent skills and solutions
 - **Confidence Scoring**: Cryptographic confidence verification for resolutions

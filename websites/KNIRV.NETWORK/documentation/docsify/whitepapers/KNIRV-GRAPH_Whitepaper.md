@@ -37,7 +37,7 @@ The Graphchain is composed of two primary node types, representing problems and 
 // validated AI failure. It is the "fossil record" of a problem.
 type ErrorNode struct {
     ID             string                // Unique hash of the FailureContext
-    NRVSource      string                // Hash of the original off-chain NRV announcement
+    AnnouncementRef      string                // Hash of the original off-chain NRV announcement
     Description    string                // Human-readable description of the failure
     FailureContext []byte                // Serialized data of the exact environment, inputs, and state that caused the failure
     Domain         string                // e.g., "Robotic_Navigation", "Protein_Folding", "Language_Translation"
@@ -644,7 +644,7 @@ graph TD
     ProposalExecution -- Allocates --> FundingInitiative["Ecosystem Funding (from KNIRV-ORACLE)"]
     
     %% Affected Components (within KNIRVGRAPH's domain)
-    ProtocolParams -- Affects --> NRVSystem["NRV System (on KNIRVGRAPH)"]
+    ProtocolParams -- Affects --> LocatorSystem["NRV System (on KNIRVGRAPH)"]
     ProtocolParams -- Affects --> DVESystem["DVE System (external)"]
     ProtocolParams -- Affects --> TokenEconomy["Token Economy (on KNIRVGRAPH)"]
     ProtocolUpgrade -- Changes --> CoreProtocol["Core Protocol (on KNIRVGRAPH)"]

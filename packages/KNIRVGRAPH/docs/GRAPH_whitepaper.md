@@ -37,7 +37,7 @@ The graph is composed of two primary node types, representing problems and solut
 // validated AI failure. It is the "fossil record" of a problem.
 type ErrorNode struct {
     ID             string                // Unique hash of the FailureContext
-    NRVSource      string                // Hash of the original off-chain NRV announcement
+    AnnouncementRef      string                // Hash of the original off-chain NRV announcement
     Description    string                // Human-readable description of the failure
     FailureContext []byte                // Serialized data of the exact environment, inputs, and state that caused the failure
     Domain         string                // e.g., "Robotic_Navigation", "Protein_Folding", "Language_Translation"
@@ -683,7 +683,7 @@ graph TD
     ProposalExecution -- Allocates --> FundingInitiative[Ecosystem Funding]
     
     %% Affected Components
-    ProtocolParams -- Affects --> NRVSystem[NRV System]
+    ProtocolParams -- Affects --> LocatorSystem[NRV System]
     ProtocolParams -- Affects --> DVESystem[DVE System]
     ProtocolParams -- Affects --> TokenEconomy[Token Economy]
     ProtocolUpgrade -- Changes --> CoreProtocol[Core Protocol]

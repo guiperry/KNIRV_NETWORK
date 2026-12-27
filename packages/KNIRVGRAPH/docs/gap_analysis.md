@@ -348,7 +348,7 @@ type NoticedResolvableVector struct {
 // ErrorNode: An immutable, on-chain cryptographic proof of a specific, validated AI failure.
 type ErrorNode struct {
     ID             string    // Unique hash of the FailureContext
-    NRVSource      string    // Hash of the original off-chain NRV
+    AnnouncementRef      string    // Hash of the original off-chain NRV
     FailureContext []byte    // Serialized data of the failure
     Domain         string    // e.g., "Robotic_Navigation"
     ResolvedBy     string    // ID of the SkillNode that resolves this error
@@ -504,10 +504,10 @@ This phase transitions from foundational infrastructure to the core value-drivin
             if err != nil { return nil, err }
 
             // 2. Mint Nodes (interaction with another module or contract)
-            k.graphKeeper.MintErrorAndSkillNodes(ctx, msg.NRVSource, msg.SkillData)
+            k.graphKeeper.MintErrorAndSkillNodes(ctx, msg.AnnouncementRef, msg.SkillData)
 
             // 3. Release bond and pay rewards
-            err = k.ReleaseBondAndPayRewards(ctx, msg.Solver, msg.NRVSource.Bounty)
+            err = k.ReleaseBondAndPayRewards(ctx, msg.Solver, msg.AnnouncementRef.Bounty)
             if err != nil { return nil, err }
 
             // ...

@@ -8,10 +8,10 @@ The Network Resolution Vector (NRV) system is a core component of KNIRVGRAPH tha
 
 ### Core Components
 
-1. **NetworkResolutionVector**: Represents a vector in the NRV system with coordinates, confidence, and metadata
+1. **ResolutionLocator**: Represents a vector in the NRV system with coordinates, confidence, and metadata
 2. **ErrorNode**: Represents errors in the system that need resolution
 3. **SkillNode**: Represents skills that can resolve specific types of errors
-4. **NRVSystem**: The main system that manages vectors, errors, and skills
+4. **LocatorSystem**: The main system that manages vectors, errors, and skills
 
 ### Key Features
 

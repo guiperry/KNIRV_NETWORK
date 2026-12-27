@@ -1020,7 +1020,7 @@ func (sde *SkillDiscoveryEngine) categorizeSkill(
 type ErrorNode struct {
     // Core fields from whitepaper
     ID             string
-    NRVSource      string
+    AnnouncementRef      string
     Description    string
     FailureContext []byte
     Domain         string
