@@ -1,4 +1,4 @@
-package main
+package knirvserver
 
 import (
 	"net/http"
@@ -8,7 +8,7 @@ import (
 )
 
 func TestArenaHandlerServesIndexAndFallsBack(t *testing.T) {
-	h, err := arenaHandler()
+	h, err := ArenaHandler()
 	if err != nil {
 		t.Fatalf("arenaHandler: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestArenaHandlerServesIndexAndFallsBack(t *testing.T) {
 }
 
 func TestArenaHandlerRejectsOutsidePrefix(t *testing.T) {
-	h, err := arenaHandler()
+	h, err := ArenaHandler()
 	if err != nil {
 		t.Fatalf("arenaHandler: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestArenaHandlerRejectsOutsidePrefix(t *testing.T) {
 }
 
 func TestArenaURLOmitsCredentials(t *testing.T) {
-	u, err := arenaURL("https://gateway.example", "pair-123")
+	u, err := ArenaURL("https://gateway.example", "pair-123")
 	if err != nil {
 		t.Fatalf("arenaURL: %v", err)
 	}

@@ -12,6 +12,7 @@ import (
 
 	qrcode "github.com/skip2/go-qrcode"
 
+	"knirv-installer/internal/knirvserver"
 	"knirv-installer/internal/testlab"
 )
 
@@ -375,7 +376,7 @@ func terminalShellQuote(value string) string {
 // URL. Pairing with a CLI supervisor (?pair=) is done from the Arena itself.
 func deskOpenArena(st statusSink) {
 	go func() {
-		target, err := arenaURL(controllerGateway(), "")
+		target, err := knirvserver.ArenaURL(controllerGateway(), "")
 		if err != nil {
 			st.SetModelBridgeStatus("Could not start the Arena: " + err.Error())
 			return

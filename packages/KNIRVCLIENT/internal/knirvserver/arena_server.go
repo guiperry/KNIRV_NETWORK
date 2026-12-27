@@ -1,4 +1,4 @@
-package main
+package knirvserver
 
 // arena_server.go serves the KNIRVARENA web client from inside the desktop
 // client. The Go side lives in pkg/arena: it embeds the bundle that
@@ -13,12 +13,12 @@ import (
 	"knirv-installer/pkg/arena"
 )
 
-// arenaHandler serves the embedded Arena under /arena/.
-func arenaHandler() (http.Handler, error) {
+// ArenaHandler serves the embedded Arena under /arena/.
+func ArenaHandler() (http.Handler, error) {
 	return arena.Handler()
 }
 
-// arenaURL builds the Arena URL for the Client. See arena.URL.
-func arenaURL(gateway, pairingID string) (string, error) {
+// ArenaURL builds the Arena URL for the Client. See arena.URL.
+func ArenaURL(gateway, pairingID string) (string, error) {
 	return arena.URL(gateway, pairingID)
 }
