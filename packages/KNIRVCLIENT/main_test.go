@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	knirvhost "knirv-installer/internal/host"
 )
 
 func TestShouldStopInstallLogStream(t *testing.T) {
@@ -133,7 +135,7 @@ func TestInitiateDeviceLoginUsesGatewayOwnedQRSession(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 	})}
 
-	login, err := initiateDeviceLogin(context.Background(), "https://controller.example", client)
+	login, err := knirvhost.InitiateDeviceLogin(context.Background(), "https://controller.example", client)
 	if err != nil {
 		t.Fatalf("initiateDeviceLogin() error = %v", err)
 	}

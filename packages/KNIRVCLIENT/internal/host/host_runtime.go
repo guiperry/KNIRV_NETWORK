@@ -1,4 +1,4 @@
-package main
+package host
 
 // This file ports the useful parts of the engine's agent/agentify runtime to
 // the desktop client.  The browser bridge can only expose a worker and browser
@@ -60,7 +60,7 @@ type hostDVEIdentity struct {
 	MachineID     string
 }
 
-type hostPairing struct {
+type HostPairing struct {
 	Version       string   `json:"version"`
 	Type          string   `json:"type"`
 	PairingID     string   `json:"pairing_id"`
@@ -202,17 +202,17 @@ func (p *hostProcess) close() {
 	}
 }
 
-// hostRuntime owns the registered OS DVE, its badge stack, and one explicitly
+// HostRuntime owns the registered OS DVE, its badge stack, and one explicitly
 // paired shell. All inbound actions are signature-verified and replay-checked
 // before reaching the process. Side effects additionally go through approval.
-type hostRuntime struct {
+type HostRuntime struct {
 	mu       sync.Mutex
 	client   *http.Client
 	identity hostDVEIdentity
-	session  controllerSession
+	session  ControllerSession
 	badges   map[string]DVEBadge
 	process  *hostProcess
-	pairing  hostPairing
+	pairing  HostPairing
 	conn     *websocket.Conn
 	lastSeq  uint64
 	lease    uint64
@@ -227,12 +227,16 @@ type hostRuntime struct {
 	badgesChanged func([]DVEBadge)
 }
 
-var activeHostRuntime struct {
+// ActiveRuntimeHolder guards the single paired host runtime for the desktop UI.
+type ActiveRuntimeHolder struct {
 	sync.Mutex
-	runtime *hostRuntime
+	Runtime *HostRuntime
 }
 
-func newHostRuntime(session controllerSession) (*hostRuntime, error) {
+// ActiveRuntime is the process-wide host runtime slot.
+var ActiveRuntime ActiveRuntimeHolder
+
+func NewHostRuntime(session ControllerSession) (*HostRuntime, error) {
 	identity, err := deriveHostDVEIdentity(session)
 	if err != nil {
 		return nil, err
@@ -242,7 +246,7 @@ func newHostRuntime(session controllerSession) (*hostRuntime, error) {
 	if path, pathErr := hostStatePath(hostAllowListFile); pathErr == nil {
 		allow, _ = hostallowlist.Load(path)
 	}
-	return &hostRuntime{
+	return &HostRuntime{
 		client:        &http.Client{Timeout: 15 * time.Second},
 		identity:      identity,
 		session:       session,
@@ -255,8 +259,8 @@ func newHostRuntime(session controllerSession) (*hostRuntime, error) {
 	}, nil
 }
 
-func deriveHostDVEIdentity(session controllerSession) (hostDVEIdentity, error) {
-	base, err := trustedGatewayURL(session.Gateway)
+func deriveHostDVEIdentity(session ControllerSession) (hostDVEIdentity, error) {
+	base, err := TrustedGatewayURL(session.Gateway)
 	if err != nil {
 		return hostDVEIdentity{}, err
 	}
@@ -266,7 +270,7 @@ func deriveHostDVEIdentity(session controllerSession) (hostDVEIdentity, error) {
 		UserID        string `json:"user_id"`
 		ID            string `json:"id"`
 	}
-	if err := authenticatedControllerJSON(context.Background(), http.DefaultClient, base+"/api/auth/me", session.Token, &me); err != nil {
+	if err := AuthenticatedControllerJSON(context.Background(), http.DefaultClient, base+"/api/auth/me", session.Token, &me); err != nil {
 		return hostDVEIdentity{}, fmt.Errorf("resolve Controller identity for host DVE: %w", err)
 	}
 	owner := firstNonEmpty(me.WalletAddress, me.Address, me.UserID, me.ID)
@@ -325,8 +329,8 @@ func hostStatePath(name string) (string, error) {
 	return filepath.Join(dir, "knirv-client", "host", name), nil
 }
 
-func (h *hostRuntime) start() error {
-	if err := h.refreshBadges(context.Background()); err != nil {
+func (h *HostRuntime) Start() error {
+	if err := h.RefreshBadges(context.Background()); err != nil {
 		return err
 	}
 	if err := h.register(context.Background()); err != nil {
@@ -337,7 +341,7 @@ func (h *hostRuntime) start() error {
 	return nil
 }
 
-func (h *hostRuntime) maintainRegistration() {
+func (h *HostRuntime) maintainRegistration() {
 	badgeTicker := time.NewTicker(hostBadgeRefreshPeriod)
 	heartbeatTicker := time.NewTicker(hostHeartbeatPeriod)
 	defer badgeTicker.Stop()
@@ -347,8 +351,8 @@ func (h *hostRuntime) maintainRegistration() {
 		case <-h.stop:
 			return
 		case <-badgeTicker.C:
-			if err := h.refreshBadges(context.Background()); err == nil {
-				_ = h.syncRegistration(context.Background())
+			if err := h.RefreshBadges(context.Background()); err == nil {
+				_ = h.SyncRegistration(context.Background())
 			}
 		case <-heartbeatTicker.C:
 			_ = h.heartbeat(context.Background())
@@ -356,7 +360,7 @@ func (h *hostRuntime) maintainRegistration() {
 	}
 }
 
-func (h *hostRuntime) refreshBadges(ctx context.Context) error {
+func (h *HostRuntime) RefreshBadges(ctx context.Context) error {
 	endpoint := strings.TrimRight(h.session.Gateway, "/") + "/api/v1/dve/badges/" + url.PathEscape(h.identity.WalletAddress)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -386,7 +390,7 @@ func (h *hostRuntime) refreshBadges(ctx context.Context) error {
 	return nil
 }
 
-func (h *hostRuntime) replaceBadges(badges []DVEBadge) {
+func (h *HostRuntime) replaceBadges(badges []DVEBadge) {
 	h.mu.Lock()
 	previous := h.badges
 	h.badges = make(map[string]DVEBadge, len(badges))
@@ -404,7 +408,7 @@ func (h *hostRuntime) replaceBadges(badges []DVEBadge) {
 	h.notifyBadgesChanged()
 }
 
-func (h *hostRuntime) activeBadgeState() (caps, ids []string) {
+func (h *HostRuntime) activeBadgeState() (caps, ids []string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	set := make(map[string]struct{})
@@ -425,7 +429,7 @@ func (h *hostRuntime) activeBadgeState() (caps, ids []string) {
 	return caps, ids
 }
 
-func (h *hostRuntime) badgesSnapshot() []DVEBadge {
+func (h *HostRuntime) badgesSnapshot() []DVEBadge {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	badges := make([]DVEBadge, 0, len(h.badges))
@@ -438,7 +442,7 @@ func (h *hostRuntime) badgesSnapshot() []DVEBadge {
 
 // setBadgeActive provides the same local capability control as the bridge's
 // badge toggle. The changed capability set is promptly sent to the gateway.
-func (h *hostRuntime) setBadgeActive(tokenID string, active bool) error {
+func (h *HostRuntime) SetBadgeActive(tokenID string, active bool) error {
 	h.mu.Lock()
 	badge, ok := h.badges[tokenID]
 	if !ok {
@@ -450,20 +454,20 @@ func (h *hostRuntime) setBadgeActive(tokenID string, active bool) error {
 	h.mu.Unlock()
 	h.notifyBadgesChanged()
 	go func() {
-		if err := h.syncRegistration(context.Background()); err != nil {
+		if err := h.SyncRegistration(context.Background()); err != nil {
 			h.status("Host badge update could not be synchronized: " + err.Error())
 		}
 	}()
 	return nil
 }
 
-func (h *hostRuntime) notifyBadgesChanged() {
+func (h *HostRuntime) notifyBadgesChanged() {
 	if h.badgesChanged != nil {
 		h.badgesChanged(h.badgesSnapshot())
 	}
 }
 
-func (h *hostRuntime) register(ctx context.Context) error {
+func (h *HostRuntime) register(ctx context.Context) error {
 	caps, ids := h.activeBadgeState()
 	payload := map[string]any{
 		"wallet_address":  h.identity.WalletAddress,
@@ -479,19 +483,19 @@ func (h *hostRuntime) register(ctx context.Context) error {
 	return h.authorizedJSON(ctx, http.MethodPost, "/api/v1/dve/nodes", payload, nil, http.StatusOK, http.StatusCreated)
 }
 
-func (h *hostRuntime) syncRegistration(ctx context.Context) error {
+func (h *HostRuntime) SyncRegistration(ctx context.Context) error {
 	caps, ids := h.activeBadgeState()
 	payload := map[string]any{"node_id": h.identity.NodeID, "capabilities": caps, "badge_nft_ids": ids}
 	return h.authorizedJSON(ctx, http.MethodPut, "/api/v1/dve/nodes/"+url.PathEscape(h.identity.NodeID)+"/status", payload, nil, http.StatusOK)
 }
 
-func (h *hostRuntime) heartbeat(ctx context.Context) error {
+func (h *HostRuntime) heartbeat(ctx context.Context) error {
 	caps, ids := h.activeBadgeState()
 	payload := map[string]any{"node_id": h.identity.NodeID, "timestamp": time.Now().UnixMilli(), "capabilities": caps, "badge_nft_ids": ids}
 	return h.authorizedJSON(ctx, http.MethodPut, "/api/v1/dve/nodes/"+url.PathEscape(h.identity.NodeID)+"/heartbeat", payload, nil, http.StatusOK)
 }
 
-func (h *hostRuntime) authorizedJSON(ctx context.Context, method, path string, payload, target any, allowed ...int) error {
+func (h *HostRuntime) authorizedJSON(ctx context.Context, method, path string, payload, target any, allowed ...int) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -519,8 +523,8 @@ func (h *hostRuntime) authorizedJSON(ctx context.Context, method, path string, p
 	return fmt.Errorf("gateway returned %s: %s", resp.Status, strings.TrimSpace(string(body)))
 }
 
-func (h *hostRuntime) issuePairing(ctx context.Context) (hostPairing, error) {
-	var pairing hostPairing
+func (h *HostRuntime) issuePairing(ctx context.Context) (HostPairing, error) {
+	var pairing HostPairing
 	// The Controller already knows this target type and verifies its relay
 	// envelope. Host operations are represented as an explicitly paired
 	// supervisor session, with a stable host-shell label for addressing.
@@ -531,27 +535,27 @@ func (h *hostRuntime) issuePairing(ctx context.Context) (hostPairing, error) {
 		"capabilities": []string{"supervisor.status", "supervisor.session.input", "supervisor.session.signal"},
 	}
 	if err := h.authorizedJSON(ctx, http.MethodPost, "/api/v1/cli-supervisor/pairings", payload, &pairing, http.StatusCreated); err != nil {
-		return hostPairing{}, err
+		return HostPairing{}, err
 	}
 	if pairing.Version != "1.0" || pairing.Type != "cli_supervisor_pairing" || strings.TrimSpace(pairing.PairingID) == "" || strings.TrimSpace(pairing.SessionID) == "" || strings.TrimSpace(pairing.ExpiresAt) == "" {
-		return hostPairing{}, fmt.Errorf("gateway issued an incomplete host pairing payload")
+		return HostPairing{}, fmt.Errorf("gateway issued an incomplete host pairing payload")
 	}
 	return pairing, nil
 }
 
-func (h *hostRuntime) pair(ctx context.Context) (hostPairing, error) {
+func (h *HostRuntime) Pair(ctx context.Context) (HostPairing, error) {
 	pairing, err := h.issuePairing(ctx)
 	if err != nil {
-		return hostPairing{}, err
+		return HostPairing{}, err
 	}
 	process, err := startHostProcess()
 	if err != nil {
-		return hostPairing{}, err
+		return HostPairing{}, err
 	}
 	u, err := url.Parse(strings.TrimRight(h.session.Gateway, "/") + "/ws/cli-supervisor/" + url.PathEscape(pairing.PairingID) + "/session")
 	if err != nil {
 		process.close()
-		return hostPairing{}, err
+		return HostPairing{}, err
 	}
 	if u.Scheme == "https" {
 		u.Scheme = "wss"
@@ -561,7 +565,7 @@ func (h *hostRuntime) pair(ctx context.Context) (hostPairing, error) {
 	conn, _, err := websocket.DefaultDialer.DialContext(ctx, u.String(), http.Header{"Authorization": {"Bearer " + h.session.Token}})
 	if err != nil {
 		process.close()
-		return hostPairing{}, fmt.Errorf("connect paired host session: %w", err)
+		return HostPairing{}, fmt.Errorf("connect paired host session: %w", err)
 	}
 	h.mu.Lock()
 	if h.conn != nil {
@@ -577,7 +581,7 @@ func (h *hostRuntime) pair(ctx context.Context) (hostPairing, error) {
 	return pairing, nil
 }
 
-func (h *hostRuntime) receiveRelay(conn *websocket.Conn) {
+func (h *HostRuntime) receiveRelay(conn *websocket.Conn) {
 	defer conn.Close()
 	for {
 		_, raw, err := conn.ReadMessage()
@@ -608,7 +612,7 @@ func (h *hostRuntime) receiveRelay(conn *websocket.Conn) {
 	}
 }
 
-func (h *hostRuntime) handleRelay(wire hostRelayWire) hostRelayResponse {
+func (h *HostRuntime) handleRelay(wire hostRelayWire) hostRelayResponse {
 	response := hostRelayResponse{RequestID: wire.RequestID, Purpose: knirvsigning.PurposeRelayResponse}
 	relay, payload, err := h.verifyRelay(wire)
 	if err == nil && relay.TargetType != knirvsigning.RelayTargetCliSupervisor {
@@ -630,7 +634,7 @@ func (h *hostRuntime) handleRelay(wire hostRelayWire) hostRelayResponse {
 	return response
 }
 
-func (h *hostRuntime) verifyRelay(wire hostRelayWire) (knirvsigning.RelayEnvelope, []byte, error) {
+func (h *HostRuntime) verifyRelay(wire hostRelayWire) (knirvsigning.RelayEnvelope, []byte, error) {
 	var zero knirvsigning.RelayEnvelope
 	envelope, err := base64.StdEncoding.DecodeString(wire.SignedEnvelope)
 	if err != nil {
@@ -678,7 +682,7 @@ func (h *hostRuntime) verifyRelay(wire hostRelayWire) (knirvsigning.RelayEnvelop
 	return relay, payload, nil
 }
 
-func (h *hostRuntime) dispatchRelay(relay knirvsigning.RelayEnvelope, payload []byte) (any, error) {
+func (h *HostRuntime) dispatchRelay(relay knirvsigning.RelayEnvelope, payload []byte) (any, error) {
 	switch relay.Capability {
 	case "supervisor.status":
 		return map[string]any{"ok": true, "message": "host supervisor status", "sessions": []map[string]any{{"id": hostSessionLabel, "label": hostSessionLabel, "tool": "host-shell"}}}, nil
@@ -706,7 +710,7 @@ func (h *hostRuntime) dispatchRelay(relay knirvsigning.RelayEnvelope, payload []
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "message": "input delivered", "output": truncateHostOutput(output)}, nil
+		return map[string]any{"ok": true, "message": "input delivered", "output": TruncateHostOutput(output)}, nil
 	case "supervisor.session.signal":
 		var request struct {
 			SessionID string `json:"session_id"`
@@ -735,7 +739,7 @@ func (h *hostRuntime) dispatchRelay(relay knirvsigning.RelayEnvelope, payload []
 	}
 }
 
-func truncateHostOutput(value string) string {
+func TruncateHostOutput(value string) string {
 	const max = 16 * 1024
 	if len(value) <= max {
 		return value
@@ -812,7 +816,7 @@ func loadHostResponseKey() ([]byte, error) {
 	return key, nil
 }
 
-func (h *hostRuntime) close() {
+func (h *HostRuntime) Close() {
 	h.stopped.Do(func() {
 		close(h.stop)
 		h.mu.Lock()

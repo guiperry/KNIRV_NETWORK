@@ -1,4 +1,4 @@
-package main
+package host
 
 import (
 	"bytes"
@@ -10,9 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/canvas"
-	"fyne.io/fyne/v2/widget"
 	qrcode "github.com/skip2/go-qrcode"
 )
 
@@ -29,40 +26,21 @@ type deviceLoginStatusResponse struct {
 	Error  string `json:"error"`
 }
 
-// beginControllerLogin creates a backend-owned device session and displays its
-// short-lived QR in the desktop app. The Controller Scanner approves it with
-// the user's already-authenticated mobile session; only then does this client
-// receive a gateway-signed token.
-func (gs *guiState) beginControllerLogin() {
-	gs.loginMu.Lock()
-	if gs.loginActive {
-		gs.loginMu.Unlock()
-		return
-	}
-	gs.loginActive = true
-	gs.loginMu.Unlock()
-
-	go func() {
-		defer func() {
-			gs.loginMu.Lock()
-			gs.loginActive = false
-			gs.loginMu.Unlock()
-		}()
-		runControllerLogin(gs)
-	}()
+// LoginView is what the Controller login flow needs from the desktop UI. The
+// desktop UI implements it in the root package; this package never imports UI code.
+type LoginView interface {
+	SetControllerLoginStatus(status string)
+	ShowControllerQR(png []byte, status string)
+	RefreshControllerEntitlement()
+	SaveControllerSession(session ControllerSession) error
 }
 
-// runControllerLogin is the login flow. It reaches the UI only through loginView,
-// so this file does not call the gui.go methods directly (T-748b cycle C).
-func runControllerLogin(view loginView) {
+// RunControllerLogin is the login flow against an already-trusted gateway base
+// URL. It reaches the UI only through view (T-748b cycle C).
+func RunControllerLogin(view LoginView, base string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	base, err := trustedGatewayURL(controllerGateway())
-	if err != nil {
-		view.SetControllerLoginStatus("Controller connection unavailable: " + err.Error())
-		return
-	}
-	initiation, err := initiateDeviceLogin(ctx, base, http.DefaultClient)
+	initiation, err := InitiateDeviceLogin(ctx, base, http.DefaultClient)
 	if err != nil {
 		view.SetControllerLoginStatus("Could not create Controller QR: " + err.Error())
 		return
@@ -76,7 +54,8 @@ func runControllerLogin(view loginView) {
 	pollControllerLogin(view, base, initiation)
 }
 
-func initiateDeviceLogin(ctx context.Context, base string, client *http.Client) (deviceLoginInitiateResponse, error) {
+// InitiateDeviceLogin asks the gateway for a short-lived device session and QR payload.
+func InitiateDeviceLogin(ctx context.Context, base string, client *http.Client) (deviceLoginInitiateResponse, error) {
 	var result deviceLoginInitiateResponse
 	if err := controllerJSON(ctx, client, http.MethodPost, base+"/api/auth/device/initiate", nil, &result); err != nil {
 		return result, err
@@ -96,7 +75,7 @@ func initiateDeviceLogin(ctx context.Context, base string, client *http.Client) 
 	return result, nil
 }
 
-func pollControllerLogin(view loginView, base string, initiation deviceLoginInitiateResponse) {
+func pollControllerLogin(view LoginView, base string, initiation deviceLoginInitiateResponse) {
 	deadline := time.Now().Add(time.Duration(initiation.ExpiresIn) * time.Second)
 	ticker := time.NewTicker(time.Duration(initiation.Interval) * time.Second)
 	defer ticker.Stop()
@@ -112,7 +91,7 @@ func pollControllerLogin(view loginView, base string, initiation deviceLoginInit
 		}
 		switch status.Status {
 		case "approved":
-			if err := saveControllerSession(controllerSession{Gateway: base, Token: status.JWT}); err != nil {
+			if err := view.SaveControllerSession(ControllerSession{Gateway: base, Token: status.JWT}); err != nil {
 				view.SetControllerLoginStatus("Controller approved this device, but saving its session failed: " + err.Error())
 				return
 			}
@@ -165,86 +144,4 @@ func controllerJSON(ctx context.Context, client *http.Client, method, endpoint s
 		return err
 	}
 	return nil
-}
-
-func (gs *guiState) showControllerQR(png []byte, status string) {
-	fyne.Do(func() {
-		gs.controllerQR = canvas.NewImageFromReader(bytes.NewReader(png), "controller-login-qr.png")
-		gs.controllerQR.SetMinSize(fyne.NewSize(180, 180))
-		if gs.controllerQRBox != nil {
-			gs.controllerQRBox.Objects = []fyne.CanvasObject{gs.controllerQR}
-			canvas.Refresh(gs.controllerQRBox)
-		}
-		if gs.controllerStatus != nil {
-			gs.controllerStatus.SetText(status)
-		}
-	})
-}
-
-func (gs *guiState) setControllerLoginStatus(status string) {
-	fyne.Do(func() {
-		if gs.controllerStatus != nil {
-			gs.controllerStatus.SetText(status)
-		}
-	})
-}
-
-func (gs *guiState) showHostQR(png []byte, status string) {
-	fyne.Do(func() {
-		gs.hostQR = canvas.NewImageFromReader(bytes.NewReader(png), "controller-host-pairing-qr.png")
-		gs.hostQR.SetMinSize(fyne.NewSize(180, 180))
-		if gs.hostQRBox != nil {
-			gs.hostQRBox.Objects = []fyne.CanvasObject{gs.hostQR}
-			canvas.Refresh(gs.hostQRBox)
-		}
-		if gs.hostStatus != nil {
-			gs.hostStatus.SetText(status)
-		}
-	})
-}
-
-func (gs *guiState) setHostStatus(status string) {
-	fyne.Do(func() {
-		if gs.hostStatus != nil {
-			gs.hostStatus.SetText(status)
-		}
-	})
-}
-
-func (gs *guiState) showHostBadges(badges []DVEBadge) {
-	fyne.Do(func() {
-		if gs.hostBadgeBox == nil {
-			return
-		}
-		if len(badges) == 0 {
-			gs.hostBadgeBox.Objects = []fyne.CanvasObject{widget.NewLabel("No host DVE badges are available from this gateway.")}
-			canvas.Refresh(gs.hostBadgeBox)
-			return
-		}
-		objects := []fyne.CanvasObject{widget.NewLabel("Host DVE badges (enabled badges supply host capabilities):")}
-		for _, badge := range badges {
-			badge := badge
-			label := badge.NFTTokenID
-			if len(badge.Capabilities) > 0 {
-				label += " — " + strings.Join(badge.Capabilities, ", ")
-			}
-			check := widget.NewCheck(label, func(active bool) {
-				activeHostRuntime.Lock()
-				host := activeHostRuntime.runtime
-				activeHostRuntime.Unlock()
-				if host == nil {
-					gs.setHostStatus("Host control is not paired.")
-					return
-				}
-				if err := host.setBadgeActive(badge.NFTTokenID, active); err != nil {
-					gs.setHostStatus("Could not update host badge: " + err.Error())
-				}
-			})
-			check.Checked = badge.Active
-			check.Refresh()
-			objects = append(objects, check)
-		}
-		gs.hostBadgeBox.Objects = objects
-		canvas.Refresh(gs.hostBadgeBox)
-	})
 }

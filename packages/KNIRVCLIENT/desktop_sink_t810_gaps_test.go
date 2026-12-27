@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	knirvhost "knirv-installer/internal/host"
 )
 
 // T-810 (T-748c) gap tests by t2j. Scratch only. Covers the failure paths the
@@ -109,16 +111,16 @@ func t810GapIsolate(t *testing.T) string {
 
 // t810GapSwapRuntime installs rt as the active host runtime and restores the
 // previous value at cleanup.
-func t810GapSwapRuntime(t *testing.T, rt *hostRuntime) {
+func t810GapSwapRuntime(t *testing.T, rt *knirvhost.HostRuntime) {
 	t.Helper()
-	activeHostRuntime.Lock()
-	prev := activeHostRuntime.runtime
-	activeHostRuntime.runtime = rt
-	activeHostRuntime.Unlock()
+	knirvhost.ActiveRuntime.Lock()
+	prev := knirvhost.ActiveRuntime.Runtime
+	knirvhost.ActiveRuntime.Runtime = rt
+	knirvhost.ActiveRuntime.Unlock()
 	t.Cleanup(func() {
-		activeHostRuntime.Lock()
-		activeHostRuntime.runtime = prev
-		activeHostRuntime.Unlock()
+		knirvhost.ActiveRuntime.Lock()
+		knirvhost.ActiveRuntime.Runtime = prev
+		knirvhost.ActiveRuntime.Unlock()
 	})
 }
 
@@ -137,13 +139,8 @@ func t810GapWaitFor(t *testing.T, what string, cond func() bool) {
 
 // t810GapLiveRuntime builds a runtime whose gateway is a refused loopback port,
 // so every outbound call fails fast without leaving the host.
-func t810GapLiveRuntime() *hostRuntime {
-	return &hostRuntime{
-		client:  &http.Client{Timeout: 2 * time.Second},
-		session: controllerSession{Gateway: "http://127.0.0.1:1", Token: "t810-gap"},
-		stop:    make(chan struct{}),
-		status:  func(string) {},
-	}
+func t810GapLiveRuntime() *knirvhost.HostRuntime {
+	return knirvhost.NewTestHostRuntime(controllerSession{Gateway: "http://127.0.0.1:1", Token: "t810-gap"}, &http.Client{Timeout: 2 * time.Second}, func(string) {})
 }
 
 func TestDeskPairControllerWithHostBadGatewayFailsThroughSinkOnly(t *testing.T) {
@@ -180,9 +177,9 @@ func TestDeskPairControllerWithHostBadGatewayFailsThroughSinkOnly(t *testing.T) 
 	if qr != 0 || badges != 0 || approves != 0 {
 		t.Fatalf("host sink called after failed pairing: qr=%d badges=%d approve=%d", qr, badges, approves)
 	}
-	activeHostRuntime.Lock()
-	kept := activeHostRuntime.runtime
-	activeHostRuntime.Unlock()
+	knirvhost.ActiveRuntime.Lock()
+	kept := knirvhost.ActiveRuntime.Runtime
+	knirvhost.ActiveRuntime.Unlock()
 	if kept != nil {
 		t.Fatalf("failed pairing left a runtime in the active handle")
 	}
@@ -203,16 +200,16 @@ func TestDeskStopHostControlLiveRuntimeClearsHandleAndClosesAsync(t *testing.T) 
 	deskStopHostControl(st)
 
 	// The handle is cleared synchronously, before the async close runs.
-	activeHostRuntime.Lock()
-	cleared := activeHostRuntime.runtime == nil
-	activeHostRuntime.Unlock()
+	knirvhost.ActiveRuntime.Lock()
+	cleared := knirvhost.ActiveRuntime.Runtime == nil
+	knirvhost.ActiveRuntime.Unlock()
 	if !cleared {
 		t.Fatalf("active runtime still set after stop")
 	}
 
 	// The async close closes the stop channel.
 	select {
-	case <-rt.stop:
+	case <-rt.StopChanForTest():
 	case <-time.After(5 * time.Second):
 		t.Fatalf("host runtime was not closed after stop")
 	}
@@ -231,7 +228,7 @@ func TestDeskRefreshHostBadgesLiveRuntimeUnreachableGatewayReportsFailure(t *tes
 	t810GapIsolate(t)
 	rt := t810GapLiveRuntime()
 	t810GapSwapRuntime(t, rt)
-	t.Cleanup(func() { rt.close() })
+	t.Cleanup(func() { rt.Close() })
 
 	st := &t810GapSink{}
 	deskRefreshHostBadges(st)

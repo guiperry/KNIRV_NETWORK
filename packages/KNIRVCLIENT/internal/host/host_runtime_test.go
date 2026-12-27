@@ -1,4 +1,4 @@
-package main
+package host
 
 import (
 	"context"
@@ -17,7 +17,7 @@ import (
 )
 
 func TestHostBadgeStateUsesEnabledBadgesOnly(t *testing.T) {
-	host := &hostRuntime{badges: map[string]DVEBadge{
+	host := &HostRuntime{badges: map[string]DVEBadge{
 		"disabled": {NFTTokenID: "disabled", Active: false, Capabilities: []string{"hidden"}},
 		"first":    {NFTTokenID: "first", Active: true, Capabilities: []string{"shell.read", "shell.write"}},
 		"second":   {NFTTokenID: "second", Active: true, Capabilities: []string{"shell.write", "host.status"}},
@@ -32,16 +32,16 @@ func TestHostBadgeStateUsesEnabledBadgesOnly(t *testing.T) {
 }
 
 func TestRefreshHostBadgesTreatsMissingOptionalIndexAsEmpty(t *testing.T) {
-	host := &hostRuntime{
+	host := &HostRuntime{
 		client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusNotFound, Status: "404 Not Found", Body: io.NopCloser(strings.NewReader("not found")), Header: make(http.Header)}, nil
 		})},
 		identity:      hostDVEIdentity{WalletAddress: "wallet"},
-		session:       controllerSession{Gateway: "https://controller.example", Token: "token"},
+		session:       ControllerSession{Gateway: "https://controller.example", Token: "token"},
 		badges:        map[string]DVEBadge{"old": {NFTTokenID: "old", Active: true}},
 		badgesChanged: func([]DVEBadge) {},
 	}
-	if err := host.refreshBadges(context.Background()); err != nil {
+	if err := host.RefreshBadges(context.Background()); err != nil {
 		t.Fatalf("refreshBadges() error = %v", err)
 	}
 	if badges := host.badgesSnapshot(); len(badges) != 0 {
@@ -50,7 +50,7 @@ func TestRefreshHostBadgesTreatsMissingOptionalIndexAsEmpty(t *testing.T) {
 }
 
 func TestHostInputRequiresLocalApproval(t *testing.T) {
-	host := &hostRuntime{allow: testAllowAll(t), approve: func(context.Context, string, string) bool { return false }}
+	host := &HostRuntime{allow: testAllowAll(t), approve: func(context.Context, string, string) bool { return false }}
 	result, err := host.dispatchRelay(
 		knirvsigning.RelayEnvelope{Capability: "supervisor.session.input"},
 		[]byte(`{"session_id":"host-shell","text":"echo no"}`),
@@ -64,7 +64,7 @@ func TestHostInputRequiresLocalApproval(t *testing.T) {
 }
 
 func TestHostPairingPreservesTheControllerScannerPayload(t *testing.T) {
-	pairing := hostPairing{
+	pairing := HostPairing{
 		Version:       "1.0",
 		Type:          "cli_supervisor_pairing",
 		PairingID:     "pairing-1",
@@ -161,7 +161,7 @@ func TestHostAllowListFailClosed(t *testing.T) {
 	}
 	for name, policy := range map[string]*hostallowlist.Policy{"nil": nil, "deny": hostallowlist.Deny(), "partial": partial} {
 		approved := false
-		host := &hostRuntime{allow: policy, approve: func(context.Context, string, string) bool { approved = true; return true }}
+		host := &HostRuntime{allow: policy, approve: func(context.Context, string, string) bool { approved = true; return true }}
 		result, err := host.dispatchRelay(
 			knirvsigning.RelayEnvelope{Capability: "supervisor.session.input"},
 			[]byte(`{"session_id":"host-shell","text":"echo no"}`),
@@ -177,7 +177,7 @@ func TestHostAllowListFailClosed(t *testing.T) {
 
 func TestHostAllowListPermitsListedThenApproves(t *testing.T) {
 	var gotCap, gotText string
-	host := &hostRuntime{allow: testAllowAll(t), approve: func(_ context.Context, c, text string) bool { gotCap, gotText = c, text; return false }}
+	host := &HostRuntime{allow: testAllowAll(t), approve: func(_ context.Context, c, text string) bool { gotCap, gotText = c, text; return false }}
 	_, err := host.dispatchRelay(
 		knirvsigning.RelayEnvelope{Capability: "supervisor.session.input"},
 		[]byte(`{"session_id":"host-shell","text":"echo yes"}`),
@@ -196,4 +196,10 @@ func TestHostAllowListPermitsListedThenApproves(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "local approval denied") {
 		t.Fatalf("listed signal must reach approval, got %v", err)
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
 }

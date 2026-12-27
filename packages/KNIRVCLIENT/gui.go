@@ -40,6 +40,8 @@ import (
 
 	"knirv-installer/internal/services"
 	"knirv-installer/internal/testlab"
+
+	knirvhost "knirv-installer/internal/host"
 )
 
 // ---------------------------------------------------------------------------
@@ -539,7 +541,7 @@ func (gs *guiState) ApproveHostAction(ctx context.Context, capability, detail st
 		return false
 	}
 	approval := make(chan bool, 1)
-	detail = truncateHostOutput(detail)
+	detail = knirvhost.TruncateHostOutput(detail)
 	if len(detail) > 600 {
 		detail = detail[:600] + "…"
 	}

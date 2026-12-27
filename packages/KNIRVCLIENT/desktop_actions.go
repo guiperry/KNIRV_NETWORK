@@ -14,6 +14,8 @@ import (
 
 	"knirv-installer/internal/knirvserver"
 	"knirv-installer/internal/testlab"
+
+	knirvhost "knirv-installer/internal/host"
 )
 
 // Desktop actions. They take a statusSink (status text) and, for host pairing,
@@ -93,31 +95,29 @@ func deskPairControllerWithHost(st statusSink, hs hostSink) {
 	}
 	st.SetHostStatus("Registering host DVE and obtaining a one-time Controller pairing…")
 	go func() {
-		activeHostRuntime.Lock()
-		var pairing hostPairing
-		if activeHostRuntime.runtime != nil {
-			activeHostRuntime.runtime.close()
-			activeHostRuntime.runtime = nil
+		knirvhost.ActiveRuntime.Lock()
+		var pairing knirvhost.HostPairing
+		if knirvhost.ActiveRuntime.Runtime != nil {
+			knirvhost.ActiveRuntime.Runtime.Close()
+			knirvhost.ActiveRuntime.Runtime = nil
 		}
-		host, createErr := newHostRuntime(session)
+		host, createErr := knirvhost.NewHostRuntime(session)
 		if createErr == nil {
-			host.status = st.SetHostStatus
-			host.approve = hs.ApproveHostAction
-			host.badgesChanged = hs.ShowHostBadges
-			createErr = host.start()
+			host.SetCallbacks(st.SetHostStatus, hs.ApproveHostAction, hs.ShowHostBadges)
+			createErr = host.Start()
 		}
 		if createErr == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			pairing, createErr = host.pair(ctx)
+			pairing, createErr = host.Pair(ctx)
 			cancel()
 			if createErr == nil {
-				activeHostRuntime.runtime = host
+				knirvhost.ActiveRuntime.Runtime = host
 			}
 		}
-		activeHostRuntime.Unlock()
+		knirvhost.ActiveRuntime.Unlock()
 		if createErr != nil {
 			if host != nil {
-				host.close()
+				host.Close()
 			}
 			st.SetHostStatus("Host pairing failed: " + createErr.Error())
 			return
@@ -183,9 +183,9 @@ func deskOpenCPAManager(st statusSink) {
 }
 
 func deskRefreshHostBadges(st statusSink) {
-	activeHostRuntime.Lock()
-	host := activeHostRuntime.runtime
-	activeHostRuntime.Unlock()
+	knirvhost.ActiveRuntime.Lock()
+	host := knirvhost.ActiveRuntime.Runtime
+	knirvhost.ActiveRuntime.Unlock()
 	if host == nil {
 		st.SetHostStatus("Pair Controller with Host before refreshing host badges.")
 		return
@@ -194,11 +194,11 @@ func deskRefreshHostBadges(st statusSink) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		if err := host.refreshBadges(ctx); err != nil {
+		if err := host.RefreshBadges(ctx); err != nil {
 			st.SetHostStatus("Host badge refresh failed: " + err.Error())
 			return
 		}
-		if err := host.syncRegistration(ctx); err != nil {
+		if err := host.SyncRegistration(ctx); err != nil {
 			st.SetHostStatus("Host badges refreshed, but synchronization failed: " + err.Error())
 			return
 		}
@@ -207,12 +207,12 @@ func deskRefreshHostBadges(st statusSink) {
 }
 
 func deskStopHostControl(st statusSink) {
-	activeHostRuntime.Lock()
-	host := activeHostRuntime.runtime
-	activeHostRuntime.runtime = nil
-	activeHostRuntime.Unlock()
+	knirvhost.ActiveRuntime.Lock()
+	host := knirvhost.ActiveRuntime.Runtime
+	knirvhost.ActiveRuntime.Runtime = nil
+	knirvhost.ActiveRuntime.Unlock()
 	if host != nil {
-		go host.close()
+		go host.Close()
 	}
 	st.SetHostStatus("Host control stopped and the OS DVE was deregistered.")
 }

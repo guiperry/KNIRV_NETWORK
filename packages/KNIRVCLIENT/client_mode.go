@@ -4,14 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	knirvhost "knirv-installer/internal/host"
 )
 
 // userMode comes only from the authenticated Controller gateway. It is never
@@ -45,13 +45,8 @@ type controllerEntitlementResponse struct {
 
 const defaultControllerGateway = "https://testnet-gateway.knirv.com"
 
-// controllerSession is the token that the Controller gateway issued after the
-// mobile app approved this desktop's short-lived QR login. It is not a local
-// role assertion: every privileged action is still checked with the gateway.
-type controllerSession struct {
-	Gateway string `json:"gateway"`
-	Token   string `json:"token"`
-}
+// controllerSession is the Controller gateway session; the type lives in internal/host.
+type controllerSession = knirvhost.ControllerSession
 
 var entitlementState = struct {
 	sync.RWMutex
@@ -218,37 +213,11 @@ func fetchControllerEntitlement(ctx context.Context, gatewayURL, token string, c
 }
 
 func trustedGatewayURL(raw string) (string, error) {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return "", fmt.Errorf("Controller gateway URL is invalid")
-	}
-	if parsed.Scheme != "https" && !(parsed.Scheme == "http" && (parsed.Hostname() == "localhost" || parsed.Hostname() == "127.0.0.1" || parsed.Hostname() == "::1")) {
-		return "", fmt.Errorf("Controller entitlement requires HTTPS (HTTP is allowed only for loopback development)")
-	}
-	return strings.TrimRight(parsed.String(), "/"), nil
+	return knirvhost.TrustedGatewayURL(raw)
 }
 
 func authenticatedControllerJSON(ctx context.Context, client *http.Client, endpoint, token string, target any) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return err
-	}
-	request.Header.Set("Accept", "application/json")
-	request.Header.Set("Authorization", "Bearer "+token)
-
-	response, err := client.Do(request)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("Controller returned %s", response.Status)
-	}
-	decoder := json.NewDecoder(io.LimitReader(response.Body, 1<<20))
-	if err := decoder.Decode(target); err != nil {
-		return fmt.Errorf("decode Controller response: %w", err)
-	}
-	return nil
+	return knirvhost.AuthenticatedControllerJSON(ctx, client, endpoint, token, target)
 }
 
 func controllerMode(role, plan string) userMode {

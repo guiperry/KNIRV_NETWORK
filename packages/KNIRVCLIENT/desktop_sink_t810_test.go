@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	knirvhost "knirv-installer/internal/host"
 )
 
 // T-810 (T-748c) test patch by t2v. Covers the statusSink/hostSink split:
@@ -125,14 +127,14 @@ func TestDeskPairControllerWithHostNeedsSessionAndNeverShowsQR(t *testing.T) {
 }
 
 func TestDeskRefreshHostBadgesWithoutRuntimeReportsOnHostStatus(t *testing.T) {
-	activeHostRuntime.Lock()
-	prev := activeHostRuntime.runtime
-	activeHostRuntime.runtime = nil
-	activeHostRuntime.Unlock()
+	knirvhost.ActiveRuntime.Lock()
+	prev := knirvhost.ActiveRuntime.Runtime
+	knirvhost.ActiveRuntime.Runtime = nil
+	knirvhost.ActiveRuntime.Unlock()
 	t.Cleanup(func() {
-		activeHostRuntime.Lock()
-		activeHostRuntime.runtime = prev
-		activeHostRuntime.Unlock()
+		knirvhost.ActiveRuntime.Lock()
+		knirvhost.ActiveRuntime.Runtime = prev
+		knirvhost.ActiveRuntime.Unlock()
 	})
 
 	st := &fakeStatusSink{}
@@ -144,14 +146,14 @@ func TestDeskRefreshHostBadgesWithoutRuntimeReportsOnHostStatus(t *testing.T) {
 }
 
 func TestDeskStopHostControlWithoutRuntimeIsIdempotent(t *testing.T) {
-	activeHostRuntime.Lock()
-	prev := activeHostRuntime.runtime
-	activeHostRuntime.runtime = nil
-	activeHostRuntime.Unlock()
+	knirvhost.ActiveRuntime.Lock()
+	prev := knirvhost.ActiveRuntime.Runtime
+	knirvhost.ActiveRuntime.Runtime = nil
+	knirvhost.ActiveRuntime.Unlock()
 	t.Cleanup(func() {
-		activeHostRuntime.Lock()
-		activeHostRuntime.runtime = prev
-		activeHostRuntime.Unlock()
+		knirvhost.ActiveRuntime.Lock()
+		knirvhost.ActiveRuntime.Runtime = prev
+		knirvhost.ActiveRuntime.Unlock()
 	})
 
 	st := &fakeStatusSink{}
@@ -161,9 +163,9 @@ func TestDeskStopHostControlWithoutRuntimeIsIdempotent(t *testing.T) {
 	if len(st.host) != 2 || st.host[0] != want || st.host[1] != want {
 		t.Fatalf("host status = %q, want two of %q", st.host, want)
 	}
-	activeHostRuntime.Lock()
-	defer activeHostRuntime.Unlock()
-	if activeHostRuntime.runtime != nil {
+	knirvhost.ActiveRuntime.Lock()
+	defer knirvhost.ActiveRuntime.Unlock()
+	if knirvhost.ActiveRuntime.Runtime != nil {
 		t.Fatalf("runtime should stay nil after stop")
 	}
 }
