@@ -203,6 +203,9 @@ func (r *OracleRoutes) routeTable() []routeDef {
 		// Health and status.
 		{"/oracle/v3/health", classRead, true, r.handleHealth},
 		{"/oracle/v3/status", classRead, true, r.handleStatus},
+		// T-222 E3a: the read-only promotion status (record state, resume
+		// decision, veto deadline). Submit and cancel are internal-only.
+		{promotionStatusPath, classRead, true, r.handlePromotionStatus},
 
 		// DID resolution: registration writes, resolution reads.
 		{"/oracle/v3/did/register", classMutating, false, r.handleDIDRegister},
@@ -219,6 +222,7 @@ var standbyExactPaths = map[string]bool{
 	"/oracle/v3/status":           true,
 	"/oracle/v3/consensus/status": true,
 	"/oracle/v3/mmr/root":         true,
+	promotionStatusPath:           true,
 }
 
 // standbyPrefixes are read-only path prefixes a standby serves for GET/HEAD.
@@ -271,6 +275,9 @@ func (r *OracleRoutes) internalRouteTable() []routeDef {
 		{"/oracle/v3/verifiers/register", classMutating, false, r.handleRegisterVerifier},
 		// FINDINGS H3: operator resolution of a recorded authority violation.
 		{"/oracle/v3/authority/resolve", classMutating, false, r.handleResolveAuthorityViolation},
+		// T-222 E3a: operator-token promotion intake and cancel (standby only).
+		{promotionSubmitPath, classMutating, false, r.handlePromotionSubmit},
+		{promotionCancelPath, classMutating, false, r.handlePromotionCancel},
 	}
 }
 

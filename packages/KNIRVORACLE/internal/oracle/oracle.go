@@ -64,6 +64,8 @@ type Oracle struct {
 	// Replication source: head production and the ranges standbys pull.
 	replication *ReplicationSource
 	follower    *replica.Follower
+	// promotion is the T-222 E3a promotion entry point (promotion_runtime.go).
+	promotion   *promotionRuntime
 	followersMu sync.RWMutex
 	followers   []replica.Source
 
@@ -601,6 +603,13 @@ func NewOracle(config *OracleConfig, logger *zap.Logger) (*Oracle, error) {
 		// be opened. It reports the fault and never falls back to active mode.
 		oracle.ledgerDegraded = true
 		logger.Warn("standby replication mirror unavailable", zap.Error(err))
+	}
+	// T-222 E3a: apply the promotion resume rule before any head is produced.
+	// An active whose promotion.json asks it to sign the first new-epoch head
+	// (or that holds the role inside the veto window) refuses to start.
+	if err := oracle.initPromotion(); err != nil {
+		cancel()
+		return nil, fmt.Errorf("promotion: %w", err)
 	}
 	if oracle.Mode() == ModeActive && oracle.replication.signer != nil {
 		// A fresh node has no head yet; produce one so a standby has an anchor.
