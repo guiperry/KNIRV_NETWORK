@@ -34,10 +34,14 @@ func FrontDoorConfig(token string) (frontdoor.Config, error) {
 	if err != nil {
 		return frontdoor.Config{}, err
 	}
+	// MCPEngine serves its API under /api/v1/mcp. The front door strips
+	// /svc/mcp/ and joins the remainder onto the upstream base path, so
+	// /svc/mcp/servers reaches /api/v1/mcp/servers (T-663, C5.2).
 	mcp, err := loopbackURL(services.PortMCPEngine)
 	if err != nil {
 		return frontdoor.Config{}, err
 	}
+	mcp.Path = "/api/v1/mcp"
 	chain, err := loopbackURL(services.PortChainAPI)
 	if err != nil {
 		return frontdoor.Config{}, err

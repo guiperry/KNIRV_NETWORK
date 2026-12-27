@@ -65,11 +65,11 @@ type MCPRegistryService struct {
 	registryCacheTime  time.Time
 	registryCacheMutex sync.RWMutex
 
-	registryFilePath   string
-	persistedCursor    string
-	persistedComplete  bool
-	fetchInProgress    bool
-	fetchMutex         sync.Mutex
+	registryFilePath  string
+	persistedCursor   string
+	persistedComplete bool
+	fetchInProgress   bool
+	fetchMutex        sync.Mutex
 
 	embeddingIndex *EmbeddingIndex
 }
@@ -91,8 +91,8 @@ func NewMCPRegistryService() *MCPRegistryService {
 	}
 
 	s := &MCPRegistryService{
-		servers:          make(map[string]*MCPServer),
-		syncInterval:     1 * time.Hour,
+		servers:      make(map[string]*MCPServer),
+		syncInterval: 1 * time.Hour,
 		httpClient: &http.Client{
 			Timeout: 30 * time.Second,
 		},
@@ -268,11 +268,46 @@ func (s *MCPRegistryService) loadFromDisk() error {
 
 	s.persistedCursor = data.Cursor
 	s.persistedComplete = data.Complete
+	s.loadSeededServers(data.Servers)
 
 	log.Printf("[registry] loaded %d servers from disk (cursor: %q, complete: %v)",
 		len(data.Servers), data.Cursor, data.Complete)
 
 	return nil
+}
+
+// loadSeededServers copies persisted entries flagged "seed": true into the
+// servers map, which search, detail and install read. Only the GitHub README
+// sync fills that map otherwise, so a seeded server would stay invisible.
+// Unflagged cache entries are not copied, so the upstream cache does not
+// flood the map.
+func (s *MCPRegistryService) loadSeededServers(entries []map[string]interface{}) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	for _, e := range entries {
+		if seed, _ := e["seed"].(bool); !seed {
+			continue
+		}
+		raw, err := json.Marshal(e)
+		if err != nil {
+			continue
+		}
+		var sv MCPServer
+		if err := json.Unmarshal(raw, &sv); err != nil || sv.ID == "" {
+			continue
+		}
+		if sv.Status == "" {
+			sv.Status = "available"
+		}
+		now := time.Now()
+		if sv.CreatedAt.IsZero() {
+			sv.CreatedAt = now
+		}
+		if sv.UpdatedAt.IsZero() {
+			sv.UpdatedAt = now
+		}
+		s.servers[sv.ID] = &sv
+	}
 }
 
 func (s *MCPRegistryService) SyncWithGitHub(ctx context.Context) error {
