@@ -5,7 +5,9 @@ import "testing"
 func newIdeaSystem(t *testing.T) *LocatorSystem {
 	t.Helper()
 	n := NewLocatorSystem("test-peer", nil)
-	n.SetEmbeddingProvider(newTextEmbedderForTest(t))
+	if err := n.SetIdeaEmbeddingProvider(newTextEmbedderForTest(t), IdeaEmbeddingLocal, NoRemoteEmbeddingConsent{}); err != nil {
+		t.Fatal(err)
+	}
 	return n
 }
 

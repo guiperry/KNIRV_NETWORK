@@ -495,6 +495,7 @@ func (app *App) initProcessingServices() {
 		embService, err := embeddings.NewEmbeddingService(providerConfig, app.logger)
 		if err == nil {
 			app.embeddingService = embService
+			wireIdeaEmbedding(app.nrvSystem, app.config.Embedding, embService, app.logger) // T-244 I4
 		} else {
 			app.logger.Warn("Failed to initialize embedding service", zap.Error(err))
 		}

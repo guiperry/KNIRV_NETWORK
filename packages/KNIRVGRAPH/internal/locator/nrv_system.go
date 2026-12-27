@@ -52,6 +52,7 @@ type LocatorSystem struct {
 	updateChannel      chan LocatorUpdate
 	config             *LocatorConfig
 	embedding          EmbeddingProvider
+	ideaEmb            ideaEmbedding // T-244 I4: idea text provider + OQ-43 B consent gate
 	ctx                context.Context
 	cancel             context.CancelFunc
 	stopOnce           sync.Once
@@ -383,11 +384,11 @@ func (nrv *LocatorSystem) createIdeaNodeWithID(ideaID, ideaType, description str
 	}
 
 	// Embed outside the lock: providers can be slow. Nil vectors mean semantic matching is off.
-	descVec, err := nrv.embedIdeaText(description)
+	descVec, err := nrv.embedIdeaText(ideaNode.OwnerCortexId, description)
 	if err != nil {
 		return nil, err
 	}
-	pathVec, err := nrv.embedIdeaText(ideaNode.RepoPath)
+	pathVec, err := nrv.embedIdeaText(ideaNode.OwnerCortexId, ideaNode.RepoPath)
 	if err != nil {
 		return nil, err
 	}

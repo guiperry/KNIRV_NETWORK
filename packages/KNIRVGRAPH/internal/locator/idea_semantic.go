@@ -32,13 +32,15 @@ func ideaCandidateRefusal(owner string, other *IdeaNode) string {
 	return ""
 }
 
-// embedIdeaText vectorises text with the locator's embedding provider.
-// It returns nil, with no error, when no provider is set or text is empty.
-func (nrv *LocatorSystem) embedIdeaText(text string) ([]float64, error) {
-	if nrv.embedding == nil || text == "" {
+// embedIdeaText vectorises owner's idea text with the provider that may see it
+// (ideaEmbedderFor, T-244 I4 / OQ-43 B). It returns nil, with no error, when no
+// provider may embed it or text is empty.
+func (nrv *LocatorSystem) embedIdeaText(owner, text string) ([]float64, error) {
+	ep := nrv.ideaEmbedderFor(owner)
+	if ep == nil || text == "" {
 		return nil, nil
 	}
-	v, err := nrv.embedding.Embed(text)
+	v, err := ep.Embed(text)
 	if err != nil {
 		return nil, fmt.Errorf("idea embedding: %w", err)
 	}
@@ -85,7 +87,7 @@ func (nrv *LocatorSystem) semanticMatchLocked(node *IdeaNode, descVec, pathVec [
 			continue
 		}
 		seen[other.GetRepoPath()] = true
-		candVec, err := nrv.embedIdeaText(other.GetRepoPath())
+		candVec, err := nrv.embedIdeaText(node.GetOwnerCortexId(), other.GetRepoPath())
 		if err != nil {
 			return nil, nil, refused, err
 		}

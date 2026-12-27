@@ -46,7 +46,9 @@ func TestEmbedErrorDiscardsRefusedCount(t *testing.T) {
 
 	// Replace the working embedder with one that fails ONLY on B's repo path, so the new node's
 	// own description and repo-path embeds still succeed.
-	n.SetEmbeddingProvider(failingEmbedder{ok: n.GetEmbeddingProvider(), failOn: "/work/app"})
+	if err := n.SetIdeaEmbeddingProvider(failingEmbedder{ok: newTextEmbedderForTest(t), failOn: "/work/app"}, IdeaEmbeddingLocal, NoRemoteEmbeddingConsent{}); err != nil {
+		t.Fatal(err)
+	}
 
 	before := n.IdeaCandidateRefusals()
 

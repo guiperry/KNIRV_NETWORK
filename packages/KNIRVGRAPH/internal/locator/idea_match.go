@@ -109,9 +109,3 @@ func (nrv *LocatorSystem) MatchIdeasForReader(ownerCortexID, stemID string, cros
 	sort.Slice(out, func(i, j int) bool { return out[i].Idea.GetId() < out[j].Idea.GetId() })
 	return out, nil
 }
-
-// SemanticEnabled reports whether an embedding provider is set. Responses carry this flag so
-// a match is never claimed as semantic when it was not (design §3.4).
-func (nrv *LocatorSystem) SemanticEnabled() bool {
-	return nrv.embedding != nil
-}
