@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "knirv-sdk"
-version = "0.2.3"
+version = "0.2.5"
 dependencies = [
  "aes",
  "base64",
@@ -598,7 +598,7 @@ dependencies = [
 
 [[package]]
 name = "knirv-sdk-wasm-core"
-version = "0.2.3"
+version = "0.2.5"
 dependencies = [
  "hex",
  "js-sys",

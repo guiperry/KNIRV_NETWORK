@@ -261,6 +261,14 @@ export class ModelsClient {
 // ---- platform status (GET /api/models/status) -------------------------------------------
 /** The backend's authenticated route for the platform-wide model view. */
 export const STATUS_PATH = "/api/models/status";
+/** The verify trace of one routing event, or null when it is not a Verify decision. Decoded by the Rust core (models.route_verify). */
+export function routeVerifyOf(event) {
+    return callLocal("models.route_verify", { event }).verify;
+}
+/** The verify trace of the last routing event that carries one (last wins), or null. Core op models.last_route_verify. */
+export function lastRouteVerify(routing) {
+    return callLocal("models.last_route_verify", { routing }).verify;
+}
 /** The fixed list of role lines for a status document (core/src/models.rs). */
 export function roles(s) {
     return callLocal("models.platform_roles", { status: s }).roles;
@@ -274,12 +282,4 @@ export const GATE_NAMES = ["refused", "discouraged", "uncommitted", "seen", "att
 /** The first way a response breaks the contract, or null. The invariants live in the SDK core (models.verify_check); twin of Go VerifyResponse.Check. */
 export function checkVerify(r) {
     return callLocal("models.verify_check", { response: r }).error;
-}
-/** The RouteVerify of one routing event, or null when absent. Malformed throws (core decode). T-821: binding only, decode in the Rust core. */
-export function routeVerifyOf(event) {
-    return callLocal("models.route_verify", { event }).verify ?? null;
-}
-/** The last RouteVerify across routing events (last wins), or null. T-821: binding only. */
-export function lastRouteVerify(routing) {
-    return callLocal("models.last_route_verify", { routing }).verify ?? null;
 }

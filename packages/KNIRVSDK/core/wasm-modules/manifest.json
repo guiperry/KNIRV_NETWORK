@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "source_digest": "7ee3cd470e6bc3a09b21f0dd04c1b6fd298d55c77e0815c3b295ba56f90077e4",
+  "source_digest": "57e0a82abf79833b08f28d74a811d6ec5f682f808bfefe77ff1c9011a5be05af",
   "modules": [
     {
       "id": "controller-relay",
@@ -8,7 +8,7 @@
       "module_kind": "relay",
       "abi_version": 1,
       "byte_length": 45263,
-      "sha256": "0c4ffe0d6ac3e7688b5b90bab2ddf0080d203b4e0763a0ed9ef9a9ced31b82fd",
+      "sha256": "69dd9659598241886e1b5e2d255c22c98d2b1a660354843b276cb5eeb2e4b4d1",
       "capabilities": [
         "relay.envelope"
       ]
@@ -19,7 +19,7 @@
       "module_kind": "crypto",
       "abi_version": 1,
       "byte_length": 434013,
-      "sha256": "582377b53bbedde1a18df353c90630cbee4720c207713bba4f259d9434246185",
+      "sha256": "bac609a934339785707bea2ac5d55ec0dafc77ad3eba5f458f57b074dcbe3aaa",
       "capabilities": [
         "crypto.vault"
       ]
@@ -29,8 +29,8 @@
       "artifact_version": "1.0.0",
       "module_kind": "verifier",
       "abi_version": 1,
-      "byte_length": 268327,
-      "sha256": "a8d31476e1cd7f75e6aea70e0a5ee9977ad124f93998c6c1a1f18eec74706bdf",
+      "byte_length": 268350,
+      "sha256": "14ff085b741d5ce9d6b79d3e9250ee510f76d4e1b7a09d20e45684be86a3a6ed",
       "capabilities": [
         "proof.verify"
       ]

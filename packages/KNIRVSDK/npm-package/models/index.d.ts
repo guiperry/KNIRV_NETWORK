@@ -466,9 +466,29 @@ export interface RoutingEvent {
     fallbacks?: string[];
     reason?: string;
     notes?: string[];
+    /** Set only for a Verify decision (T-821: decoded by the Rust core). */
+    verify?: RouteVerify;
     latency_ms: number;
     error?: string;
 }
+/** The verify trace of one Verify decision: counts, names and the gate, never claim or evidence text. */
+export interface RouteVerify {
+    mode: string;
+    delivery?: string;
+    hit_rate: number;
+    flash_used: boolean;
+    gate: string;
+    gate_level: number;
+    claims: number;
+    degraded?: boolean;
+    pending?: boolean;
+    index_version?: string;
+    judge?: string;
+}
+/** The verify trace of one routing event, or null when it is not a Verify decision. Decoded by the Rust core (models.route_verify). */
+export declare function routeVerifyOf(event: RoutingEvent): RouteVerify | null;
+/** The verify trace of the last routing event that carries one (last wins), or null. Core op models.last_route_verify. */
+export declare function lastRouteVerify(routing: RoutingEvent[]): RouteVerify | null;
 export interface RouteStats {
     calls: number;
     failures: number;
