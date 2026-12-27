@@ -24,10 +24,12 @@ const (
 	IdeaEmbeddingRemote IdeaEmbeddingLocality = "remote"
 )
 
-// RemoteEmbeddingConsent answers whether the owner of a Cortex consented to its
-// idea text being embedded by a remote provider (OQ-43 B, per Cortex).
+// RemoteEmbeddingConsent answers whether the owner of a Cortex consented to the
+// idea text it captured on a Stem being embedded by the remote provider (OQ-43 B,
+// per Cortex; T-355: an owner-signed record per (Stem, Cortex), embedconsent.Gate).
+// It is asked on every embedding call, so a revoke applies to the next call.
 type RemoteEmbeddingConsent interface {
-	RemoteEmbeddingAllowed(cortexID string) bool
+	RemoteEmbeddingAllowed(stemID, cortexID string) bool
 }
 
 // NoRemoteEmbeddingConsent refuses every Cortex. It is the consent source until an
@@ -35,7 +37,7 @@ type RemoteEmbeddingConsent interface {
 type NoRemoteEmbeddingConsent struct{}
 
 // RemoteEmbeddingAllowed always refuses.
-func (NoRemoteEmbeddingConsent) RemoteEmbeddingAllowed(string) bool { return false }
+func (NoRemoteEmbeddingConsent) RemoteEmbeddingAllowed(string, string) bool { return false }
 
 // ErrIdeaEmbeddingConfig: a provider without a known locality, or a remote
 // provider without a consent source.
@@ -69,11 +71,12 @@ func (nrv *LocatorSystem) SetIdeaEmbeddingProvider(ep EmbeddingProvider, localit
 	return nil
 }
 
-// ideaEmbedderFor returns the provider that may embed owner's idea text, or nil.
+// ideaEmbedderFor returns the provider that may embed the idea text owner
+// captured on stem, or nil.
 // With no SetIdeaEmbeddingProvider it returns nil: semantic is off. There is no
 // fallback to SetEmbeddingProvider, a general embedder that is never consent-checked
 // for idea text (T-350 n1, SUP option a).
-func (nrv *LocatorSystem) ideaEmbedderFor(owner string) EmbeddingProvider {
+func (nrv *LocatorSystem) ideaEmbedderFor(stem, owner string) EmbeddingProvider {
 	nrv.ideaEmb.mu.RLock()
 	ep, locality, consent := nrv.ideaEmb.provider, nrv.ideaEmb.locality, nrv.ideaEmb.consent
 	nrv.ideaEmb.mu.RUnlock()
@@ -83,14 +86,15 @@ func (nrv *LocatorSystem) ideaEmbedderFor(owner string) EmbeddingProvider {
 	if locality == IdeaEmbeddingLocal {
 		return ep
 	}
-	if locality == IdeaEmbeddingRemote && owner != "" && consent != nil && consent.RemoteEmbeddingAllowed(owner) {
+	if locality == IdeaEmbeddingRemote && stem != "" && owner != "" && consent != nil && consent.RemoteEmbeddingAllowed(stem, owner) {
 		return ep
 	}
 	return nil
 }
 
 // IdeaSemanticEnabledFor reports whether idea semantic matching is on for the
-// Cortex: true only when its idea text may be embedded (§3.4: never claimed).
-func (nrv *LocatorSystem) IdeaSemanticEnabledFor(cortexID string) bool {
-	return nrv.ideaEmbedderFor(cortexID) != nil
+// Cortex on the Stem: true only when its idea text may be embedded (§3.4: never
+// claimed).
+func (nrv *LocatorSystem) IdeaSemanticEnabledFor(stemID, cortexID string) bool {
+	return nrv.ideaEmbedderFor(stemID, cortexID) != nil
 }

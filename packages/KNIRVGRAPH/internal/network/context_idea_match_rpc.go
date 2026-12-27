@@ -106,7 +106,7 @@ func (rpc *RPCServer) matchIdeas(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"matches":  out,
-		"semantic": rpc.nrvSystem.IdeaSemanticEnabledFor(cortex),
+		"semantic": rpc.nrvSystem.IdeaSemanticEnabledFor(stem, cortex),
 	})
 }
 
@@ -130,6 +130,6 @@ func (rpc *RPCServer) getIdeaLinked(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"id":           node.GetId(),
 		"linked_ideas": ideaWires(linked),
-		"semantic":     rpc.nrvSystem.IdeaSemanticEnabledFor(cortex),
+		"semantic":     rpc.nrvSystem.IdeaSemanticEnabledFor(stem, cortex),
 	})
 }

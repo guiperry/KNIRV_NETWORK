@@ -53,13 +53,13 @@ func wired(t *testing.T, cfg EmbeddingConfig) *locator.LocatorSystem {
 // OQ-43 B at start: local is on; remote is off for every Cortex until a consent
 // source exists; a fake-vector provider is never claimed as semantic.
 func TestWireIdeaEmbeddingByLocality(t *testing.T) {
-	if !wired(t, EmbeddingConfig{Provider: types.EmbeddingProviderTextEmbedder}).IdeaSemanticEnabledFor("cortex-a") {
+	if !wired(t, EmbeddingConfig{Provider: types.EmbeddingProviderTextEmbedder}).IdeaSemanticEnabledFor("stem-a", "cortex-a") {
 		t.Fatal("local text_embedder: idea semantic off")
 	}
-	if wired(t, EmbeddingConfig{Provider: types.EmbeddingProviderOllama, Endpoint: "https://embed.example.com"}).IdeaSemanticEnabledFor("cortex-a") {
+	if wired(t, EmbeddingConfig{Provider: types.EmbeddingProviderOllama, Endpoint: "https://embed.example.com"}).IdeaSemanticEnabledFor("stem-a", "cortex-a") {
 		t.Fatal("remote provider: idea semantic on without owner consent")
 	}
-	if wired(t, EmbeddingConfig{Provider: types.EmbeddingProviderDeterministic}).IdeaSemanticEnabledFor("cortex-a") {
+	if wired(t, EmbeddingConfig{Provider: types.EmbeddingProviderDeterministic}).IdeaSemanticEnabledFor("stem-a", "cortex-a") {
 		t.Fatal("deterministic provider: idea semantic claimed")
 	}
 }

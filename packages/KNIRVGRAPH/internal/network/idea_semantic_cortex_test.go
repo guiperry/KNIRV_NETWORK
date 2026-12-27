@@ -13,7 +13,9 @@ import (
 // allowCortex is an OQ-43 B consent source that grants exactly one Cortex.
 type allowCortex string
 
-func (a allowCortex) RemoteEmbeddingAllowed(cortexID string) bool { return cortexID == string(a) }
+func (a allowCortex) RemoteEmbeddingAllowed(stemID, cortexID string) bool {
+	return stemID != "" && cortexID == string(a)
+}
 
 // fixedEmbedding returns one unit vector for any text.
 type fixedEmbedding struct{}

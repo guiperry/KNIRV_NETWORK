@@ -82,11 +82,11 @@ func TestSemanticMatchPublicEarlyReturnCountsNoRefusals(t *testing.T) {
 	mustIdeaVis(t, n, "c", "/work/app", "shared parser module own", IdeaVisibilityPrivate)
 
 	node := &IdeaNode{OwnerCortexId: "c", RepoPath: "/work/app/sub", Visibility: IdeaVisibilityPublic}
-	descVec, err := n.embedIdeaText("c", "shared parser module public")
+	descVec, err := n.embedIdeaText(testStem, "c", "shared parser module public")
 	if err != nil {
 		t.Fatalf("embed description: %v", err)
 	}
-	pathVec, err := n.embedIdeaText("c", node.RepoPath)
+	pathVec, err := n.embedIdeaText(testStem, "c", node.RepoPath)
 	if err != nil {
 		t.Fatalf("embed path: %v", err)
 	}

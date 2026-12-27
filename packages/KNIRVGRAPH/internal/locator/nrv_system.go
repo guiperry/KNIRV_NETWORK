@@ -384,11 +384,11 @@ func (nrv *LocatorSystem) createIdeaNodeWithID(ideaID, ideaType, description str
 	}
 
 	// Embed outside the lock: providers can be slow. Nil vectors mean semantic matching is off.
-	descVec, err := nrv.embedIdeaText(ideaNode.OwnerCortexId, description)
+	descVec, err := nrv.embedIdeaText(ideaNode.CapturedByStemId, ideaNode.OwnerCortexId, description)
 	if err != nil {
 		return nil, err
 	}
-	pathVec, err := nrv.embedIdeaText(ideaNode.OwnerCortexId, ideaNode.RepoPath)
+	pathVec, err := nrv.embedIdeaText(ideaNode.CapturedByStemId, ideaNode.OwnerCortexId, ideaNode.RepoPath)
 	if err != nil {
 		return nil, err
 	}
