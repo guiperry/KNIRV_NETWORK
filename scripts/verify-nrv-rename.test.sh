@@ -64,7 +64,7 @@ ENTRY_COUNT=$(grep -cvE '^\s*(#|$)' "$ALLOW_REAL")
 root="$(fresh_case real)"; build_tree "$root" "$ALLOW_REAL"
 run_gate "$root" "$ALLOW_REAL"
 check "real allowlist, tree built from it -> clean" 0
-check_out "real allowlist: summary counts" "allowlisted 17 (a: 6, b: 4, d: 7); unallowlisted 0; allowlist mismatches 0"
+check_out "real allowlist: summary counts" "allowlisted 10 (a: 6, b: 4, d: 0); unallowlisted 0; allowlist mismatches 0"
 check_out "real allowlist: entry count matches file" "entries: $ENTRY_COUNT)"
 
 # ---- 2. mutants on the real-shaped tree ---------------------------------------
@@ -77,23 +77,23 @@ check "M1 widened pattern -> FAIL" 1
 check_out "M1 reports count mismatch" "ALLOWLIST COUNT MISMATCH"
 
 # M2 removed entry: allowlisted line stays in tree, no entry covers it -> FAIL, listed
-allow="$work/m2.allow"; grep -vF 'ctx.Value(legacyNRVTraceIDKey)' "$ALLOW_REAL" > "$allow"
+allow="$work/m2.allow"; grep -vF 'oldKeys := []string{"nrvSource", "nrv_source"}' "$ALLOW_REAL" > "$allow"
 root="$(fresh_case m2)"; build_tree "$root" "$ALLOW_REAL"
 run_gate "$root" "$allow"
 check "M2 allowlist entry removed -> FAIL" 1
-check_out "M2 lists the now-unallowlisted line" "ctx.Value(legacyNRVTraceIDKey)"
+check_out "M2 lists the now-unallowlisted line" "oldKeys := []string{\"nrvSource\", \"nrv_source\"}"
 
 # M3 stale: allowlisted line deleted from the tree, entry still present -> FAIL
 root="$(fresh_case m3)"; build_tree "$root" "$ALLOW_REAL"
-f="$root/KNIRV_CORP/packages/server/full_source/backend_server/internal/services/plugins/fintech/verification_trail_tracer.go"
-grep -vF 'const legacyNRVTraceIDKey = "nrv_trace_id"' "$f" > "$f.new" && mv -- "$f.new" "$f"
+f="$root/KNIRV_NETWORK/packages/KNIRVGRAPH/internal/locator/error_node_compat.go"
+grep -vF 'oldKeys := []string{"nrvSource", "nrv_source"}' "$f" > "$f.new" && mv -- "$f.new" "$f"
 run_gate "$root" "$ALLOW_REAL"
 check "M3 allowlisted line removed from tree (stale entry) -> FAIL" 1
 check_out "M3 reports expected 1, found 0" "expected 1, found 0"
 
 # M4 new old-name use in a non-allowlisted file -> FAIL, listed
 root="$(fresh_case m4)"; build_tree "$root" "$ALLOW_REAL"
-d="$root/KNIRV_CORP/packages/server/full_source/backend_server/internal/services/plugins/fintech"
+d="$root/KNIRV_CORP/packages/server/full_source/backend_server/internal/services/plugins/fintech"; mkdir -p "$d"
 printf 'var x = NRVTrace{}\n' >> "$d/evidence_builder.go"
 run_gate "$root" "$ALLOW_REAL"
 check "M4 new NRVTrace use in non-allowlisted file -> FAIL" 1
@@ -101,14 +101,14 @@ check_out "M4 lists evidence_builder.go" "KNIRV_CORP/packages/server/full_source
 
 # M5 allowlisted line duplicated in the same file -> FAIL (count 2 vs expected 1)
 root="$(fresh_case m5)"; build_tree "$root" "$ALLOW_REAL"
-f="$root/KNIRV_CORP/packages/server/full_source/backend_server/internal/services/plugins/fintech/evidence_pack.go"
-printf 'DeprecatedNRVTrace *TrailTraceEvidence\n' >> "$f"
+f="$root/KNIRV_NETWORK/packages/KNIRVGRAPH/internal/locator/announcement_ref_migration.go"
+printf 'range []string{"nrvSource", "nrv_source"}\n' >> "$f"
 run_gate "$root" "$ALLOW_REAL"
 check "M5 allowlisted line duplicated -> FAIL" 1
 check_out "M5 reports expected 1, found 2" "expected 1, found 2"
 
 # M6 path widened to a glob -> config error (exit 2), not a silent pass
-allow="$work/m6.allow"; sed 's#KNIRV_CORP/packages/server/full_source/backend_server/internal/services/plugins/fintech/evidence_pack.go#KNIRV_CORP/packages/server/full_source/backend_server/internal/services/plugins/fintech/*.go#' "$ALLOW_REAL" > "$allow"
+allow="$work/m6.allow"; sed 's#KNIRV_NETWORK/packages/KNIRVGRAPH/internal/locator/error_node_compat.go#KNIRV_NETWORK/packages/KNIRVGRAPH/internal/locator/*.go#' "$ALLOW_REAL" > "$allow"
 root="$(fresh_case m6)"; build_tree "$root" "$ALLOW_REAL"
 run_gate "$root" "$allow"
 check "M6 glob in allowlisted path -> config error" 2

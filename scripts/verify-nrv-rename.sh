@@ -78,6 +78,7 @@ done < "$ALLOW"
         | while IFS= read -r -d '' f; do
           case "$f" in
             .ua/*|*/.ua/*|node_modules/*|*/node_modules/*|dist/*|*/dist/*|target/*|*/target/*|.next/*|*/.next/*) continue ;;
+            scripts/verify-nrv-rename*) continue ;;  # the gate's own files define the pattern; not scanned
           esac
           [ -f "$r/$f" ] || continue
           grep -IHn -E "$PAT" -- "$r/$f" 2>>"$work/grep.err" || true
@@ -86,7 +87,7 @@ done < "$ALLOW"
       grep -rIHn \
         --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=.ua \
         --exclude-dir=dist --exclude-dir=target --exclude-dir=.next \
-        -E "$PAT" "$r" 2>>"$work/grep.err" || true
+        --exclude='verify-nrv-rename*' -E "$PAT" "$r" 2>>"$work/grep.err" || true
     fi
   done
 ) > "$work/hits"
