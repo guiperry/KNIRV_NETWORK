@@ -187,7 +187,7 @@ func (n *NRN) SpendHold(connectionID, holdID string, hold knirvsigning.BondHold,
 // the rental route SpendClassStemRental. A re-open of an existing hold under
 // another class is refused with ErrSpendHoldMismatch (T-235 v2.1-R6).
 func (n *NRN) SpendHoldForClass(connectionID, holdID, class string, hold knirvsigning.BondHold, signed knirvsigning.SignedMessage, now time.Time) error {
-	if class != ledger.SpendClassConnection && class != ledger.SpendClassStemRental {
+	if class != ledger.SpendClassConnection && class != ledger.SpendClassStemRental && class != ledger.SpendClassPaidSkill {
 		return fmt.Errorf("spend hold: %w (class %q)", ErrSpendClassInvalid, class)
 	}
 	if connectionID == "" {

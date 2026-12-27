@@ -63,7 +63,7 @@ var disputeReasonPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 // dispute window for every hold class. It refuses a window that is not a
 // positive whole number of seconds. Call it once at startup, before any capture.
 func (n *NRN) SetDisputeWindow(window time.Duration) error {
-	for _, class := range []string{ledger.SpendClassConnection, ledger.SpendClassStemRental} {
+	for _, class := range []string{ledger.SpendClassConnection, ledger.SpendClassStemRental, ledger.SpendClassPaidSkill} {
 		if err := n.SetDisputeWindowForClass(class, window); err != nil {
 			return err
 		}
@@ -76,7 +76,7 @@ func (n *NRN) SetDisputeWindow(window time.Duration) error {
 // stem_rental). The values are configuration: nothing here has a default. It
 // refuses a non-positive or sub-second window and an unknown class.
 func (n *NRN) SetDisputeWindowForClass(class string, window time.Duration) error {
-	if class != ledger.SpendClassConnection && class != ledger.SpendClassStemRental {
+	if class != ledger.SpendClassConnection && class != ledger.SpendClassStemRental && class != ledger.SpendClassPaidSkill {
 		return fmt.Errorf("%w (class %q)", ErrSpendClassInvalid, class)
 	}
 	if window <= 0 || window%time.Second != 0 {

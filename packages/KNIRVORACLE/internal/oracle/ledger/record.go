@@ -211,6 +211,8 @@ const (
 const (
 	SpendClassConnection = "connection"
 	SpendClassStemRental = "stem_rental"
+	// SpendClassPaidSkill is the class for paid skill purchases (OQ-1223 A).
+	SpendClassPaidSkill = "paid_skill"
 )
 
 // SpendHold opens a per-Connection NRN spend hold: the operator escrows the
