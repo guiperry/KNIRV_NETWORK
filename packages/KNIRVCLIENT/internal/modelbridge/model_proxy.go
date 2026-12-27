@@ -1,4 +1,4 @@
-package main
+package modelbridge
 
 // model_proxy.go supervises the model bridge. The bridge (embedded
 // CLIProxyAPI, CPA Manager Plus and the gateway tunnel) lives in KNIRVCLI now,
@@ -24,8 +24,8 @@ import (
 	"knirv-installer/internal/services"
 )
 
-// proxyStatus mirrors `knirv proxy status --json`. The field names are the CLI's contract.
-type proxyStatus struct {
+// ProxyStatus mirrors `knirv proxy status --json`. The field names are the CLI's contract.
+type ProxyStatus struct {
 	Running  bool   `json:"running"`
 	Phase    string `json:"phase,omitempty"`
 	PID      int    `json:"pid,omitempty"`
@@ -41,7 +41,7 @@ var modelProxy struct {
 
 // proxyCommand runs `knirv proxy <args>` and returns its combined output.
 func proxyCommand(ctx context.Context, args ...string) ([]byte, error) {
-	cli, ok := installedCLI()
+	cli, ok := InstalledCLI()
 	if !ok {
 		return nil, fmt.Errorf("the KNIRV CLI is not installed")
 	}
@@ -49,45 +49,45 @@ func proxyCommand(ctx context.Context, args ...string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
-// modelProxyStatus asks the CLI whether the bridge is running.
-func modelProxyStatus(ctx context.Context) (proxyStatus, error) {
+// ModelProxyStatus asks the CLI whether the bridge is running.
+func ModelProxyStatus(ctx context.Context) (ProxyStatus, error) {
 	out, err := proxyCommand(ctx, "status", "--json")
 	if err != nil {
-		return proxyStatus{}, fmt.Errorf("%s", compactCommandError(out, err))
+		return ProxyStatus{}, fmt.Errorf("%s", CompactCommandError(out, err))
 	}
 	// The CLI's logging can share the stream, so decode the JSON object only.
 	text := string(out)
 	start := strings.Index(text, "{")
 	if start < 0 {
-		return proxyStatus{}, fmt.Errorf("unexpected status output: %q", text)
+		return ProxyStatus{}, fmt.Errorf("unexpected status output: %q", text)
 	}
-	var st proxyStatus
+	var st ProxyStatus
 	if err := json.NewDecoder(strings.NewReader(text[start:])).Decode(&st); err != nil {
-		return proxyStatus{}, fmt.Errorf("decode proxy status: %w", err)
+		return ProxyStatus{}, fmt.Errorf("decode proxy status: %w", err)
 	}
 	return st, nil
 }
 
-// ensureModelBridgeRunning starts `knirv proxy start` as a detached child, if it
+// EnsureModelBridgeRunning starts `knirv proxy start` as a detached child, if it
 // is not already running, and waits until the CLI reports it running. Its output
 // lines are forwarded to status.
-func ensureModelBridgeRunning(ctx context.Context, status func(string)) (proxyStatus, error) {
+func EnsureModelBridgeRunning(ctx context.Context, status func(string)) (ProxyStatus, error) {
 	if status == nil {
 		status = func(string) {}
 	}
-	if st, err := modelProxyStatus(ctx); err == nil && st.Running {
+	if st, err := ModelProxyStatus(ctx); err == nil && st.Running {
 		return st, nil
 	}
 
-	cli, ok := installedCLI()
+	cli, ok := InstalledCLI()
 	if !ok {
-		return proxyStatus{}, fmt.Errorf("install the KNIRV CLI before starting the model bridge")
+		return ProxyStatus{}, fmt.Errorf("install the KNIRV CLI before starting the model bridge")
 	}
 
 	modelProxy.Lock()
 	defer modelProxy.Unlock()
 	if modelProxy.cmd != nil {
-		return proxyStatus{}, fmt.Errorf("the model bridge is already starting")
+		return ProxyStatus{}, fmt.Errorf("the model bridge is already starting")
 	}
 
 	// Not tied to ctx: the bridge outlives this call and is stopped explicitly.
@@ -95,11 +95,11 @@ func ensureModelBridgeRunning(ctx context.Context, status func(string)) (proxySt
 	services.DetachProc(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return proxyStatus{}, err
+		return ProxyStatus{}, err
 	}
 	cmd.Stderr = cmd.Stdout
 	if err := cmd.Start(); err != nil {
-		return proxyStatus{}, fmt.Errorf("start model bridge: %w", err)
+		return ProxyStatus{}, fmt.Errorf("start model bridge: %w", err)
 	}
 	modelProxy.cmd = cmd
 
@@ -127,23 +127,23 @@ func ensureModelBridgeRunning(ctx context.Context, status func(string)) (proxySt
 
 	deadline := time.Now().Add(2 * time.Minute)
 	for time.Now().Before(deadline) {
-		if st, err := modelProxyStatus(ctx); err == nil && st.Running && st.Healthy {
+		if st, err := ModelProxyStatus(ctx); err == nil && st.Running && st.Healthy {
 			return st, nil
 		}
 		select {
 		case <-ctx.Done():
-			return proxyStatus{}, ctx.Err()
+			return ProxyStatus{}, ctx.Err()
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-	return proxyStatus{}, fmt.Errorf("model bridge did not become ready within 2 minutes")
+	return ProxyStatus{}, fmt.Errorf("model bridge did not become ready within 2 minutes")
 }
 
-// stopModelBridgeRuntime asks `knirv proxy stop` to stop the bridge, including
+// StopModelBridgeRuntime asks `knirv proxy stop` to stop the bridge, including
 // CPA Manager Plus when the CLI spawned it. It reports whether a running bridge
 // was stopped. Used by the manual Disable button and by app quit, so it blocks
 // until the CLI has exited.
-func stopModelBridgeRuntime() bool {
+func StopModelBridgeRuntime() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	out, err := proxyCommand(ctx, "stop")
@@ -151,4 +151,22 @@ func stopModelBridgeRuntime() bool {
 		return false
 	}
 	return strings.Contains(string(out), "model bridge stopped")
+}
+
+// InstalledCLI reports the KNIRV CLI on PATH. Shared by the desktop client's
+// CLI state and the model bridge supervisor.
+func InstalledCLI() (string, bool) {
+	path, err := exec.LookPath("knirv")
+	return path, err == nil
+}
+
+// CompactCommandError returns the last non-empty output line, or the error text
+// when the command printed nothing.
+func CompactCommandError(output []byte, err error) string {
+	line := strings.TrimSpace(string(output))
+	if line == "" {
+		return err.Error()
+	}
+	lines := strings.Split(line, "\n")
+	return lines[len(lines)-1]
 }

@@ -16,6 +16,7 @@ import (
 	"knirv-installer/internal/testlab"
 
 	knirvhost "knirv-installer/internal/host"
+	"knirv-installer/internal/modelbridge"
 )
 
 // Desktop actions. They take a statusSink (status text) and, for host pairing,
@@ -23,15 +24,6 @@ import (
 // guiState methods that the widgets and menus bind are one-line wrappers in gui.go.
 
 const cliPackageName = "@knirv/cli"
-
-func compactCommandError(output []byte, err error) string {
-	line := strings.TrimSpace(string(output))
-	if line == "" {
-		return err.Error()
-	}
-	lines := strings.Split(line, "\n")
-	return lines[len(lines)-1]
-}
 
 // deskInstallCLI uses the official npm package. Its postinstall is the canonical
 // platform-aware downloader, so the desktop client does not duplicate release
@@ -42,7 +34,7 @@ func deskInstallCLI(st statusSink) {
 		cmd := exec.Command("npm", "install", "-g", cliPackageName)
 		output, err := cmd.CombinedOutput()
 		if err != nil {
-			st.SetDesktopStatus(fmt.Sprintf("CLI installation failed: %s", compactCommandError(output, err)))
+			st.SetDesktopStatus(fmt.Sprintf("CLI installation failed: %s", modelbridge.CompactCommandError(output, err)))
 			return
 		}
 		st.SetDesktopStatus(cliStateText())
@@ -50,7 +42,7 @@ func deskInstallCLI(st statusSink) {
 }
 
 func deskOpenCLI(st statusSink) {
-	cli, ok := installedCLI()
+	cli, ok := modelbridge.InstalledCLI()
 	if !ok {
 		st.SetDesktopStatus("Install the KNIRV CLI before opening it.")
 		return
@@ -64,7 +56,7 @@ func deskOpenCLI(st statusSink) {
 // workflow. The CLI renders the one-time QR; KNIRV Controller already verifies
 // and claims that payload before it can send supervisor commands.
 func deskStartCLISupervisorPairing(st statusSink) {
-	cli, ok := installedCLI()
+	cli, ok := modelbridge.InstalledCLI()
 	if !ok {
 		st.SetDesktopStatus("Install the KNIRV CLI before pairing a controller.")
 		return
@@ -147,7 +139,7 @@ func deskEnableModelBridge(st statusSink) {
 		// Generous timeout: the CLI may download and install CPA Manager Plus on first run.
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		if _, err := ensureModelBridgeRunning(ctx, st.SetModelBridgeStatus); err != nil {
+		if _, err := modelbridge.EnsureModelBridgeRunning(ctx, st.SetModelBridgeStatus); err != nil {
 			st.SetModelBridgeStatus("Model bridge failed to start: " + err.Error())
 		}
 	}()
@@ -156,7 +148,7 @@ func deskEnableModelBridge(st statusSink) {
 func deskDisableModelBridge(st statusSink) {
 	st.SetModelBridgeStatus("Stopping model bridge…")
 	go func() {
-		if stopModelBridgeRuntime() {
+		if modelbridge.StopModelBridgeRuntime() {
 			st.SetModelBridgeStatus("Model bridge stopped.")
 		} else {
 			st.SetModelBridgeStatus("Model bridge is not running.")
@@ -171,7 +163,7 @@ func deskOpenCPAManager(st statusSink) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		status, err := modelProxyStatus(ctx)
+		status, err := modelbridge.ModelProxyStatus(ctx)
 		if err != nil || !status.Running || status.CPAMPURL == "" {
 			st.SetModelBridgeStatus("CPA Manager Plus is not running yet.")
 			return

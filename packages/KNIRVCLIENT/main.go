@@ -50,6 +50,7 @@ import (
 	"strings"
 	"time"
 
+	"knirv-installer/internal/modelbridge"
 	"knirv-installer/internal/services"
 )
 
@@ -1948,15 +1949,17 @@ Examples:
 // symbols.
 type mainInstallerRuntime struct{}
 
-func (mainInstallerRuntime) ContainerRunning() bool              { return containerRunning() }
-func (mainInstallerRuntime) DockerSilent(args ...string) error   { return dockerSilent(args...) }
-func (mainInstallerRuntime) Ok(format string, a ...any)          { ok(format, a...) }
-func (mainInstallerRuntime) Warn(format string, a ...any)        { warn(format, a...) }
-func (mainInstallerRuntime) FlagPort() string                    { return flagPort }
-func (mainInstallerRuntime) FlagQuiet() bool                     { return flagQuiet }
-func (mainInstallerRuntime) ContainerName() string               { return containerName }
-func (mainInstallerRuntime) Version() string                     { return Version }
-func (mainInstallerRuntime) HealthPath() string                  { return healthPath }
-func (mainInstallerRuntime) StopModelBridgeRuntime() bool        { return stopModelBridgeRuntime() }
+func (mainInstallerRuntime) ContainerRunning() bool            { return containerRunning() }
+func (mainInstallerRuntime) DockerSilent(args ...string) error { return dockerSilent(args...) }
+func (mainInstallerRuntime) Ok(format string, a ...any)        { ok(format, a...) }
+func (mainInstallerRuntime) Warn(format string, a ...any)      { warn(format, a...) }
+func (mainInstallerRuntime) FlagPort() string                  { return flagPort }
+func (mainInstallerRuntime) FlagQuiet() bool                   { return flagQuiet }
+func (mainInstallerRuntime) ContainerName() string             { return containerName }
+func (mainInstallerRuntime) Version() string                   { return Version }
+func (mainInstallerRuntime) HealthPath() string                { return healthPath }
+func (mainInstallerRuntime) StopModelBridgeRuntime() bool {
+	return modelbridge.StopModelBridgeRuntime()
+}
 func (mainInstallerRuntime) CLIStateText() string                { return cliStateText() }
 func (mainInstallerRuntime) ServerFrontendURL(m userMode) string { return serverFrontendURL(m) }
