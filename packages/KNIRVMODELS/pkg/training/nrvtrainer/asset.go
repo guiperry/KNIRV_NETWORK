@@ -18,10 +18,11 @@
 // KNIRVBASE (github.com/knirvcorp/knirvbase/pkg/nrv), the shared .nrv format.
 // KNIRVBASE/rust/src/payload.rs stays the schema source of truth.
 //
-// Signatures are reported, never enforced. Each frame gets a SignatureStatus
-// (verified / unsigned / invalid / verify-error) from KNIRVBASE's frame verifier
-// when a trusted public key is supplied through a SignatureCheck. Without a key,
-// signed frames report verify-error. No status drops a frame from training.
+// Each frame gets a SignatureStatus (verified / unsigned / invalid / verify-error)
+// from KNIRVBASE's frame verifier when a trusted public key is supplied through a
+// SignatureCheck. Without a key, signed frames report verify-error. With a key, an
+// invalid frame refuses the asset in Dispatcher.Train; unsigned and verify-error
+// frames are report-only.
 // Asset.Signed and KeyID still report whether a PQCManifest is present. Enforcement
 // waits for the owner's public-key distribution (see the F_nrv_signature report).
 package nrvtrainer

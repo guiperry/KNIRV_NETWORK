@@ -33,9 +33,11 @@ type Options struct {
 	MaxFrames int
 	Hands     HandsOptions
 	ULoRA     ULoRAOptions
-	// Signature is the optional trusted-key check for frame signatures. Nil means
-	// no trusted key, so signed frames report verify-error. It only reports:
-	// signature status never drops a frame from training.
+	// Signature is the optional trusted-key check for frame signatures. With a key,
+	// any frame that verifies as invalid refuses the whole asset
+	// (ErrSignatureInvalid). Nil means no trusted key: nothing can verify as
+	// invalid, and signed frames report verify-error. Unsigned and verify-error
+	// frames never refuse an asset; they only report.
 	Signature *SignatureCheck
 }
 
@@ -159,6 +161,12 @@ func (d *Dispatcher) Train(ctx context.Context, path string, opts Options) (*Res
 	asset, err := LoadAssetWithCheck(path, opts.Signature)
 	if err != nil {
 		return nil, err
+	}
+	// Fail closed on a bad signature: a frame that does not verify under the
+	// trusted key means the content is not what was signed. Nothing trains.
+	if bad := invalidSignatureFrames(asset); len(bad) > 0 {
+		return nil, fmt.Errorf("%w: asset %s has %d frame(s) whose signature does not verify under the trusted key (frames: %s); refusing to train",
+			ErrSignatureInvalid, path, len(bad), strings.Join(bad, ", "))
 	}
 
 	maxFrames := opts.MaxFrames

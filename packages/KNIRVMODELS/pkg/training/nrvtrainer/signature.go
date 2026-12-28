@@ -10,10 +10,27 @@ import (
 
 // SignatureStatus is the per-frame report of a .nrv frame signature check.
 //
-// The trainer only reports these values today. No status drops a frame from
-// training: a frame that is unsigned or invalid still trains, and the dispatcher
-// lists it in the summary. Enforcement waits for the owner's key distribution.
+// Enforcement is narrow: when a trusted key is supplied and a frame's signature is
+// SignatureInvalid, the dispatcher refuses the whole asset (ErrSignatureInvalid).
+// Unsigned and verify-error frames are report-only and still train. Enforcing
+// unsigned or no-key assets waits for the owner's key distribution.
 type SignatureStatus string
+
+// ErrSignatureInvalid is returned by Dispatcher.Train when any frame of an asset
+// verifies as SignatureInvalid under the supplied trusted key. Callers match it
+// with errors.Is.
+var ErrSignatureInvalid = errors.New("nrv frame signature invalid")
+
+// invalidSignatureFrames lists the IDs of frames whose status is SignatureInvalid.
+func invalidSignatureFrames(a *Asset) []string {
+	var ids []string
+	for _, f := range a.Frames {
+		if f.Signature == SignatureInvalid {
+			ids = append(ids, f.ID)
+		}
+	}
+	return ids
+}
 
 const (
 	// SignatureVerified: the frame carries a signature and it verifies under the

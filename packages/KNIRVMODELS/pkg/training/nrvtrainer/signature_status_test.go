@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cloudflare/circl/sign"
@@ -144,39 +146,66 @@ func TestSignatureUnsignedTrainsAndIsCounted(t *testing.T) {
 	}
 }
 
-func TestSignatureTamperedIsInvalidFlaggedAndStillTrains(t *testing.T) {
+// runRefused routes a file through the dispatcher and requires it to be refused
+// with ErrSignatureInvalid before any trainer runs.
+func runRefused(t *testing.T, path string, check *SignatureCheck) error {
+	t.Helper()
+	trained := false
+	dispatcher := New(&FuncTrainer{Name: TargetHASHER, Fn: func(_ context.Context, _ *Asset, _ Options) (TargetResult, error) {
+		trained = true
+		return TargetResult{}, nil
+	}})
+	_, err := dispatcher.Train(context.Background(), path, Options{Targets: []Target{TargetHASHER}, Signature: check})
+	if err == nil {
+		t.Fatal("Train succeeded; want refusal for invalid signature")
+	}
+	if !errors.Is(err, ErrSignatureInvalid) {
+		t.Fatalf("err = %v, want ErrSignatureInvalid", err)
+	}
+	if trained {
+		t.Fatal("trainer ran on a refused asset")
+	}
+	return err
+}
+
+func TestSignatureTamperedIsInvalidAndRefused(t *testing.T) {
 	pk, sk := newMLDSAKey(t)
 	pkBytes, _ := pk.MarshalBinary()
 	path := filepath.Join(t.TempDir(), "tampered.nrv")
 	writeCanonicalSigned(t, path, canonicalSpec{signKey: sk, tamper: true})
 
-	result, trained := runReportOnly(t, path, MLDSA65Check(pkBytes))
-	if trained != 1 {
-		t.Fatalf("trained frames = %d, want 1 (report-only)", trained)
+	check := MLDSA65Check(pkBytes)
+	asset, err := LoadAssetWithCheck(path, check)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if result.Asset.SignatureCounts[SignatureInvalid] != 1 || result.Asset.SignatureCounts[SignatureVerified] != 0 {
-		t.Fatalf("counts = %v", result.Asset.SignatureCounts)
+	if asset.SignatureCounts[SignatureInvalid] != 1 || asset.SignatureCounts[SignatureVerified] != 0 {
+		t.Fatalf("counts = %v", asset.SignatureCounts)
 	}
-	if len(result.Asset.SignatureFlagged) != 1 || result.Asset.SignatureFlagged[0].Status != SignatureInvalid ||
-		result.Asset.SignatureFlagged[0].Frame != "f1" || result.Asset.SignatureFlagged[0].Detail == "" {
-		t.Fatalf("flagged = %#v", result.Asset.SignatureFlagged)
+	if asset.Frames[0].ID != "f1" || asset.Frames[0].SignatureDetail == "" {
+		t.Fatalf("frame = %#v", asset.Frames[0])
+	}
+	err = runRefused(t, path, check)
+	if !strings.Contains(err.Error(), "f1") {
+		t.Fatalf("error does not name the frame: %v", err)
 	}
 }
 
-func TestSignatureWrongKeyIsInvalidNotVerifyError(t *testing.T) {
+func TestSignatureWrongKeyIsInvalidAndRefused(t *testing.T) {
 	_, sk := newMLDSAKey(t)
 	otherPK, _ := newMLDSAKey(t)
 	otherBytes, _ := otherPK.MarshalBinary()
 	path := filepath.Join(t.TempDir(), "wrongkey.nrv")
 	writeCanonicalSigned(t, path, canonicalSpec{signKey: sk})
 
-	result, trained := runReportOnly(t, path, MLDSA65Check(otherBytes))
-	if trained != 1 {
-		t.Fatalf("trained frames = %d, want 1", trained)
+	asset, err := LoadAssetWithCheck(path, MLDSA65Check(otherBytes))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if result.Asset.SignatureCounts[SignatureInvalid] != 1 || result.Asset.SignatureCounts[SignatureVerifyError] != 0 {
-		t.Fatalf("counts = %v", result.Asset.SignatureCounts)
+	if asset.SignatureCounts[SignatureInvalid] != 1 || asset.SignatureCounts[SignatureVerifyError] != 0 {
+		t.Fatalf("counts = %v", asset.SignatureCounts)
 	}
+	runRefused(t, path, MLDSA65Check(otherBytes))
 }
 
 func TestSignatureNoTrustedKeyIsVerifyErrorNotInvalid(t *testing.T) {
