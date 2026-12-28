@@ -25,6 +25,61 @@ export const RELAY_CAPABILITY_CHAT_INVOKE = 'chat.invoke';
 export const RELAY_CAPABILITY_ARENA_STATUS = 'arena.status';
 export const RELAY_CAPABILITY_ARENA_AGENT_DEPLOY = 'arena.agent.deploy';
 export const RELAY_CAPABILITY_ARENA_AGENT_RECALL = 'arena.agent.recall';
+/** Op name of the DVE contribute relay (T-812 / OQ-875 A). Full name: arena.dve.<dveId>.contribute. */
+export const RELAY_OP_CONTRIBUTE = 'contribute';
+
+/** Capability a DVE-bound pairing sends for its contribute op. */
+export function dveContributeCapability(dveId: string): string {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(dveId)) throw new ArenaRelayError('dve_id is not a valid DVE identifier');
+  return `arena.dve.${dveId}.${RELAY_OP_CONTRIBUTE}`;
+}
+
+/** The error-node test a DVE-paired arena contributes. The hub sets dve_id; do not send one. */
+export interface DveContributeTest {
+  id: string;
+  name?: string;
+  description?: string;
+  input: string;
+  expected: string;
+  assertion?: string;
+  caseSensitive?: boolean;
+}
+
+/** Builds the relay request for one DVE contribution (payload: {dve_id, error_node_id, test}). */
+export function buildDveContributeRequest(args: {
+  userSubject: string;
+  deviceId: string;
+  pairingId: string;
+  dveId: string;
+  leaseEpoch: number;
+  errorNodeId: string;
+  test: DveContributeTest;
+}): ArenaRelayRequest {
+  if (!args.errorNodeId) throw new ArenaRelayError('An error node id is required to contribute a test');
+  const body = {
+    // The DVE the signed payload names; the hub compares it with the pairing (D7).
+    dve_id: args.dveId,
+    error_node_id: args.errorNodeId,
+    test: {
+      id: args.test.id,
+      name: args.test.name,
+      description: args.test.description,
+      input: args.test.input,
+      expected: args.test.expected,
+      assertion: args.test.assertion,
+      case_sensitive: args.test.caseSensitive,
+    },
+  };
+  return {
+    userSubject: args.userSubject,
+    deviceId: args.deviceId,
+    pairingId: args.pairingId,
+    dveId: args.dveId,
+    capability: dveContributeCapability(args.dveId),
+    payload: new TextEncoder().encode(JSON.stringify(body)),
+    leaseEpoch: args.leaseEpoch,
+  };
+}
 
 /** Matches the CLI's 300-second relay validity ceiling. */
 const MAX_TTL_SECONDS = 300;
@@ -33,6 +88,8 @@ export interface ArenaRelayRequest {
   userSubject: string;
   deviceId: string;
   pairingId: string;
+  /** DVE the envelope is bound to (D7). Defaults to pairingId for existing ops. */
+  dveId?: string;
   capability: string;
   payload: Uint8Array;
   leaseEpoch: number;
@@ -115,7 +172,7 @@ export class ArenaRelayClient {
       requestId,
       userSubject: request.userSubject,
       deviceId: request.deviceId,
-      dveId: request.pairingId,
+      dveId: request.dveId ?? request.pairingId,
       targetType: RELAY_TARGET_CLI_SUPERVISOR,
       targetId: request.pairingId,
       capability: request.capability,

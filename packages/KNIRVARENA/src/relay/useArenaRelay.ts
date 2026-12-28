@@ -18,6 +18,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArenaRelayClient,
   ArenaRelayError,
+  buildDveContributeRequest,
+  type DveContributeTest,
   RELAY_CAPABILITY_ARENA_AGENT_DEPLOY,
   RELAY_CAPABILITY_ARENA_AGENT_RECALL,
   RELAY_CAPABILITY_ARENA_STATUS,
@@ -112,6 +114,8 @@ export function useArenaRelay(opts: ArenaRelayOptions) {
   const reconnectAttemptsRef = useRef(0);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closedByUserRef = useRef(false);
+  /** In-flight DVE contribute frames, keyed by request id (T-812). */
+  const pendingContributesRef = useRef(new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>());
 
   const [state, setState] = useState<ArenaRelayState>({
     connected: false,
@@ -161,6 +165,17 @@ export function useArenaRelay(opts: ArenaRelayOptions) {
       setState((prev) => ({ ...prev, cliConnected }));
       return;
     }
+    if (frame.type === 'contribute_result') {
+      // The hub answers on this authenticated arena socket; it is not CLI-signed.
+      const reply = frame as unknown as { request_id?: string; status?: number; data?: unknown; error?: { code?: string; message?: string } };
+      const pending = reply.request_id ? pendingContributesRef.current.get(reply.request_id) : undefined;
+      if (!pending || !reply.request_id) return;
+      pendingContributesRef.current.delete(reply.request_id);
+      clearTimeout(pending.timer);
+      if (reply.status === 201) pending.resolve(reply.data);
+      else pending.reject(new ArenaRelayError(reply.error?.message ?? `contribute failed with HTTP ${reply.status}`, reply.status ?? 0, reply.error?.code));
+      return;
+    }
     if (frame.type !== 'arena_event' || !frame.request_id) return;
     const verified = await verifyCliResponse(frame.request_id, frame, ARENA_RELAY_CHAIN_ID, pairingId, {
       pinnedPublicKey: pinnedCliKey(pairingId),
@@ -181,6 +196,30 @@ export function useArenaRelay(opts: ArenaRelayOptions) {
     setState((prev) => ({ ...prev, events: [...prev.events.slice(-99), event] }));
     onEvent?.(event);
   }, [pairingId, onEvent]);
+
+  /**
+   * Contributes one error-node test to a DVE-paired CLI over the arena socket
+   * (T-812 / OQ-875 A, OQ-873 B). The hub tags the stored test with dveId from
+   * the pairing. Resolves with the stored suite; rejects on hub or CLI error.
+   */
+  const contributeDveTest = useCallback(async (args: { dveId: string; errorNodeId: string; test: DveContributeTest }): Promise<unknown> => {
+    if (!pairingId) throw new ArenaRelayError('Pair the arena with your CLI first');
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) throw new ArenaRelayError('Relay connection is not open; reconnect and retry');
+    const leaseEpoch = leaseRef.current ?? (leaseRef.current = await fetchLeaseEpoch(pairingId)) ?? 1;
+    const request = buildDveContributeRequest({ userSubject, deviceId, pairingId, dveId: args.dveId, leaseEpoch, errorNodeId: args.errorNodeId, test: args.test });
+    const signed = await client().createSignedRequest(request);
+    const requestId = signed.requestId;
+    const reply = new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pendingContributesRef.current.delete(requestId);
+        reject(new ArenaRelayError('Contribute timed out waiting for the CLI relay'));
+      }, 30_000);
+      pendingContributesRef.current.set(requestId, { resolve, reject, timer });
+    });
+    ws.send(JSON.stringify({ type: 'contribute', request_id: requestId, relay: signed.body }));
+    return reply;
+  }, [pairingId, userSubject, deviceId, client]);
 
   const scheduleReconnect = useRef<() => void>(() => undefined);
 
@@ -271,5 +310,6 @@ export function useArenaRelay(opts: ArenaRelayOptions) {
     requestArenaStatus: () => sendRequest(RELAY_CAPABILITY_ARENA_STATUS, encode({})),
     deployAgent: (errorNodeId: string, agent: string) => sendRequest(RELAY_CAPABILITY_ARENA_AGENT_DEPLOY, encode({ error_node_id: errorNodeId, agent })),
     recallAgent: (agentId: string) => sendRequest(RELAY_CAPABILITY_ARENA_AGENT_RECALL, encode({ agent_id: agentId })),
+    contributeDveTest,
   };
 }
