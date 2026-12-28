@@ -87,7 +87,7 @@ all: build
 
 build:
 	@mkdir -p $(BUILD_DIR)
-	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY) .
+	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/$(BINARY) ./cmd/client
 	@echo "✓ $(BUILD_DIR)/$(BINARY)"
 
 
@@ -127,7 +127,7 @@ cross-linux:
 	CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
 	CGO_CFLAGS="" CGO_LDFLAGS="" \
 	$(GO) build -trimpath -ldflags "$(CROSS_LDFLAGS)" \
-	  -o $(BUILD_DIR)/$(BINARY)-linux-amd64 .
+	  -o $(BUILD_DIR)/$(BINARY)-linux-amd64 ./cmd/client
 	@echo "→ linux/arm64 ($(LINUX_ARM64_CC))…"
 	@command -v $(LINUX_ARM64_CC) >/dev/null 2>&1 || \
 	  { echo "✗ $(LINUX_ARM64_CC) not found — run: sudo apt install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu"; exit 1; }
@@ -142,7 +142,7 @@ cross-linux:
 	CGO_ENABLED=1 GOOS=linux GOARCH=arm64 \
 	CGO_CFLAGS="" CGO_LDFLAGS="" \
 	$(GO) build -trimpath -ldflags "$(CROSS_LDFLAGS)" \
-	  -o $(BUILD_DIR)/$(BINARY)-linux-arm64 .
+	  -o $(BUILD_DIR)/$(BINARY)-linux-arm64 ./cmd/client
 	@echo "✓ Linux binaries → $(BUILD_DIR)/"
 
 cross-darwin:
@@ -153,14 +153,14 @@ cross-darwin:
 	CGO_ENABLED=1 GOOS=darwin GOARCH=amd64 \
 	CGO_CFLAGS="" CGO_LDFLAGS="" \
 	$(GO) build -trimpath -ldflags "$(CROSS_LDFLAGS)" \
-	  -o $(BUILD_DIR)/$(BINARY)-darwin-amd64 .
+	  -o $(BUILD_DIR)/$(BINARY)-darwin-amd64 ./cmd/client
 	@echo "→ darwin/arm64 (osxcross aarch64-apple-darwin24.5-clang)…"
 	CC=$(OSXCROSS_BIN)/aarch64-apple-darwin24.5-clang \
 	CXX=$(OSXCROSS_BIN)/aarch64-apple-darwin24.5-clang++ \
 	CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 \
 	CGO_CFLAGS="" CGO_LDFLAGS="" \
 	$(GO) build -trimpath -ldflags "$(CROSS_LDFLAGS)" \
-	  -o $(BUILD_DIR)/$(BINARY)-darwin-arm64 .
+	  -o $(BUILD_DIR)/$(BINARY)-darwin-arm64 ./cmd/client
 	@echo "✓ macOS binaries → $(BUILD_DIR)/"
 
 cross-windows:
@@ -171,7 +171,7 @@ cross-windows:
 	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 \
 	CGO_CFLAGS="" CGO_LDFLAGS="" \
 	$(GO) build -trimpath -ldflags "$(WIN_LDFLAGS)" \
-	  -o $(BUILD_DIR)/$(BINARY)-windows-amd64.exe .
+	  -o $(BUILD_DIR)/$(BINARY)-windows-amd64.exe ./cmd/client
 	@if [ -n "$(MINGW_ARM64_BIN)" ]; then \
 	  echo "→ windows/arm64 (llvm-mingw)…"; \
 	  CC=$(MINGW_ARM64_BIN)/aarch64-w64-mingw32-clang \
@@ -179,7 +179,7 @@ cross-windows:
 	  CGO_ENABLED=1 GOOS=windows GOARCH=arm64 \
 	  CGO_CFLAGS="" CGO_LDFLAGS="" \
 	  $(GO) build -trimpath -ldflags "$(WIN_LDFLAGS)" \
-	    -o $(BUILD_DIR)/$(BINARY)-windows-arm64.exe .; \
+	    -o $(BUILD_DIR)/$(BINARY)-windows-arm64.exe ./cmd/client; \
 	else \
 	  echo "⚠  windows/arm64 skipped — set MINGW_ARM64_BIN=/path/to/llvm-mingw/bin to enable"; \
 	fi
