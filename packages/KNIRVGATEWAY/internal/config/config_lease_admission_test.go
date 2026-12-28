@@ -19,14 +19,14 @@ func TestGatewayLeaseAdmissionDefaultOff(t *testing.T) {
 	}
 	t.Setenv("KNIRV_GATEWAY_LEASE_ADMISSION", "true")
 	t.Setenv("KNIRV_GATEWAY_LEASE_CHECK_URL", "http://127.0.0.1:8090")
-	t.Setenv("KNIRV_GATEWAY_LEASE_RESOURCE_PREFIX", "knirv://stem/")
+	t.Setenv("KNIRV_GATEWAY_LEASE_RESOURCE_PREFIX", "knirv://dve/")
 	t.Setenv("KNIRV_GATEWAY_LEASE_ACTION", "use")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	if !cfg.GatewayLeaseAdmission || cfg.GatewayLeaseCheckURL != "http://127.0.0.1:8090" ||
-		cfg.GatewayLeaseResourcePrefix != "knirv://stem/" || cfg.GatewayLeaseAction != "use" {
+		cfg.GatewayLeaseResourcePrefix != "knirv://dve/" || cfg.GatewayLeaseAction != "use" {
 		t.Fatalf("explicit lease settings not loaded: %+v", []any{cfg.GatewayLeaseAdmission, cfg.GatewayLeaseCheckURL, cfg.GatewayLeaseResourcePrefix, cfg.GatewayLeaseAction})
 	}
 }

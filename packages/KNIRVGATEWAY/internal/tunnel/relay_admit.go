@@ -162,6 +162,9 @@ func (tm *TunnelManager) AdmitRelayResource(msg *RelayMessage, now time.Time) er
 	if msg.ResourceAuth == nil {
 		return ErrRelayResourceMissing
 	}
+	if ls != nil {
+		resource = leaseTicketResource(ls, msg, msg.ResourceAuth.Ticket.Ticket.Resource)
+	}
 	a := msg.ResourceAuth
 	var proof *HolderProof
 	if a.HolderProof != nil {

@@ -45,8 +45,13 @@ import (
 const (
 	// DefaultLeaseResourcePrefix and DefaultLeaseAction are the built-in lease
 	// scope (design v1 §4, confirmed under owner OQ-37 A).
-	DefaultLeaseResourcePrefix = "knirv://stem/"
+	DefaultLeaseResourcePrefix = "knirv://dve/"
 	DefaultLeaseAction         = "use"
+	// LegacyLeaseResourcePrefix is the pre-rename default (Stem -> DVE, T-839).
+	// Tickets already issued under it are still ACCEPTED on read when the
+	// configured prefix is the default; new leases are always written under
+	// DefaultLeaseResourcePrefix. Stored data is not rewritten.
+	LegacyLeaseResourcePrefix = "knirv://stem/"
 
 	leaseCheckTimeout  = 3 * time.Second
 	leaseCheckMaxBody  = 64 << 10
@@ -83,7 +88,7 @@ var leaseSelectorPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 type LeaseAdmission struct {
 	// Enabled switches lease admission on. Default false. Requires O-L1 live.
 	Enabled bool
-	// ResourcePrefix is the lease resource prefix (default knirv://stem/).
+	// ResourcePrefix is the lease resource prefix (default knirv://dve/).
 	ResourcePrefix string
 	// Action is the lease action (default use).
 	Action string
@@ -155,7 +160,31 @@ func (tm *TunnelManager) leaseScope(msg *RelayMessage) (*leaseState, string, str
 	if !leaseSelectorPattern.MatchString(msg.TargetPeerID) || !leaseSelectorPattern.MatchString(msg.LeaseID) {
 		return nil, "", "", ErrLeaseSelectorInvalid
 	}
-	return ls, ls.adm.ResourcePrefix + msg.TargetPeerID + "/lease/" + msg.LeaseID, ls.adm.Action, nil
+	return ls, leaseResource(ls.adm.ResourcePrefix, msg), ls.adm.Action, nil
+}
+
+// leaseResource composes <prefix><targetPeerId>/lease/<leaseId>. The selector
+// fields are already validated by leaseSelectorPattern (no '/').
+func leaseResource(prefix string, msg *RelayMessage) string {
+	return prefix + msg.TargetPeerID + "/lease/" + msg.LeaseID
+}
+
+// leaseTicketResource picks the resource the gate must match for a lease message
+// whose ticket names ticketResource. The new prefix is the default. The legacy
+// composed resource is accepted only when the ticket names it EXACTLY and the
+// configured prefix is the default, so a legacy stored lease still matches,
+// renews and revokes. Any other string (lookalikes such as knirv://stemx/ or
+// knirv://dvex/) gets the new resource and is refused by the gate's exact match.
+// The gate still verifies the signature over whichever resource is chosen.
+func leaseTicketResource(ls *leaseState, msg *RelayMessage, ticketResource string) string {
+	current := leaseResource(ls.adm.ResourcePrefix, msg)
+	if ls.adm.ResourcePrefix == DefaultLeaseResourcePrefix {
+		legacy := leaseResource(LegacyLeaseResourcePrefix, msg)
+		if ticketResource == legacy {
+			return legacy
+		}
+	}
+	return current
 }
 
 // leaseChecker reads the Oracle rental record (GET <base>/oracle/v3/rental/<id>)

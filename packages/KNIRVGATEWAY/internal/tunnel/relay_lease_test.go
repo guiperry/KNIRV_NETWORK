@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -271,7 +272,7 @@ func TestLeaseCheckURLStrict(t *testing.T) {
 			t.Fatalf("check url %q refused: %v", u, err)
 		}
 	}
-	for _, p := range []string{"knirv://stem", "knirv://stem/x"} {
+	for _, p := range []string{"knirv://dve", "knirv://dve/x"} {
 		if err := newTestTunnelManager(t).SetLeaseAdmission(LeaseAdmission{Enabled: true, ResourcePrefix: p}); !errors.Is(err, ErrLeaseAdmissionConfig) {
 			t.Fatalf("resource prefix %q (no trailing '/'): SetLeaseAdmission = %v, want ErrLeaseAdmissionConfig", p, err)
 		}
@@ -346,5 +347,66 @@ func TestLeaseRefusalClassNames(t *testing.T) {
 		if got := resourceRefusalClass(err); got != want {
 			t.Errorf("class(%v) = %q, want %q", err, got, want)
 		}
+	}
+}
+
+// T-839: the default lease prefix is knirv://dve/. A legacy knirv://stem/ ticket
+// (already stored or issued before the rename) still admits, renews and mixes
+// with new tickets. Lookalikes are refused. A custom prefix does not accept legacy.
+func TestLeaseLegacyPrefixCompat(t *testing.T) {
+	tm := newTestTunnelManager(t)
+	raNewGate(t, tm)
+	lzEnable(t, tm, "")
+	now := time.Now()
+	legacy := func(id, resource string, maxUses uint32) signing.ResourceTicketRecord {
+		return rgtSign(t, raRootPriv(), now, signing.ResourceTicket{
+			TicketID: id, Resource: resource, Action: DefaultLeaseAction,
+			ConnectionID: rgtConn, Audience: raAdm.Audience, MaxUses: maxUses, MaxSpendNRN: 1000, RootEpoch: 5,
+		})
+	}
+	legacyRes := LegacyLeaseResourcePrefix + raTarget + "/lease/" + lzLease
+
+	// Mixed: a legacy stored lease and a new-prefix lease both admit.
+	old := legacy("tkt-cp-old", legacyRes, 1)
+	if err := tm.AdmitRelayResource(lzMsg(raTarget, lzLease, &old), now); err != nil {
+		t.Fatalf("legacy lease ticket must admit on read: %v", err)
+	}
+	nw := lzRecord(t, "tkt-cp-new", raTarget, lzLease)
+	if err := tm.AdmitRelayResource(lzMsg(raTarget, lzLease, &nw), now); err != nil {
+		t.Fatalf("new-prefix lease ticket must admit: %v", err)
+	}
+
+	// Renew: a legacy ticket with two uses admits twice, then is refused on uses.
+	renew := legacy("tkt-cp-renew", legacyRes, 2)
+	for i := 0; i < 2; i++ {
+		if err := tm.AdmitRelayResource(lzMsg(raTarget, lzLease, &renew), now); err != nil {
+			t.Fatalf("legacy renew use %d: %v", i+1, err)
+		}
+	}
+	if err := tm.AdmitRelayResource(lzMsg(raTarget, lzLease, &renew), now); !errors.Is(err, ErrResourceTicketReused) {
+		t.Fatalf("legacy renew past max_uses = %v, want ErrResourceTicketReused", err)
+	}
+
+	// Lookalikes and wrong scope are refused by the exact match.
+	for i, c := range []struct{ name, res string }{
+		{"stemx prefix", "knirv://stemx/" + raTarget + "/lease/" + lzLease},
+		{"dvex prefix", "knirv://dvex/" + raTarget + "/lease/" + lzLease},
+		{"dve without slash", "knirv://dve" + raTarget + "/lease/" + lzLease},
+		{"legacy other lease", LegacyLeaseResourcePrefix + raTarget + "/lease/rental-2"},
+		{"legacy other dev", LegacyLeaseResourcePrefix + "dev-other/lease/" + lzLease},
+	} {
+		rec := legacy(fmt.Sprintf("tkt-cp-bad-%d", i), c.res, 1)
+		if err := tm.AdmitRelayResource(lzMsg(raTarget, lzLease, &rec), now); !errors.Is(err, ErrResourceTicketScope) {
+			t.Fatalf("%s: lease admission = %v, want ErrResourceTicketScope", c.name, err)
+		}
+	}
+
+	// A custom configured prefix does not accept the legacy default.
+	if err := tm.SetLeaseAdmission(LeaseAdmission{Enabled: true, ResourcePrefix: "knirv://ops/"}); err != nil {
+		t.Fatalf("SetLeaseAdmission custom prefix: %v", err)
+	}
+	custom := legacy("tkt-cp-custom-legacy", legacyRes, 1)
+	if err := tm.AdmitRelayResource(lzMsg(raTarget, lzLease, &custom), now); !errors.Is(err, ErrResourceTicketScope) {
+		t.Fatalf("custom prefix + legacy ticket = %v, want ErrResourceTicketScope", err)
 	}
 }
