@@ -69,7 +69,7 @@ func stopOrAbort(action string) bool {
 }
 
 func (o *OwnerOverride) Validate() error {
-	if o.SchemaVersion != SupervisionSchemaVersion {
+	if !supervisionSchemaReadable(o.SchemaVersion) {
 		return fmt.Errorf("%w: got %d, want %d", ErrInvalidSchemaVersion, o.SchemaVersion, SupervisionSchemaVersion)
 	}
 	required := []struct{ name, v string }{

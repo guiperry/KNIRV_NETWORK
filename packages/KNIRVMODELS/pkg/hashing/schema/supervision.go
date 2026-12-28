@@ -11,12 +11,22 @@ import (
 	"time"
 )
 
+// SupervisionSchemaVersion is the version this code writes. v2 adds the Intent values
+// ask_for_evidence and ask_me (T-876). Records of version 1 stay readable (see supervisionSchemaReadable).
 const (
-	SupervisionSchemaVersion = 1
+	SupervisionSchemaVersion = 2
 	SupervisionEpisodeKind   = "supervision_episode"
 	ContrastSetKind          = "contrast_set"
 	DatasetManifestKind      = "dataset_manifest"
 )
+
+// supervisionSchemaVersionV1 is the previous schema version, still accepted when reading.
+const supervisionSchemaVersionV1 = 1
+
+// supervisionSchemaReadable reports whether a stored record of schema version v can be read.
+func supervisionSchemaReadable(v int) bool {
+	return v == SupervisionSchemaVersion || v == supervisionSchemaVersionV1
+}
 
 var (
 	ErrInvalidSchemaVersion  = errors.New("invalid supervision schema version")
@@ -47,6 +57,13 @@ const (
 	IntentValidate    Intent = "validate"
 	IntentRecover     Intent = "recover"
 	IntentAskOperator Intent = "ask_operator"
+)
+
+// T-876 (OQ-1289 B): the Home call cards map one to one. ask_me and ask_operator name the same
+// request; ask_operator stays for old records. A card stores exactly one of these values, never both.
+const (
+	IntentAskForEvidence Intent = "ask_for_evidence"
+	IntentAskMe          Intent = "ask_me"
 )
 
 type RiskLevel string
@@ -226,7 +243,7 @@ type SupervisionEpisode struct {
 }
 
 func (e *SupervisionEpisode) Validate() error {
-	if e.SchemaVersion != SupervisionSchemaVersion {
+	if !supervisionSchemaReadable(e.SchemaVersion) {
 		return fmt.Errorf("%w: got %d, want %d", ErrInvalidSchemaVersion, e.SchemaVersion, SupervisionSchemaVersion)
 	}
 	if strings.TrimSpace(e.EpisodeID) == "" {
@@ -370,7 +387,7 @@ type ReviewInfo struct {
 }
 
 func (c *ContrastSet) Validate() error {
-	if c.SchemaVersion != SupervisionSchemaVersion {
+	if !supervisionSchemaReadable(c.SchemaVersion) {
 		return fmt.Errorf("%w: got %d, want %d", ErrInvalidSchemaVersion, c.SchemaVersion, SupervisionSchemaVersion)
 	}
 	if strings.TrimSpace(c.ContrastSetID) == "" {
@@ -464,7 +481,7 @@ type DatasetManifest struct {
 }
 
 func (m *DatasetManifest) Validate() error {
-	if m.SchemaVersion != SupervisionSchemaVersion {
+	if !supervisionSchemaReadable(m.SchemaVersion) {
 		return fmt.Errorf("%w: got %d, want %d", ErrInvalidSchemaVersion, m.SchemaVersion, SupervisionSchemaVersion)
 	}
 	if strings.TrimSpace(m.ManifestID) == "" {

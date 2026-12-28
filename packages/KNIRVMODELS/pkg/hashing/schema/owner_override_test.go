@@ -130,7 +130,7 @@ func TestOwnerOverrideRequiredFields(t *testing.T) {
 		}
 	}
 	o := validOverride()
-	o.SchemaVersion = 2
+	o.SchemaVersion = 3
 	if err := o.Validate(); !errors.Is(err, ErrInvalidSchemaVersion) {
 		t.Fatalf("schema version 2: got %v", err)
 	}
