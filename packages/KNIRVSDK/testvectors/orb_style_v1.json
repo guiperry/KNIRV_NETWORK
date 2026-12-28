@@ -1,0 +1,108 @@
+{
+  "schema": "orb-style",
+  "version": 1,
+  "status": "draft",
+  "source": "USD_View_Implementation.md §4.1, §5 item 6, §10; PendingImplementations.md 6.2",
+  "description_md": "orb_style_v1.md",
+  "colors": {
+    "errornode": { "name": "Red", "hex": "#ff0000", "provisional": false, "source": "§4.1 existing Arena value" },
+    "skillnode.earned": { "name": "Blue", "hex": "#2f6bff", "provisional": true, "source": "§4.1; §10 blue/green provisional pending design review" },
+    "skillnode.purchased": { "name": "Green", "hex": "#00c853", "provisional": true, "source": "§4.1; §10 blue/green provisional pending design review" },
+    "skillnode.unknown": { "name": "Grey", "hex": "#808080", "provisional": true, "open": "hex not stated in sources; [Proposed] value", "ci_fail": true, "source": "§4.1 neutral grey; §10 unknown acquisition = grey orb and CI failure" },
+    "ideanode": { "name": "Yellow", "hex": "#ffd400", "provisional": false, "source": "§4.1" },
+    "propertynode": { "name": "White", "hex": "#ffffff", "provisional": false, "source": "§4.1; §10 product = PropertyNode, every propertyType white" }
+  },
+  "size": {
+    "formula": "t = clamp(ln(1 + driver) / ln(1 + s_max[kind]), 0, 1); bucket = round_half_up(t * 7); radius = 0.4 + (1.6 - 0.4) * bucket / 7",
+    "bucket_steps": 8,
+    "radius_min": 0.4,
+    "radius_max": 1.6,
+    "baseline_radius": 0.8,
+    "rounding": "round half up [Proposed]; sources do not specify tie-breaking",
+    "radius_precision": 4,
+    "source": "§4.1 Size mapping"
+  },
+  "drivers": {
+    "errornode": "source_bytes",
+    "skillnode": "usage_count",
+    "propertynode": "market_value",
+    "ideanode": null
+  },
+  "ideanode_fixed_radius": 0.8,
+  "cases": [
+    {
+      "id": "errornode_zero_bytes",
+      "kind": "errornode",
+      "driver": "source_bytes",
+      "driver_value": 0,
+      "s_max": 10000,
+      "expect": { "t": 0.0, "bucket": 0, "radius": 0.4, "sizeKnown": true, "color": "#ff0000" }
+    },
+    {
+      "id": "errornode_one_kb_of_10k",
+      "kind": "errornode",
+      "driver": "source_bytes",
+      "driver_value": 1000,
+      "s_max": 10000,
+      "expect": { "t": 0.7501, "bucket": 5, "radius": 1.2571, "sizeKnown": true, "color": "#ff0000" }
+    },
+    {
+      "id": "errornode_at_s_max",
+      "kind": "errornode",
+      "driver": "source_bytes",
+      "driver_value": 10000,
+      "s_max": 10000,
+      "expect": { "t": 1.0, "bucket": 7, "radius": 1.6, "sizeKnown": true, "color": "#ff0000" }
+    },
+    {
+      "id": "errornode_huge_outlier_clamped",
+      "kind": "errornode",
+      "driver": "source_bytes",
+      "driver_value": 1000000,
+      "s_max": 10000,
+      "expect": { "t": 1.0, "bucket": 7, "radius": 1.6, "sizeKnown": true, "color": "#ff0000" }
+    },
+    {
+      "id": "skillnode_usage_100_of_1000",
+      "kind": "skillnode",
+      "acquisition": "purchased",
+      "driver": "usage_count",
+      "driver_value": 100,
+      "s_max": 1000,
+      "expect": { "t": 0.668, "bucket": 5, "radius": 1.2571, "sizeKnown": true, "color": "#00c853" }
+    },
+    {
+      "id": "skillnode_unknown_acquisition",
+      "kind": "skillnode",
+      "acquisition": null,
+      "driver": "usage_count",
+      "driver_value": 100,
+      "s_max": 1000,
+      "expect": { "t": 0.668, "bucket": 5, "radius": 1.2571, "sizeKnown": true, "color": "#808080", "ci_fail": true }
+    },
+    {
+      "id": "errornode_unknown_driver_baseline",
+      "kind": "errornode",
+      "driver": "source_bytes",
+      "driver_value": null,
+      "s_max": 10000,
+      "expect": { "t": null, "bucket": null, "radius": 0.8, "sizeKnown": false, "color": "#ff0000" }
+    },
+    {
+      "id": "propertynode_market_500_of_5000",
+      "kind": "propertynode",
+      "driver": "market_value",
+      "driver_value": 500,
+      "s_max": 5000,
+      "expect": { "t": 0.7299, "bucket": 5, "radius": 1.2571, "sizeKnown": true, "color": "#ffffff" }
+    },
+    {
+      "id": "ideanode_fixed",
+      "kind": "ideanode",
+      "driver": null,
+      "driver_value": null,
+      "s_max": null,
+      "expect": { "t": null, "bucket": null, "radius": 0.8, "sizeKnown": true, "color": "#ffd400" }
+    }
+  ]
+}
