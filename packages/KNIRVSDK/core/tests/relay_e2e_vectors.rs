@@ -42,6 +42,21 @@ fn binding<'a>(v: &'a Value) -> FrameBinding<'a> {
 }
 
 #[test]
+fn keypair_public_key_matches_rfc7748_vector() {
+    let v = vector("keypair");
+    assert_eq!(knirv_sdk::relay_e2e::public_key(&key32(&v, "private_key")).to_vec(), bytes(&v, "public_key"));
+}
+
+#[test]
+fn keypair_public_key_agrees_with_shared_secret() {
+    let a = [0x11u8; 32];
+    let b = [0x22u8; 32];
+    let pa = knirv_sdk::relay_e2e::public_key(&a);
+    let pb = knirv_sdk::relay_e2e::public_key(&b);
+    assert_eq!(shared_secret(&a, &pb).unwrap(), shared_secret(&b, &pa).unwrap());
+}
+
+#[test]
 fn kex_is_symmetric_and_matches_vector() {
     let v = vector("kex");
     let ab = shared_secret(&key32(&v, "alice_priv"), &key32(&v, "bob_pub")).unwrap();

@@ -17,6 +17,7 @@ use aes_gcm::{
     aead::{Aead, KeyInit, Payload},
     Aes256Gcm, Key, Nonce,
 };
+use curve25519_dalek::constants::X25519_BASEPOINT;
 use curve25519_dalek::montgomery::MontgomeryPoint;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
@@ -59,6 +60,12 @@ fn hkdf_sha256_32(ikm: &[u8], info: &[u8]) -> Result<[u8; 32]> {
     let prk = hmac(&[0u8; 32], &[ikm])?;
     let counter = [0x01u8];
     hmac(&prk, &[info, &counter[..]])
+}
+
+/// X25519 public key for a 32-byte private key (RFC 7748 scalar mult of the base point, clamped).
+/// No RNG here: the host supplies the 32 private bytes from its own CSPRNG (keeps the wasm build RNG-free).
+pub fn public_key(private: &[u8; 32]) -> [u8; 32] {
+    X25519_BASEPOINT.mul_clamped(*private).0
 }
 
 /// X25519 shared secret of my private key and the peer's public key. Rejects an all-zero result

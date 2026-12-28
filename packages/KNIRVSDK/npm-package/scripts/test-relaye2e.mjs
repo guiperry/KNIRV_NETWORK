@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { sharedSecret, deriveDirectionKeys, sealFrame, openFrame, pinPeerKey } from "../relaye2e.js";
+import { keypair, sharedSecret, deriveDirectionKeys, sealFrame, openFrame, pinPeerKey } from "../relaye2e.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const vectorPath = join(here, "..", "..", "testvectors", "relaye2e", "relay_e2e_v1.json");
@@ -20,6 +20,10 @@ const toHex = (b) => Buffer.from(b).toString("hex");
 const byName = Object.fromEntries(doc.vectors.map((v) => [v.name, v]));
 let checked = 0;
 
+{
+  const v = byName.keypair;
+  assert.equal(toHex(keypair(hex(v.private_key))), v.public_key); checked++;
+}
 {
   const v = byName.kex;
   assert.equal(toHex(sharedSecret(hex(v.alice_priv), hex(v.bob_pub))), v.shared_secret);

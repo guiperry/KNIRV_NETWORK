@@ -1479,6 +1479,7 @@ mod evidence_sha256_op_tests {
 #[cfg(feature = "relay-e2e")]
 fn relay_e2e_portable(operation: &str, payload: &Value) -> Option<Op> {
     Some(match operation {
+        "relay_e2e.keypair" => relay_keypair(payload),
         "relay_e2e.shared_secret" => relay_shared_secret(payload),
         "relay_e2e.derive_keys" => relay_derive_keys(payload),
         "relay_e2e.seal" => relay_seal(payload),
@@ -1496,6 +1497,14 @@ fn relay_e2e_portable(_: &str, _: &Value) -> Option<Op> {
 #[cfg(feature = "relay-e2e")]
 fn hex_bytes(payload: &Value, field: &str) -> Result<Vec<u8>, BindingError> {
     hex::decode(required_string(payload, field)?).map_err(|e| invalid(format!("invalid {field} hex: {e}")))
+}
+
+/// Host supplies `private_key` (32 bytes from its CSPRNG); returns it with the derived X25519 public key.
+#[cfg(feature = "relay-e2e")]
+fn relay_keypair(payload: &Value) -> Op {
+    let private = hex32(payload, "private_key")?;
+    let public = relay_e2e::public_key(&private);
+    Ok(json!({ "private_key": hex::encode(private), "public_key": hex::encode(public) }))
 }
 
 #[cfg(feature = "relay-e2e")]

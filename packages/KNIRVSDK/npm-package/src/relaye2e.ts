@@ -18,6 +18,12 @@ const fromHex = (s: string): Uint8Array => {
   return out;
 };
 
+/** X25519 public key for a 32-byte private key the caller generated from its own CSPRNG (32 bytes). */
+export function keypair(privateKey: Uint8Array): Uint8Array {
+  const out = callLocal<{ public_key: string }>("relay_e2e.keypair", { private_key: toHex(privateKey) });
+  return fromHex(out.public_key);
+}
+
 /** X25519 shared secret of my private key and the peer's public key (32 bytes). */
 export function sharedSecret(myPrivate: Uint8Array, peerPublic: Uint8Array): Uint8Array {
   const out = callLocal<{ shared_secret: string }>("relay_e2e.shared_secret", { my_private: toHex(myPrivate), peer_public: toHex(peerPublic) });
