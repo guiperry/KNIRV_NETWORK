@@ -21,7 +21,7 @@ wasm-bindgen-futures = "=0.4.77"
 js-sys = "0.3"
 # The Rust core is the source of truth. Only its local (non-network) operations
 # are reachable from here, so the HTTP stack is dropped at link time.
-knirv-sdk = { path = "../../core", default-features = false, features = ["js-rng", "ed25519", "mldsa", "module-manifest"] }
+knirv-sdk = { path = "../../core", default-features = false, features = ["js-rng", "ed25519", "mldsa", "module-manifest", "relay-e2e"] }
 
 [profile.release]
 opt-level = "z"

@@ -12,7 +12,7 @@ name = "knirv_core"
 [dependencies]
 # The local (non-network) operations only. The HTTP stack is not reachable from
 # here, so it is dropped at link time.
-knirv-sdk = { path = "../../core", default-features = false, features = ["secrets", "ed25519", "mldsa", "module-manifest"] }
+knirv-sdk = { path = "../../core", default-features = false, features = ["secrets", "ed25519", "mldsa", "module-manifest", "relay-e2e"] }
 
 [profile.release]
 opt-level = 3

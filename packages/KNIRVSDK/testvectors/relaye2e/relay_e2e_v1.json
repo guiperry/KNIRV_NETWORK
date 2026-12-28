@@ -1,0 +1,196 @@
+{
+  "schema": "knirv.relay.e2e.v1",
+  "info_format": "knirv-relay-e2e-v1|{pairing_id}|{direction}",
+  "directions": [
+    "cli->ctrl",
+    "ctrl->cli"
+  ],
+  "nonce": "4 zero bytes || seq uint64 BE",
+  "aad": "pairing_id 0x00 capability 0x00 seq uint64 BE (no plaintext digest: the AEAD tag covers the ciphertext; the envelope signature covers the ciphertext digest, P3)",
+  "vectors": [
+    {
+      "name": "kex",
+      "description": "X25519 shared secret is symmetric",
+      "alice_priv": "0101010101010101010101010101010101010101010101010101010101010101",
+      "alice_pub": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209",
+      "bob_priv": "0202020202020202020202020202020202020202020202020202020202020202",
+      "bob_pub": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59",
+      "shared_secret": "2ed76ab549b1e73c031eb49c9448f0798aea81b698279a0c3dc3e49fbfc4b953",
+      "expect": "equal"
+    },
+    {
+      "name": "kdf",
+      "description": "HKDF-SHA256 per-direction keys",
+      "shared_secret": "2ed76ab549b1e73c031eb49c9448f0798aea81b698279a0c3dc3e49fbfc4b953",
+      "pairing_id": "pair-e2e-0001",
+      "cli_to_ctrl_key": "9e3267535a1cf92e23d36d7e5f0d80d513e9521c03073c0fba9f78c3402db957",
+      "ctrl_to_cli_key": "f2dc134ab5af2f12895064fb8f46fa48fc53da09515ff087580d25789b50b497",
+      "expect": "keys"
+    },
+    {
+      "name": "seal_open_roundtrip",
+      "key": "9e3267535a1cf92e23d36d7e5f0d80d513e9521c03073c0fba9f78c3402db957",
+      "pairing_id": "pair-e2e-0001",
+      "capability": "chat.invoke",
+      "seq": 7,
+      "plaintext": "73637265656e2d6672616d652d303030313a2068656c6c6f2072656c6179",
+      "nonce": "000000000000000000000007",
+      "ciphertext": "664b6b2b67147292a8e60482f4c7fd2e1c1f4c7fcfe8d4ad7a81d03145b4bbcd60982db46cc38d1d233610f2d4f7",
+      "expect": "plaintext"
+    },
+    {
+      "name": "tamper_ciphertext",
+      "key": "9e3267535a1cf92e23d36d7e5f0d80d513e9521c03073c0fba9f78c3402db957",
+      "pairing_id": "pair-e2e-0001",
+      "capability": "chat.invoke",
+      "seq": 7,
+      "ciphertext": "674b6b2b67147292a8e60482f4c7fd2e1c1f4c7fcfe8d4ad7a81d03145b4bbcd60982db46cc38d1d233610f2d4f7",
+      "expect": "fail"
+    },
+    {
+      "name": "wrong_key",
+      "key": "f2dc134ab5af2f12895064fb8f46fa48fc53da09515ff087580d25789b50b497",
+      "pairing_id": "pair-e2e-0001",
+      "capability": "chat.invoke",
+      "seq": 7,
+      "ciphertext": "664b6b2b67147292a8e60482f4c7fd2e1c1f4c7fcfe8d4ad7a81d03145b4bbcd60982db46cc38d1d233610f2d4f7",
+      "expect": "fail"
+    },
+    {
+      "name": "replay_seq",
+      "key": "9e3267535a1cf92e23d36d7e5f0d80d513e9521c03073c0fba9f78c3402db957",
+      "pairing_id": "pair-e2e-0001",
+      "capability": "chat.invoke",
+      "seq": 8,
+      "ciphertext": "664b6b2b67147292a8e60482f4c7fd2e1c1f4c7fcfe8d4ad7a81d03145b4bbcd60982db46cc38d1d233610f2d4f7",
+      "expect": "fail"
+    },
+    {
+      "name": "aad_mismatch_capability",
+      "key": "9e3267535a1cf92e23d36d7e5f0d80d513e9521c03073c0fba9f78c3402db957",
+      "pairing_id": "pair-e2e-0001",
+      "capability": "pty.control",
+      "seq": 7,
+      "ciphertext": "664b6b2b67147292a8e60482f4c7fd2e1c1f4c7fcfe8d4ad7a81d03145b4bbcd60982db46cc38d1d233610f2d4f7",
+      "expect": "fail"
+    },
+    {
+      "name": "aad_mismatch_pairing",
+      "key": "9e3267535a1cf92e23d36d7e5f0d80d513e9521c03073c0fba9f78c3402db957",
+      "pairing_id": "pair-e2e-0002",
+      "capability": "chat.invoke",
+      "seq": 7,
+      "ciphertext": "664b6b2b67147292a8e60482f4c7fd2e1c1f4c7fcfe8d4ad7a81d03145b4bbcd60982db46cc38d1d233610f2d4f7",
+      "expect": "fail"
+    },
+    {
+      "name": "relay_cannot_decrypt",
+      "description": "relay holds only public keys + ciphertext; every key it can derive must fail to open",
+      "relay_priv": "0303030303030303030303030303030303030303030303030303030303030303",
+      "relay_pub": "5dfedd3b6bd47f6fa28ee15d969d5bb0ea53774d488bdaf9df1c6e0124b3ef22",
+      "cli_pub": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209",
+      "ctrl_pub": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59",
+      "pairing_id": "pair-e2e-0001",
+      "capability": "chat.invoke",
+      "seq": 7,
+      "ciphertext": "664b6b2b67147292a8e60482f4c7fd2e1c1f4c7fcfe8d4ad7a81d03145b4bbcd60982db46cc38d1d233610f2d4f7",
+      "attempt_keys": [
+        "217536c032db6cb4315ba6e3c33b0e98defe6751c3af18793c09b71d7d9750b1",
+        "dd3c89dd5d226568d807b0d60a19873f3d0907db5f1e8a0f80f1b129b3d9345f",
+        "e2f08696870464e30bb89abbfcf8f3ab4f39aa2ed530ea95b8a03caa3c75c13f",
+        "4278daa4b4224296f4aed1cd5eed835075b32a6015dcf16cf9e562ca44ad8b6d",
+        "0d5df55d6da981b7b81f8cb0a3a56b5bd6ee347384971c0470c66899dbb1afc0",
+        "2f03acaf4562a864d29f710378f84cddecda34cdc9b6b36aeefd79e0f85ba4de",
+        "c55f03cfe6526a8e5bb2ff780597abe795da020da3bf408576774a360a83aaa4",
+        "95993ccd88ce1d318e5613f4c2b99d186ce24addcf4d0e0f25ca3016bd3dfce6"
+      ],
+      "expect": "fail_all"
+    },
+    {
+      "name": "positive_control",
+      "description": "both endpoints open the same frame with their own private key",
+      "alice_priv": "0101010101010101010101010101010101010101010101010101010101010101",
+      "bob_priv": "0202020202020202020202020202020202020202020202020202020202020202",
+      "pairing_id": "pair-e2e-0001",
+      "capability": "chat.invoke",
+      "seq": 7,
+      "ciphertext": "664b6b2b67147292a8e60482f4c7fd2e1c1f4c7fcfe8d4ad7a81d03145b4bbcd60982db46cc38d1d233610f2d4f7",
+      "plaintext": "73637265656e2d6672616d652d303030313a2068656c6c6f2072656c6179",
+      "expect": "plaintext"
+    }
+  ],
+  "relay_swaps_key": {
+    "description": "pinPeerKey(pins, pairing_id, incoming_e2e_public_key, signature_valid): first valid key pins; never pins without a valid signature; a different key for a pinned pairing is refused even when signed",
+    "cases": [
+      {
+        "name": "first_valid_pins",
+        "pairing_id": "pair-e2e-0001",
+        "incoming_e2e_public_key": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209",
+        "signature_valid": true,
+        "pins_before": {},
+        "expect": "accept",
+        "pins_after": {
+          "pair-e2e-0001": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209"
+        }
+      },
+      {
+        "name": "same_key_again_ok",
+        "pairing_id": "pair-e2e-0001",
+        "incoming_e2e_public_key": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209",
+        "signature_valid": true,
+        "pins_before": {
+          "pair-e2e-0001": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209"
+        },
+        "expect": "accept",
+        "pins_after": {
+          "pair-e2e-0001": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209"
+        }
+      },
+      {
+        "name": "bad_signature_never_pins",
+        "pairing_id": "pair-e2e-0001",
+        "incoming_e2e_public_key": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209",
+        "signature_valid": false,
+        "pins_before": {},
+        "expect": "refuse",
+        "pins_after": {}
+      },
+      {
+        "name": "absent_signature_refused",
+        "pairing_id": "pair-e2e-0001",
+        "incoming_e2e_public_key": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209",
+        "signature_valid": null,
+        "pins_before": {},
+        "expect": "refuse",
+        "pins_after": {}
+      },
+      {
+        "name": "different_key_refused_after_pin",
+        "pairing_id": "pair-e2e-0001",
+        "incoming_e2e_public_key": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59",
+        "signature_valid": true,
+        "pins_before": {
+          "pair-e2e-0001": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209"
+        },
+        "expect": "refuse",
+        "pins_after": {
+          "pair-e2e-0001": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209"
+        }
+      },
+      {
+        "name": "other_pairing_independent",
+        "pairing_id": "pair-e2e-0002",
+        "incoming_e2e_public_key": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59",
+        "signature_valid": true,
+        "pins_before": {
+          "pair-e2e-0001": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209"
+        },
+        "expect": "accept",
+        "pins_after": {
+          "pair-e2e-0001": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209",
+          "pair-e2e-0002": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59"
+        }
+      }
+    ]
+  }
+}

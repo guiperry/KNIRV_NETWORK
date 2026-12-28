@@ -583,6 +583,7 @@ dependencies = [
  "aes-gcm",
  "base64",
  "bech32",
+ "curve25519-dalek",
  "ed25519-dalek",
  "hex",
  "hmac",

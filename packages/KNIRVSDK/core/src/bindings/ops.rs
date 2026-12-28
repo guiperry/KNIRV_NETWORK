@@ -8,6 +8,8 @@ use crate::authority::{self, AuthorityError, Record, Registry, SessionCert, Tier
 use crate::replication;
 #[cfg(feature = "secrets")]
 use crate::secrets;
+#[cfg(feature = "relay-e2e")]
+use crate::relay_e2e;
 use crate::signing;
 use crate::uri;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -22,7 +24,9 @@ type Op = Result<Value, BindingError>;
 /// included (when the `secrets` feature is on): the host reads the file and the
 /// environment, the core does the decrypting and deciding.
 pub(super) fn dispatch_portable(operation: &str, payload: &Value) -> Option<Op> {
-    dispatch_inner(operation, payload).or_else(|| secrets_portable(operation, payload))
+    dispatch_inner(operation, payload)
+        .or_else(|| secrets_portable(operation, payload))
+        .or_else(|| relay_e2e_portable(operation, payload))
 }
 
 /// Everything, including the `secrets.*` operations that read files directly.
@@ -1468,4 +1472,92 @@ mod evidence_sha256_op_tests {
         let err = sha256(json!({ "data_base64": "!!!" })).expect_err("malformed base64");
         assert_eq!(err.code, BindingErrorCode::InvalidArgument);
     }
+}
+
+// ---- relay end-to-end encryption (T-669 P1, core/src/relay_e2e.rs). Additive: BINDING_API_VERSION stays 1. ----
+
+#[cfg(feature = "relay-e2e")]
+fn relay_e2e_portable(operation: &str, payload: &Value) -> Option<Op> {
+    Some(match operation {
+        "relay_e2e.shared_secret" => relay_shared_secret(payload),
+        "relay_e2e.derive_keys" => relay_derive_keys(payload),
+        "relay_e2e.seal" => relay_seal(payload),
+        "relay_e2e.open" => relay_open(payload),
+        "relay_e2e.pin_peer_key" => relay_pin_peer_key(payload),
+        _ => return None,
+    })
+}
+
+#[cfg(not(feature = "relay-e2e"))]
+fn relay_e2e_portable(_: &str, _: &Value) -> Option<Op> {
+    None
+}
+
+#[cfg(feature = "relay-e2e")]
+fn hex_bytes(payload: &Value, field: &str) -> Result<Vec<u8>, BindingError> {
+    hex::decode(required_string(payload, field)?).map_err(|e| invalid(format!("invalid {field} hex: {e}")))
+}
+
+#[cfg(feature = "relay-e2e")]
+fn relay_shared_secret(payload: &Value) -> Op {
+    let my = hex32(payload, "my_private")?;
+    let peer = hex32(payload, "peer_public")?;
+    let secret = relay_e2e::shared_secret(&my, &peer).map_err(BindingError::from_sdk)?;
+    Ok(json!({ "shared_secret": hex::encode(secret) }))
+}
+
+#[cfg(feature = "relay-e2e")]
+fn relay_derive_keys(payload: &Value) -> Op {
+    let secret = hex32(payload, "shared_secret")?;
+    let pairing = required_string(payload, "pairing_id")?;
+    let keys = relay_e2e::derive_direction_keys(&secret, pairing).map_err(BindingError::from_sdk)?;
+    Ok(json!({ "cli_to_ctrl": hex::encode(keys.cli_to_ctrl), "ctrl_to_cli": hex::encode(keys.ctrl_to_cli) }))
+}
+
+#[cfg(feature = "relay-e2e")]
+fn relay_binding<'a>(payload: &'a Value) -> Result<relay_e2e::FrameBinding<'a>, BindingError> {
+    let seq = payload.get("seq").and_then(Value::as_u64).ok_or_else(|| invalid("seq is required"))?;
+    Ok(relay_e2e::FrameBinding {
+        pairing_id: required_string(payload, "pairing_id")?,
+        capability: required_string(payload, "capability")?,
+        seq,
+    })
+}
+
+#[cfg(feature = "relay-e2e")]
+fn relay_seal(payload: &Value) -> Op {
+    let key = hex32(payload, "key")?;
+    let plaintext = hex_bytes(payload, "plaintext")?;
+    let binding = relay_binding(payload)?;
+    let ct = relay_e2e::seal_frame(&key, &binding, &plaintext).map_err(BindingError::from_sdk)?;
+    Ok(json!({ "ciphertext": hex::encode(ct) }))
+}
+
+#[cfg(feature = "relay-e2e")]
+fn relay_open(payload: &Value) -> Op {
+    let key = hex32(payload, "key")?;
+    let ciphertext = hex_bytes(payload, "ciphertext")?;
+    let binding = relay_binding(payload)?;
+    let pt = relay_e2e::open_frame(&key, &binding, &ciphertext).map_err(BindingError::from_sdk)?;
+    Ok(json!({ "plaintext": hex::encode(pt) }))
+}
+
+/// `pins` in, `pins` out: the caller owns the pin state. A refusal is an error response.
+#[cfg(feature = "relay-e2e")]
+fn relay_pin_peer_key(payload: &Value) -> Op {
+    let mut pins = std::collections::BTreeMap::new();
+    if let Some(map) = payload.get("pins").and_then(Value::as_object) {
+        for (pairing, value) in map {
+            let raw = hex::decode(value.as_str().ok_or_else(|| invalid("pin must be a hex string"))?)
+                .map_err(|e| invalid(format!("invalid pin hex: {e}")))?;
+            let key: [u8; 32] = raw.try_into().map_err(|_| invalid("pin must be 32 bytes"))?;
+            pins.insert(pairing.clone(), key);
+        }
+    }
+    let incoming = hex32(payload, "incoming_e2e_public_key")?;
+    let signature_valid = payload.get("signature_valid").and_then(Value::as_bool);
+    relay_e2e::pin_peer_key(&mut pins, required_string(payload, "pairing_id")?, &incoming, signature_valid)
+        .map_err(BindingError::from_sdk)?;
+    let out: serde_json::Map<String, Value> = pins.iter().map(|(k, v)| (k.clone(), Value::String(hex::encode(v)))).collect();
+    Ok(json!({ "pins": out }))
 }

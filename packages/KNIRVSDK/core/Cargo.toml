@@ -15,6 +15,8 @@ default = ["http-reqwest", "rustls-tls", "filesystem", "secrets", "ed25519", "ml
 http-reqwest = ["dep:reqwest", "dep:tokio"]
 rustls-tls = ["http-reqwest", "reqwest/rustls-tls"]
 filesystem = []
+# Relay end-to-end frame encryption (T-669): X25519 + HKDF-SHA256 + AES-256-GCM. Pure, no RNG.
+relay-e2e = ["dep:aes-gcm", "dep:curve25519-dalek"]
 # Encrypted node key files (scrypt + AES-GCM). Off for the browser build.
 secrets = ["dep:scrypt", "dep:aes-gcm"]
 # Ed25519 evidence-bundle signing and verification (`evidence.ed25519_*`). Off for
@@ -53,6 +55,8 @@ ed25519-dalek = { version = "2", default-features = false, optional = true }
 # ML-DSA-65 (FIPS 204), pure Rust. `alloc` only: no RNG, no getrandom, so the
 # wasm builds keep importing nothing. Pinned exactly; see core/src/mldsa.rs.
 ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc"], optional = true }
+# X25519 for relay e2e (already in Cargo.lock via ed25519-dalek; no new crate).
+curve25519-dalek = { version = "4.1.3", default-features = false, optional = true }
 k256 = { version = "0.13", features = ["ecdsa", "sha256"] }
 pbkdf2 = "0.12"
 rand = "0.8"

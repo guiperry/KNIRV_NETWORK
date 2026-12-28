@@ -20,6 +20,8 @@ pub mod frame;
 pub mod models;
 pub mod noderole;
 pub mod oracled;
+#[cfg(feature = "relay-e2e")]
+pub mod relay_e2e;
 pub mod replication;
 #[cfg(feature = "secrets")]
 pub mod secrets;
