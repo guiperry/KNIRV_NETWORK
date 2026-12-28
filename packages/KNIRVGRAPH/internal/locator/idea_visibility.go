@@ -27,13 +27,13 @@ type IdeaOwnership struct {
 	RepoPath      string   // optional; absolute when set
 	Visibility    string   // "" means private
 	Symbols       []string // optional
-	// T-348 / design §2.1: the Stem that captured the idea (from the Connection row, never
-	// the body) and the cross-device repo identity. The Stem is the partition key with the owner.
-	CapturedByStemID string
-	RepoID           string
+	// T-348 / design §2.1: the DVE that captured the idea (from the Connection row, never
+	// the body) and the cross-device repo identity. The DVE is the partition key with the owner.
+	CapturedByDVEID string
+	RepoID          string
 }
 
-// maxIdeaPartitionIDLen bounds a Stem or Cortex id used as a partition key.
+// maxIdeaPartitionIDLen bounds a DVE or Cortex id used as a partition key.
 const maxIdeaPartitionIDLen = 128
 
 // maxIdeaRepoIDLen bounds the cross-device repo identity.
@@ -66,7 +66,7 @@ func (o *IdeaOwnership) validate() error {
 	default:
 		return fmt.Errorf("visibility must be private or public")
 	}
-	if o.CapturedByStemID != "" && !ValidIdeaPartitionID(o.CapturedByStemID) {
+	if o.CapturedByDVEID != "" && !ValidIdeaPartitionID(o.CapturedByDVEID) {
 		return fmt.Errorf("captured_by_stem_id is not a valid partition id")
 	}
 	if len(o.RepoID) > maxIdeaRepoIDLen || strings.ContainsAny(o.RepoID, "\x00\n") {
@@ -128,16 +128,16 @@ func (nrv *LocatorSystem) GetIdeaNodeForOwner(ownerCortexID, id string) (*IdeaNo
 	return copyIdeaNode(node), true
 }
 
-// ListIdeaNodesForStem returns the ideas in the (owner Cortex, capturing Stem) partition,
-// newest first. An empty stem or owner returns nothing (fail closed). T-348 / design §2.3.
-func (nrv *LocatorSystem) ListIdeaNodesForStem(ownerCortexID, stemID string) []*IdeaNode {
+// ListIdeaNodesForDVE returns the ideas in the (owner Cortex, capturing DVE) partition,
+// newest first. An empty dve or owner returns nothing (fail closed). T-348 / design §2.3.
+func (nrv *LocatorSystem) ListIdeaNodesForDVE(ownerCortexID, dveID string) []*IdeaNode {
 	out := make([]*IdeaNode, 0)
-	if ownerCortexID == "" || stemID == "" {
+	if ownerCortexID == "" || dveID == "" {
 		return out
 	}
 	nrv.ideaMutex.RLock()
 	for _, node := range nrv.ideaNodes {
-		if inIdeaPartition(node, ownerCortexID, stemID) {
+		if inIdeaPartition(node, ownerCortexID, dveID) {
 			out = append(out, copyIdeaNode(node))
 		}
 	}
@@ -146,23 +146,23 @@ func (nrv *LocatorSystem) ListIdeaNodesForStem(ownerCortexID, stemID string) []*
 	return out
 }
 
-// GetIdeaNodeForStem returns an idea only when it sits in the (owner, Stem) partition.
-// Any other caller, including the same owner on another Stem, gets "not found".
-func (nrv *LocatorSystem) GetIdeaNodeForStem(ownerCortexID, stemID, id string) (*IdeaNode, bool) {
+// GetIdeaNodeForDVE returns an idea only when it sits in the (owner, DVE) partition.
+// Any other caller, including the same owner on another DVE, gets "not found".
+func (nrv *LocatorSystem) GetIdeaNodeForDVE(ownerCortexID, dveID, id string) (*IdeaNode, bool) {
 	nrv.ideaMutex.RLock()
 	defer nrv.ideaMutex.RUnlock()
 	node, ok := nrv.ideaNodes[id]
-	if !ok || !inIdeaPartition(node, ownerCortexID, stemID) {
+	if !ok || !inIdeaPartition(node, ownerCortexID, dveID) {
 		return nil, false
 	}
 	return copyIdeaNode(node), true
 }
 
-// inIdeaPartition is the partition predicate: both the owner and the capturing Stem must
+// inIdeaPartition is the partition predicate: both the owner and the capturing DVE must
 // match, and both must be set.
-func inIdeaPartition(node *IdeaNode, ownerCortexID, stemID string) bool {
-	return ownerCortexID != "" && stemID != "" &&
-		node.GetOwnerCortexId() == ownerCortexID && node.GetCapturedByStemId() == stemID
+func inIdeaPartition(node *IdeaNode, ownerCortexID, dveID string) bool {
+	return ownerCortexID != "" && dveID != "" &&
+		node.GetOwnerCortexId() == ownerCortexID && node.GetCapturedByStemId() == dveID
 }
 
 // MatchIdeasForRepo returns the ideas captured by ownerCortexID whose repo path

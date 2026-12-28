@@ -10,8 +10,8 @@ import (
 )
 
 // T-349 I3 (design §3.2, §3.3): owner-scoped repo match and linked-idea reads.
-// Both need the internal token, X-KNIRV-Cortex-ID and X-KNIRV-Stem-ID (callerCortex,
-// callerStem). X-KNIRV-Cross-Stem widens a read to the owner's other Stems only when its
+// Both need the internal token, X-KNIRV-Cortex-ID and X-KNIRV-DVE-ID (callerCortex,
+// callerDVE). X-KNIRV-Cross-DVE widens a read to the owner's other DVEs only when its
 // value is exactly "1" (OQ-41 = C, set by KNIRVSERVER from the verified grant only).
 
 const (
@@ -20,10 +20,11 @@ const (
 	maxMatchRepoIDLen = 512
 )
 
-// callerCrossStem reports the per-request cross-Stem flag. Only the exact value "1" is on;
-// no trimming, so "1 ", "true" and "" all read the own Stem only.
-func callerCrossStem(r *http.Request) bool {
-	return r.Header.Get("X-KNIRV-Cross-Stem") == "1"
+// callerCrossDVE reports the per-request cross-DVE flag. Only the exact value "1" is on;
+// no trimming, so "1 ", "true" and "" all read the own DVE only.
+func callerCrossDVE(r *http.Request) bool {
+	// X-KNIRV-Cross-Stem is the pre-rename spelling, still accepted on read.
+	return r.Header.Get("X-KNIRV-Cross-DVE") == "1" || r.Header.Get("X-KNIRV-Cross-Stem") == "1"
 }
 
 // parseMatchSymbols splits a comma-separated symbols parameter. It returns an error text
@@ -68,7 +69,7 @@ func (rpc *RPCServer) matchIdeas(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	stem, ok := callerStem(w, r)
+	dve, ok := callerDVE(w, r)
 	if !ok || !rpc.requireNRV(w) {
 		return
 	}
@@ -88,15 +89,15 @@ func (rpc *RPCServer) matchIdeas(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, msg)
 		return
 	}
-	crossStem := callerCrossStem(r)
-	matches, err := rpc.nrvSystem.MatchIdeasForReader(cortex, stem, crossStem, repo, repoID, symbols)
+	crossDVE := callerCrossDVE(r)
+	matches, err := rpc.nrvSystem.MatchIdeasForReader(cortex, dve, crossDVE, repo, repoID, symbols)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	out := make([]ideaMatchWire, 0, len(matches))
 	for _, m := range matches {
-		linked := rpc.nrvSystem.ResolveLinkedIdeas(cortex, stem, crossStem, m.Idea)
+		linked := rpc.nrvSystem.ResolveLinkedIdeas(cortex, dve, crossDVE, m.Idea)
 		out = append(out, ideaMatchWire{
 			Idea:                   locator.IdeaWireFromProto(m.Idea),
 			SymbolHits:             m.SymbolHits,
@@ -106,7 +107,7 @@ func (rpc *RPCServer) matchIdeas(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"matches":  out,
-		"semantic": rpc.nrvSystem.IdeaSemanticEnabledFor(stem, cortex),
+		"semantic": rpc.nrvSystem.IdeaSemanticEnabledFor(dve, cortex),
 	})
 }
 
@@ -116,20 +117,20 @@ func (rpc *RPCServer) getIdeaLinked(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	stem, ok := callerStem(w, r)
+	dve, ok := callerDVE(w, r)
 	if !ok || !rpc.requireNRV(w) {
 		return
 	}
-	crossStem := callerCrossStem(r)
-	node, ok := rpc.nrvSystem.GetIdeaNodeForReader(cortex, stem, mux.Vars(r)["id"], crossStem)
+	crossDVE := callerCrossDVE(r)
+	node, ok := rpc.nrvSystem.GetIdeaNodeForReader(cortex, dve, mux.Vars(r)["id"], crossDVE)
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, "idea node not found")
 		return
 	}
-	linked := rpc.nrvSystem.ResolveLinkedIdeas(cortex, stem, crossStem, node)
+	linked := rpc.nrvSystem.ResolveLinkedIdeas(cortex, dve, crossDVE, node)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"id":           node.GetId(),
 		"linked_ideas": ideaWires(linked),
-		"semantic":     rpc.nrvSystem.IdeaSemanticEnabledFor(stem, cortex),
+		"semantic":     rpc.nrvSystem.IdeaSemanticEnabledFor(dve, cortex),
 	})
 }

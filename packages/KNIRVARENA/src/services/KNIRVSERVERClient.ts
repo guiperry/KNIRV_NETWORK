@@ -133,7 +133,7 @@ export type NetworkIdeaType = 'asset' | 'characteristic' | 'attribute' | 'innova
 /**
  * One idea capture for `POST /api/idea-nodes` (T-244 I5, design §3.1).
  * The Connection fields are the authorisation; the server derives the owner
- * Cortex and the capturing Stem from the Connection row, never from here.
+ * Cortex and the capturing DVE from the Connection row, never from here.
  */
 export interface NetworkIdeaInput {
   idea_type: NetworkIdeaType;
@@ -141,7 +141,7 @@ export interface NetworkIdeaInput {
   feasibility_data?: unknown;
   /** T-231 Connection id. */
   connection_id?: string;
-  /** The Connection's Stem (I1 checks it against the row). */
+  /** The Connection's DVE (I1 checks it against the row). */
   stem_id?: string;
   /** Base64 grant bound to the Connection, when the caller presents one. */
   grant?: string;
@@ -555,7 +555,7 @@ export class KNIRVSERVERClient {
    *
    * The Connection is the authorisation: `connection_id` and the Connection's
    * `stem_id` (plus the bound `grant`, base64, when presented) go in the body,
-   * and the server derives the owner Cortex and the capturing Stem from the
+   * and the server derives the owner Cortex and the capturing DVE from the
    * Connection row (design §3.1). The client never sends an owner.
    *
    * `repo_path`, `repo_id` and `symbols` tie the idea to a project;

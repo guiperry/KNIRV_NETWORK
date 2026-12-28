@@ -94,7 +94,7 @@ func (e *rtEnv) sign(t *testing.T, key byte, domain, purpose, nonce string, wind
 
 func rtRequest() RelayTicketRequest {
 	return RelayTicketRequest{
-		ConnectionID: rtConn, StemID: "stem-1", HolderPubKey: rtHolder, TargetPeerID: "peer-1",
+		ConnectionID: rtConn, DVEID: "stem-1", HolderPubKey: rtHolder, TargetPeerID: "peer-1",
 		Resource: RelayTicketResource, Audience: RelayTicketAudience, MaxSpend: "100",
 	}
 }
@@ -267,7 +267,7 @@ func TestRelayTicketScopeAndPurposeFixed(t *testing.T) {
 	e := newRTEnv(t)
 	e.enrollBoot(t)
 	req := rtRequest()
-	req.Resource = "knirv://stem/x/lease/y"
+	req.Resource = "knirv://dve/x/lease/y"
 	p := e.payer(t, rtPayerKey, req)
 	if _, err := e.issue(p, e.attest(t, rtBootKey, e.attestFor(p, req)), e.policy()); !errors.Is(err, ErrRelayTicketScope) {
 		t.Fatalf("other resource: %v, want ErrRelayTicketScope", err)

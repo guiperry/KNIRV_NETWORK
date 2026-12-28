@@ -22,22 +22,22 @@ type ProjectLinkWire struct {
 // wire with their constant values ([] and {}), and existence_check is always absent,
 // so the output matches the retired struct. Nothing stores them in the shared proto.
 type IdeaWire struct {
-	ID               string                 `json:"id"`
-	IdeaType         string                 `json:"idea_type"`
-	Description      string                 `json:"description"`
-	FeasibilityData  map[string]interface{} `json:"feasibility_data"`
-	Collaborators    []string               `json:"collaborators"`
-	Stakes           map[string]float64     `json:"stakes"`
-	Timestamp        time.Time              `json:"timestamp"`
-	Status           string                 `json:"status"`
-	OwnerCortexID    string                 `json:"owner_cortex_id"`
-	RepoPath         string                 `json:"repo_path,omitempty"`
-	Visibility       string                 `json:"visibility"`
-	Symbols          []string               `json:"symbols,omitempty"`
-	SimilarIdeaIDs   []string               `json:"similar_idea_ids,omitempty"`
-	ProjectLinks     []ProjectLinkWire      `json:"project_links,omitempty"`
-	CapturedByStemID string                 `json:"captured_by_stem_id,omitempty"`
-	RepoID           string                 `json:"repo_id,omitempty"`
+	ID              string                 `json:"id"`
+	IdeaType        string                 `json:"idea_type"`
+	Description     string                 `json:"description"`
+	FeasibilityData map[string]interface{} `json:"feasibility_data"`
+	Collaborators   []string               `json:"collaborators"`
+	Stakes          map[string]float64     `json:"stakes"`
+	Timestamp       time.Time              `json:"timestamp"`
+	Status          string                 `json:"status"`
+	OwnerCortexID   string                 `json:"owner_cortex_id"`
+	RepoPath        string                 `json:"repo_path,omitempty"`
+	Visibility      string                 `json:"visibility"`
+	Symbols         []string               `json:"symbols,omitempty"`
+	SimilarIdeaIDs  []string               `json:"similar_idea_ids,omitempty"`
+	ProjectLinks    []ProjectLinkWire      `json:"project_links,omitempty"`
+	CapturedByDVEID string                 `json:"captured_by_stem_id,omitempty"`
+	RepoID          string                 `json:"repo_id,omitempty"`
 }
 
 // IdeaWireFromProto builds the idea wire DTO. A nil node yields nil.
@@ -46,21 +46,21 @@ func IdeaWireFromProto(n *IdeaNode) *IdeaWire {
 		return nil
 	}
 	w := &IdeaWire{
-		ID:               n.GetId(),
-		IdeaType:         n.GetIdeaType(),
-		Description:      n.GetDescription(),
-		FeasibilityData:  structMapOrNil(n.GetFeasibilityData()),
-		Collaborators:    []string{},
-		Stakes:           map[string]float64{},
-		Timestamp:        timeOrZero(n.GetTimestamp()),
-		Status:           n.GetStatus(),
-		OwnerCortexID:    n.GetOwnerCortexId(),
-		RepoPath:         n.GetRepoPath(),
-		Visibility:       n.GetVisibility(),
-		Symbols:          n.GetSymbols(),
-		SimilarIdeaIDs:   n.GetSimilarIdeaIds(),
-		CapturedByStemID: n.GetCapturedByStemId(),
-		RepoID:           n.GetRepoId(),
+		ID:              n.GetId(),
+		IdeaType:        n.GetIdeaType(),
+		Description:     n.GetDescription(),
+		FeasibilityData: structMapOrNil(n.GetFeasibilityData()),
+		Collaborators:   []string{},
+		Stakes:          map[string]float64{},
+		Timestamp:       timeOrZero(n.GetTimestamp()),
+		Status:          n.GetStatus(),
+		OwnerCortexID:   n.GetOwnerCortexId(),
+		RepoPath:        n.GetRepoPath(),
+		Visibility:      n.GetVisibility(),
+		Symbols:         n.GetSymbols(),
+		SimilarIdeaIDs:  n.GetSimilarIdeaIds(),
+		CapturedByDVEID: n.GetCapturedByStemId(),
+		RepoID:          n.GetRepoId(),
 	}
 	for _, p := range n.GetProjectLinks() {
 		w.ProjectLinks = append(w.ProjectLinks, ProjectLinkWire{RepoPath: p.GetRepoPath(), Score: p.GetScore()})

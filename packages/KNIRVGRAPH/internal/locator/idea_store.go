@@ -11,7 +11,7 @@ import (
 )
 
 // Durable idea store (T-348 / T-244 design §2.3). One record per idea, stored under the
-// partition ideas/<captured_by_stem_id>/<owner_cortex_id>/<idea_id>.pb. Stem and Cortex
+// partition ideas/<captured_by_stem_id>/<owner_cortex_id>/<idea_id>.pb. DVE and Cortex
 // ids are used as literal path segments: both are validated with ValidIdeaPartitionID
 // before they become a path, so an unsafe id is refused and never hashed or rewritten.
 // Files are 0600 and partition directories 0700 (owner only).
@@ -47,11 +47,11 @@ func NewFileIdeaStore(dir string) (*FileIdeaStore, error) {
 }
 
 // recordPath returns the partition path for a record, refusing any id that is not path-safe.
-func (s *FileIdeaStore) recordPath(stemID, cortexID, ideaID string) (string, error) {
-	if !ValidIdeaPartitionID(stemID) || !ValidIdeaPartitionID(cortexID) || !ValidIdeaPartitionID(ideaID) {
+func (s *FileIdeaStore) recordPath(dveID, cortexID, ideaID string) (string, error) {
+	if !ValidIdeaPartitionID(dveID) || !ValidIdeaPartitionID(cortexID) || !ValidIdeaPartitionID(ideaID) {
 		return "", fmt.Errorf("idea store: unsafe partition or idea id")
 	}
-	return filepath.Join(s.root, stemID, cortexID, ideaID+ideaRecordSuffix), nil
+	return filepath.Join(s.root, dveID, cortexID, ideaID+ideaRecordSuffix), nil
 }
 
 // Put writes the record to its partition file. It writes a temp file and renames it, so a
@@ -87,7 +87,7 @@ func (s *FileIdeaStore) Put(node *IdeaNode) error {
 }
 
 // Load reads every record back. A record whose stored partition does not match its path
-// fails the load: a misplaced record is never silently served to the wrong owner or Stem.
+// fails the load: a misplaced record is never silently served to the wrong owner or DVE.
 func (s *FileIdeaStore) Load() ([]*IdeaNode, error) {
 	var out []*IdeaNode
 	err := filepath.WalkDir(s.root, func(path string, d fs.DirEntry, err error) error {

@@ -41,7 +41,7 @@ type IndexEntry struct {
 	Class          string `json:"class,omitempty"`
 	HumanAction    string `json:"human_action,omitempty"`
 	HumanNextPhase string `json:"human_next_phase,omitempty"`
-	// Partition is the (Stem, Cortex) partition the entry belongs to; SharedOptIn says its owner opted
+	// Partition is the (DVE, Cortex) partition the entry belongs to; SharedOptIn says its owner opted
 	// in to the shared HEAD. A contrast entry of another partition is never a precedent without opt-in.
 	Partition   string `json:"partition,omitempty"`
 	SharedOptIn bool   `json:"shared_opt_in,omitempty"`
@@ -156,7 +156,7 @@ func (idx *Index) Validate() error {
 type RetrievalConfig struct {
 	K                                                    int
 	SimilarityThreshold, ConflictThreshold, MinConsensus float32
-	// Partition is the (Stem, Cortex) partition this retriever serves. A contrast entry of another
+	// Partition is the (DVE, Cortex) partition this retriever serves. A contrast entry of another
 	// partition is a precedent only when its SharedOptIn is set (T-266 K1, OQ-4 / T-267).
 	Partition string
 }

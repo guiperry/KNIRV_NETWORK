@@ -295,9 +295,9 @@ func TestReplaySettleCaptureRefusesForgedRecord(t *testing.T) {
 	}
 	for name, edit := range map[string]func(*ledger.SpendSettleCapture){
 		"parts exceed cost": func(sc *ledger.SpendSettleCapture) { sc.Publisher = "11" },
-		"cost differs":      func(sc *ledger.SpendSettleCapture) { sc.Cost = "41"; sc.Proctor = "5" },
+		"cost differs":      func(sc *ledger.SpendSettleCapture) { sc.Cost = "41"; sc.ExpertAdvisor = "5" },
 		"unknown call":      func(sc *ledger.SpendSettleCapture) { sc.CallID = "c9" },
-		"negative part":     func(sc *ledger.SpendSettleCapture) { sc.Burn = "-1"; sc.Proctor = "25" },
+		"negative part":     func(sc *ledger.SpendSettleCapture) { sc.Burn = "-1"; sc.ExpertAdvisor = "25" },
 	} {
 		forged := good
 		edit(&forged)

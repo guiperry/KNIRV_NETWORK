@@ -4,14 +4,14 @@
 //
 // A consent record is an SDK canonical signed message (knirv.message.v1, domain
 // knirv.cortex, purpose embedding-consent) signed with the Cortex key. Its
-// payload names the Cortex, the Stem, the remote provider and a decision (allow
+// payload names the Cortex, the DVE, the remote provider and a decision (allow
 // or revoke) with a sequence number. The Cortex ID is "cortex-" +
 // hex(sha256(compressed public key)[:16]), so the signer of a record is its
 // Cortex exactly when the ID derived from the signing key is the record's
 // cortex_id: a record signed by any other key is refused.
 //
 // Records are stored as F2 records of type embedding-consent, one partition per
-// (Stem, Cortex) (T-287). The Gate reads them through Source on every call and
+// (DVE, Cortex) (T-287). The Gate reads them through Source on every call and
 // keeps no cache, so a revoke takes effect on the next embedding call. Default
 // OFF: no source, no record, an unreadable source or any doubt means no remote
 // call.
@@ -64,7 +64,7 @@ const (
 type Consent struct {
 	Schema   string `json:"schema"`
 	CortexID string `json:"cortex_id"`
-	StemID   string `json:"stem_id"`
+	DVEID    string `json:"stem_id"`
 	Provider string `json:"provider"`
 	Decision string `json:"decision"`
 	Seq      uint64 `json:"seq"`
@@ -73,10 +73,10 @@ type Consent struct {
 // Payload is the canonical JSON of c.
 func (c Consent) Payload() ([]byte, error) { return json.Marshal(c) }
 
-// Source returns the raw consent records stored for (stemID, cortexID): the
+// Source returns the raw consent records stored for (dveID, cortexID): the
 // contents of the F2 records of type RecordType in that partition.
 type Source interface {
-	EmbeddingConsentRecords(stemID, cortexID string) ([][]byte, error)
+	EmbeddingConsentRecords(dveID, cortexID string) ([][]byte, error)
 }
 
 // CortexIDFromPublicKey is the Cortex ID of a compressed secp256k1 key
@@ -138,13 +138,13 @@ type verified struct {
 	expires int64
 }
 
-// Verify checks one record for (stemID, cortexID, provider) on chainID. The
+// Verify checks one record for (dveID, cortexID, provider) on chainID. The
 // signature is checked at the record's own issue time, so an expired revoke is
 // still an authentic revoke; whether an allow is still in force is decided by
 // the Gate. It refuses everything else: malformed or oversized input, unknown
 // fields, a non-canonical payload, another domain, purpose or chain, a forged
-// signature, a signer that is not the named Cortex, another Stem or provider.
-func Verify(record []byte, chainID, stemID, cortexID, provider string) (Consent, int64, int64, error) {
+// signature, a signer that is not the named Cortex, another DVE or provider.
+func Verify(record []byte, chainID, dveID, cortexID, provider string) (Consent, int64, int64, error) {
 	if len(record) == 0 || len(record) > MaxRecordBytes {
 		return Consent{}, 0, 0, errors.New("embedding consent: record size")
 	}
@@ -177,8 +177,8 @@ func Verify(record []byte, chainID, stemID, cortexID, provider string) (Consent,
 		return Consent{}, 0, 0, errors.New("embedding consent: decision")
 	case c.Seq == 0:
 		return Consent{}, 0, 0, errors.New("embedding consent: seq")
-	case c.CortexID != cortexID || c.StemID != stemID || c.Provider != provider:
-		return Consent{}, 0, 0, errors.New("embedding consent: not for this Cortex, Stem and provider")
+	case c.CortexID != cortexID || c.DVEID != dveID || c.Provider != provider:
+		return Consent{}, 0, 0, errors.New("embedding consent: not for this Cortex, DVE and provider")
 	case CortexIDFromPublicKey(msg.PublicKey) != c.CortexID:
 		return Consent{}, 0, 0, errors.New("embedding consent: not signed by the Cortex")
 	case c.Decision == DecisionAllow && fields.ExpiresAtUnix-fields.IssuedAtUnix > int64(MaxAllowWindow/time.Second):
@@ -217,17 +217,17 @@ func NewGate(source Source, chainID, provider string) *Gate {
 // when the authentic record with the highest seq is an allow that is in force
 // (issued, not expired). At one seq a revoke wins over an allow. Records that
 // do not verify are ignored: they can neither grant nor outrank.
-func (g *Gate) RemoteEmbeddingAllowed(stemID, cortexID string) bool {
-	if g == nil || g.source == nil || g.chainID == "" || g.provider == "" || stemID == "" || cortexID == "" {
+func (g *Gate) RemoteEmbeddingAllowed(dveID, cortexID string) bool {
+	if g == nil || g.source == nil || g.chainID == "" || g.provider == "" || dveID == "" || cortexID == "" {
 		return false
 	}
-	records, err := g.source.EmbeddingConsentRecords(stemID, cortexID)
+	records, err := g.source.EmbeddingConsentRecords(dveID, cortexID)
 	if err != nil || len(records) > MaxRecords {
 		return false
 	}
 	var best *verified
 	for _, r := range records {
-		c, issued, expires, err := Verify(r, g.chainID, stemID, cortexID, g.provider)
+		c, issued, expires, err := Verify(r, g.chainID, dveID, cortexID, g.provider)
 		if err != nil {
 			continue
 		}

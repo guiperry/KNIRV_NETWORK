@@ -67,7 +67,7 @@ var (
 // RelayTicketRequest is the payload of (A), the payer's signed request.
 type RelayTicketRequest struct {
 	ConnectionID  string `json:"connection_id"`
-	StemID        string `json:"stem_id"`
+	DVEID         string `json:"stem_id"`
 	HolderPubKey  string `json:"holder_pubkey"`
 	TargetPeerID  string `json:"target_peer_id"`
 	Resource      string `json:"resource"`

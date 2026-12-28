@@ -25,11 +25,11 @@ const (
 )
 
 // RemoteEmbeddingConsent answers whether the owner of a Cortex consented to the
-// idea text it captured on a Stem being embedded by the remote provider (OQ-43 B,
-// per Cortex; T-355: an owner-signed record per (Stem, Cortex), embedconsent.Gate).
+// idea text it captured on a DVE being embedded by the remote provider (OQ-43 B,
+// per Cortex; T-355: an owner-signed record per (DVE, Cortex), embedconsent.Gate).
 // It is asked on every embedding call, so a revoke applies to the next call.
 type RemoteEmbeddingConsent interface {
-	RemoteEmbeddingAllowed(stemID, cortexID string) bool
+	RemoteEmbeddingAllowed(dveID, cortexID string) bool
 }
 
 // NoRemoteEmbeddingConsent refuses every Cortex. It is the consent source until an
@@ -72,11 +72,11 @@ func (nrv *LocatorSystem) SetIdeaEmbeddingProvider(ep EmbeddingProvider, localit
 }
 
 // ideaEmbedderFor returns the provider that may embed the idea text owner
-// captured on stem, or nil.
+// captured on dve, or nil.
 // With no SetIdeaEmbeddingProvider it returns nil: semantic is off. There is no
 // fallback to SetEmbeddingProvider, a general embedder that is never consent-checked
 // for idea text (T-350 n1, SUP option a).
-func (nrv *LocatorSystem) ideaEmbedderFor(stem, owner string) EmbeddingProvider {
+func (nrv *LocatorSystem) ideaEmbedderFor(dve, owner string) EmbeddingProvider {
 	nrv.ideaEmb.mu.RLock()
 	ep, locality, consent := nrv.ideaEmb.provider, nrv.ideaEmb.locality, nrv.ideaEmb.consent
 	nrv.ideaEmb.mu.RUnlock()
@@ -86,15 +86,15 @@ func (nrv *LocatorSystem) ideaEmbedderFor(stem, owner string) EmbeddingProvider 
 	if locality == IdeaEmbeddingLocal {
 		return ep
 	}
-	if locality == IdeaEmbeddingRemote && stem != "" && owner != "" && consent != nil && consent.RemoteEmbeddingAllowed(stem, owner) {
+	if locality == IdeaEmbeddingRemote && dve != "" && owner != "" && consent != nil && consent.RemoteEmbeddingAllowed(dve, owner) {
 		return ep
 	}
 	return nil
 }
 
 // IdeaSemanticEnabledFor reports whether idea semantic matching is on for the
-// Cortex on the Stem: true only when its idea text may be embedded (§3.4: never
+// Cortex on the DVE: true only when its idea text may be embedded (§3.4: never
 // claimed).
-func (nrv *LocatorSystem) IdeaSemanticEnabledFor(stemID, cortexID string) bool {
-	return nrv.ideaEmbedderFor(stemID, cortexID) != nil
+func (nrv *LocatorSystem) IdeaSemanticEnabledFor(dveID, cortexID string) bool {
+	return nrv.ideaEmbedderFor(dveID, cortexID) != nil
 }

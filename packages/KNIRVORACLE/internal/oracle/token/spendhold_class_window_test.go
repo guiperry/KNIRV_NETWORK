@@ -25,7 +25,7 @@ func TestDisputeWindowPerClassMatures(t *testing.T) {
 	if err := env.nrn.SetDisputeWindowForClass(ledger.SpendClassConnection, classWindowRouting); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.nrn.SetDisputeWindowForClass(ledger.SpendClassStemRental, classWindowRental); err != nil {
+	if err := env.nrn.SetDisputeWindowForClass(ledger.SpendClassDVERental, classWindowRental); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
@@ -41,7 +41,7 @@ func TestDisputeWindowPerClassMatures(t *testing.T) {
 
 	rentHold := spendHoldID("cw-rent")
 	hold, signed := env.signBondHold(t, rentHold, 100, now.Add(48*time.Hour))
-	if err := env.nrn.SpendHoldForClass("cw-rent", rentHold, ledger.SpendClassStemRental, hold, signed, now); err != nil {
+	if err := env.nrn.SpendHoldForClass("cw-rent", rentHold, ledger.SpendClassDVERental, hold, signed, now); err != nil {
 		t.Fatalf("rental hold: %v", err)
 	}
 	if err := env.nrn.CaptureWithReceipt(rentHold, "c2", "r2", big.NewInt(40), now); err != nil {
@@ -63,7 +63,7 @@ func TestDisputeWindowMissingClassRefused(t *testing.T) {
 	now := time.Now()
 	rentHold := spendHoldID("cw-rent-missing")
 	hold, signed := env.signBondHold(t, rentHold, 100, now.Add(48*time.Hour))
-	if err := env.nrn.SpendHoldForClass("cw-rent-missing", rentHold, ledger.SpendClassStemRental, hold, signed, now); err != nil {
+	if err := env.nrn.SpendHoldForClass("cw-rent-missing", rentHold, ledger.SpendClassDVERental, hold, signed, now); err != nil {
 		t.Fatalf("rental hold: %v", err)
 	}
 	err := env.nrn.CaptureWithReceipt(rentHold, "c1", "r1", big.NewInt(40), now)

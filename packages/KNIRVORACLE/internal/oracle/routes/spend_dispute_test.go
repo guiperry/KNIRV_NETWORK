@@ -192,7 +192,7 @@ func TestRentalReplaySameLeaseAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sh.Class != ledger.SpendClassStemRental {
+	if sh.Class != ledger.SpendClassDVERental {
 		t.Fatalf("lease spend hold class = %q, want stem_rental", sh.Class)
 	}
 }
@@ -225,7 +225,7 @@ func TestRentalRetryAfterHoldsOpened(t *testing.T) {
 	if err := tok.RentalDepositHold("rental:lease-retry", parts.DepositHold, depSigned, now); err != nil {
 		t.Fatalf("deposit hold: %v", err)
 	}
-	if err := tok.SpendHoldForClass(conn, parts.SpendHoldID, ledger.SpendClassStemRental, parts.SpendHold, spSigned, now); err != nil {
+	if err := tok.SpendHoldForClass(conn, parts.SpendHoldID, ledger.SpendClassDVERental, parts.SpendHold, spSigned, now); err != nil {
 		t.Fatalf("spend hold: %v", err)
 	}
 	after := e.balance()

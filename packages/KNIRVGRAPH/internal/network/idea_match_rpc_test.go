@@ -9,14 +9,14 @@ import (
 	"testing"
 )
 
-// T-349 I3 HTTP checks: owner-scoped match, header rules, cross-Stem flag, symbol caps.
+// T-349 I3 HTTP checks: owner-scoped match, header rules, cross-DVE flag, symbol caps.
 
-func createIdeaForTest(t *testing.T, h http.Handler, cortex, stem, repo string) {
+func createIdeaForTest(t *testing.T, h http.Handler, cortex, dve, repo string) {
 	t.Helper()
 	body := ideaBody(cortex)
 	body["repo_path"] = repo
 	body["visibility"] = "private"
-	rec := doIdeaCall(t, h, "POST", "/graph/ideas", cortex, stem, body)
+	rec := doIdeaCall(t, h, "POST", "/graph/ideas", cortex, dve, body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create idea: %d %s", rec.Code, rec.Body.String())
 	}
@@ -72,21 +72,21 @@ func TestMatchRequiresCortexHeader(t *testing.T) {
 	}
 }
 
-func TestMatchRequiresStemHeader(t *testing.T) {
+func TestMatchRequiresDVEHeader(t *testing.T) {
 	t.Setenv("KNIRV_INTERNAL_AUTH_TOKEN", "secret")
 	h := contextIdeaRouter(t, true)
 	rec := doIdeaCall(t, h, "GET", "/graph/ideas/match?repo=/home/dev/app", "cortex-a", "", nil)
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("match without Stem header: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("match without DVE header: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
-func TestIdeaGetRequiresStemHeader(t *testing.T) {
+func TestIdeaGetRequiresDVEHeader(t *testing.T) {
 	t.Setenv("KNIRV_INTERNAL_AUTH_TOKEN", "secret")
 	h := contextIdeaRouter(t, true)
 	rec := doIdeaCall(t, h, "GET", "/graph/ideas/anything", "cortex-a", "", nil)
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("get without Stem header: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("get without DVE header: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -99,7 +99,7 @@ func TestMatchMarksSemanticOffWithoutProvider(t *testing.T) {
 	}
 }
 
-func TestIdeaCrossStemHeaderExactOne(t *testing.T) {
+func TestIdeaCrossDVEHeaderExactOne(t *testing.T) {
 	t.Setenv("KNIRV_INTERNAL_AUTH_TOKEN", "secret")
 	h := contextIdeaRouter(t, true)
 	createIdeaForTest(t, h, "cortex-a", "stem-s1", "/home/dev/app")
@@ -108,9 +108,9 @@ func TestIdeaCrossStemHeaderExactOne(t *testing.T) {
 		req := httptest.NewRequest("GET", "/graph/ideas/match?repo=/home/dev/app", nil)
 		req.Header.Set("X-KNIRV-Internal-Token", "secret")
 		req.Header.Set("X-KNIRV-Cortex-ID", "cortex-a")
-		req.Header.Set("X-KNIRV-Stem-ID", "stem-s2")
+		req.Header.Set("X-KNIRV-DVE-ID", "stem-s2")
 		if flag != "" {
-			req.Header.Set("X-KNIRV-Cross-Stem", flag)
+			req.Header.Set("X-KNIRV-Cross-DVE", flag)
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -125,7 +125,7 @@ func TestIdeaCrossStemHeaderExactOne(t *testing.T) {
 		}
 	}
 	if n := list("1"); n != 1 {
-		t.Fatalf("flag 1 must widen to the owner's other Stem, got %d", n)
+		t.Fatalf("flag 1 must widen to the owner's other DVE, got %d", n)
 	}
 }
 

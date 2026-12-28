@@ -1,7 +1,7 @@
 package tunnel
 
 // Lease admission on the public relay (T-232 W4 = design v2 G1b). A relay message
-// may carry a LeaseID: it SELECTS a Stem lease, it is not a credential. The
+// may carry a LeaseID: it SELECTS a DVE lease, it is not a credential. The
 // root-signed resource ticket must then name exactly the lease resource
 //
 //	<lease_resource_prefix><targetPeerId>/lease/<leaseId>

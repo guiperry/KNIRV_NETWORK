@@ -35,8 +35,8 @@ func ideaCandidateRefusal(owner string, other *IdeaNode) string {
 // embedIdeaText vectorises owner's idea text with the provider that may see it
 // (ideaEmbedderFor, T-244 I4 / OQ-43 B). It returns nil, with no error, when no
 // provider may embed it or text is empty.
-func (nrv *LocatorSystem) embedIdeaText(stem, owner, text string) ([]float64, error) {
-	ep := nrv.ideaEmbedderFor(stem, owner)
+func (nrv *LocatorSystem) embedIdeaText(dve, owner, text string) ([]float64, error) {
+	ep := nrv.ideaEmbedderFor(dve, owner)
 	if ep == nil || text == "" {
 		return nil, nil
 	}
@@ -62,8 +62,8 @@ func (nrv *LocatorSystem) semanticMatchLocked(node *IdeaNode, descVec, pathVec [
 			refused++
 			continue
 		}
-		// T-348 / design §2.3: an idea link never crosses a Stem partition. Same-owner ideas
-		// from another Stem are not linked (their IDs would reveal them).
+		// T-348 / design §2.3: an idea link never crosses a DVE partition. Same-owner ideas
+		// from another DVE are not linked (their IDs would reveal them).
 		if nrv.ideaNodes[id].GetCapturedByStemId() != node.GetCapturedByStemId() {
 			continue
 		}

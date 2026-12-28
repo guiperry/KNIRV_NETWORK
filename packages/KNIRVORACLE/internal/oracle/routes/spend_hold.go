@@ -200,8 +200,8 @@ func (r *OracleRoutes) handleSpendClose(w http.ResponseWriter, req *http.Request
 // both kinds. A "payer" dispute must also carry the payer's SDK-signed envelope
 // over the canonical SpendDisputeRequest; the Oracle verifies it and the signer
 // must be the hold's operator, so the token alone can never file one. A
-// "reconciler" dispute is the Proctor's finding; it can only lower what the
-// Proctor is paid, and its finding id is logged.
+// "reconciler" dispute is the Expert Advisor's finding; it can only lower what the
+// Expert Advisor is paid, and its finding id is logged.
 func (r *OracleRoutes) handleSpendDispute(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)

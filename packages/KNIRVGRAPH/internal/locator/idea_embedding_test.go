@@ -31,32 +31,32 @@ func (c countingEmbedder) EmbedBatch(texts []string) ([][]float64, error) {
 
 type consentFor map[string]bool
 
-// consentFor grants per Cortex on the Stem testStem only (T-355: consent is per (Stem, Cortex)).
-func (c consentFor) RemoteEmbeddingAllowed(stemID, cortexID string) bool {
-	return stemID == testStem && c[cortexID]
+// consentFor grants per Cortex on the DVE testDVE only (T-355: consent is per (DVE, Cortex)).
+func (c consentFor) RemoteEmbeddingAllowed(dveID, cortexID string) bool {
+	return dveID == testDVE && c[cortexID]
 }
 
-const testStem = "stem-a"
+const testDVE = "stem-a"
 
-func mustIdeaOnStem(t *testing.T, n *LocatorSystem, stem, owner, desc string) *IdeaNode {
+func mustIdeaOnDVE(t *testing.T, n *LocatorSystem, dve, owner, desc string) *IdeaNode {
 	t.Helper()
-	node, err := n.CreateIdeaNode("feature", desc, nil, IdeaOwnership{OwnerCortexID: owner, Visibility: IdeaVisibilityPrivate, CapturedByStemID: stem})
+	node, err := n.CreateIdeaNode("feature", desc, nil, IdeaOwnership{OwnerCortexID: owner, Visibility: IdeaVisibilityPrivate, CapturedByDVEID: dve})
 	if err != nil {
 		t.Fatalf("create idea: %v", err)
 	}
 	return node
 }
 
-func similarPairOn(t *testing.T, n *LocatorSystem, stem, owner string) (first, second *IdeaNode) {
+func similarPairOn(t *testing.T, n *LocatorSystem, dve, owner string) (first, second *IdeaNode) {
 	t.Helper()
-	first = mustIdeaOnStem(t, n, stem, owner, "retry queue for failed uploads")
-	second = mustIdeaOnStem(t, n, stem, owner, "retry queue for failed uploads with backoff")
+	first = mustIdeaOnDVE(t, n, dve, owner, "retry queue for failed uploads")
+	second = mustIdeaOnDVE(t, n, dve, owner, "retry queue for failed uploads with backoff")
 	return first, second
 }
 
 func similarPair(t *testing.T, n *LocatorSystem, owner string) (first, second *IdeaNode) {
 	t.Helper()
-	return similarPairOn(t, n, testStem, owner)
+	return similarPairOn(t, n, testDVE, owner)
 }
 
 // Design I4 test: a configured local provider turns idea semantic matching on.
@@ -66,7 +66,7 @@ func TestIdeaSemanticOnWithProvider(t *testing.T) {
 	if err := n.SetIdeaEmbeddingProvider(ep, IdeaEmbeddingLocal, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !n.IdeaSemanticEnabledFor(testStem, "cortex-a") {
+	if !n.IdeaSemanticEnabledFor(testDVE, "cortex-a") {
 		t.Fatal("local provider: semantic reported off")
 	}
 	first, second := similarPair(t, n, "cortex-a")
@@ -81,7 +81,7 @@ func TestIdeaSemanticOnWithProvider(t *testing.T) {
 // Design I4 test: with no provider, semantic matching is off and reported off.
 func TestIdeaSemanticOffWithoutProvider(t *testing.T) {
 	n := NewLocatorSystem("test-peer", nil)
-	if n.IdeaSemanticEnabledFor(testStem, "cortex-a") {
+	if n.IdeaSemanticEnabledFor(testDVE, "cortex-a") {
 		t.Fatal("no provider: semantic reported on")
 	}
 	_, second := similarPair(t, n, "cortex-a")
@@ -98,13 +98,13 @@ func TestRemoteIdeaEmbeddingNeedsCortexConsent(t *testing.T) {
 	if err := n.SetIdeaEmbeddingProvider(ep, IdeaEmbeddingRemote, consentFor{"cortex-a": true}); err != nil {
 		t.Fatal(err)
 	}
-	if !n.IdeaSemanticEnabledFor(testStem, "cortex-a") {
+	if !n.IdeaSemanticEnabledFor(testDVE, "cortex-a") {
 		t.Fatal("remote with consent: cortex-a semantic off")
 	}
-	if n.IdeaSemanticEnabledFor(testStem, "cortex-b") {
+	if n.IdeaSemanticEnabledFor(testDVE, "cortex-b") {
 		t.Fatal("remote without consent: cortex-b semantic claimed")
 	}
-	if n.IdeaSemanticEnabledFor(testStem, "") {
+	if n.IdeaSemanticEnabledFor(testDVE, "") {
 		t.Fatal("remote provider: semantic claimed with no Cortex named")
 	}
 	_, second := similarPair(t, n, "cortex-b")
@@ -134,7 +134,7 @@ func TestRemoteIdeaEmbeddingRequiresConsentSource(t *testing.T) {
 	if err := n.SetIdeaEmbeddingProvider(ep, IdeaEmbeddingRemote, NoRemoteEmbeddingConsent{}); err != nil {
 		t.Fatal(err)
 	}
-	if n.IdeaSemanticEnabledFor(testStem, "cortex-a") {
+	if n.IdeaSemanticEnabledFor(testDVE, "cortex-a") {
 		t.Fatal("NoRemoteEmbeddingConsent: semantic claimed")
 	}
 }
@@ -148,7 +148,7 @@ func TestRemoteRefusalNeverFallsBack(t *testing.T) {
 	if err := n.SetIdeaEmbeddingProvider(remote, IdeaEmbeddingRemote, NoRemoteEmbeddingConsent{}); err != nil {
 		t.Fatal(err)
 	}
-	if n.IdeaSemanticEnabledFor(testStem, "cortex-a") {
+	if n.IdeaSemanticEnabledFor(testDVE, "cortex-a") {
 		t.Fatal("refused remote: fell back to the injected provider")
 	}
 	similarPair(t, n, "cortex-a")
@@ -162,7 +162,7 @@ func TestLegacyEmbeddingProviderIsNotUsedForIdeas(t *testing.T) {
 	n := NewLocatorSystem("test-peer", nil)
 	legacy, legacyCalls := newCounting(t)
 	n.SetEmbeddingProvider(legacy)
-	if n.IdeaSemanticEnabledFor(testStem, "cortex-a") {
+	if n.IdeaSemanticEnabledFor(testDVE, "cortex-a") {
 		t.Fatal("legacy provider without SetIdeaEmbeddingProvider: semantic claimed")
 	}
 	similarPair(t, n, "cortex-a")
@@ -171,23 +171,23 @@ func TestLegacyEmbeddingProviderIsNotUsedForIdeas(t *testing.T) {
 	}
 }
 
-// T-355: consent is per (Stem, Cortex): a Cortex's consent on one Stem is not
-// used for the idea text it captures on another Stem.
-func TestRemoteConsentIsPerStem(t *testing.T) {
+// T-355: consent is per (DVE, Cortex): a Cortex's consent on one DVE is not
+// used for the idea text it captures on another DVE.
+func TestRemoteConsentIsPerDVE(t *testing.T) {
 	n := NewLocatorSystem("test-peer", nil)
 	ep, calls := newCounting(t)
 	if err := n.SetIdeaEmbeddingProvider(ep, IdeaEmbeddingRemote, consentFor{"cortex-a": true}); err != nil {
 		t.Fatal(err)
 	}
 	if n.IdeaSemanticEnabledFor("stem-b", "cortex-a") {
-		t.Fatal("other Stem: semantic claimed from stem-a's consent")
+		t.Fatal("other DVE: semantic claimed from stem-a's consent")
 	}
 	similarPairOn(t, n, "stem-b", "cortex-a")
 	if got := calls.Load(); got != 0 {
-		t.Fatalf("other Stem: idea text sent %d times on stem-a's consent", got)
+		t.Fatalf("other DVE: idea text sent %d times on stem-a's consent", got)
 	}
 	similarPairOn(t, n, "", "cortex-a")
 	if got := calls.Load(); got != 0 {
-		t.Fatalf("no Stem: idea text sent %d times", got)
+		t.Fatalf("no DVE: idea text sent %d times", got)
 	}
 }

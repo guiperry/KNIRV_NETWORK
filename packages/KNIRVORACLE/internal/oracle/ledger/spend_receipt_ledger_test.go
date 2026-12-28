@@ -24,7 +24,7 @@ func signedCapture(call, cost string, seq uint64, sha string) SpendCapture {
 	return SpendCapture{
 		HoldID: "spend:c1", CallID: call, Cost: cost, ReceiptID: "rcpt-" + call,
 		TicketID: "t1", ResourceID: "r", ResourceSeq: seq, RecordSHA256: sha,
-		Burn: "0", Publisher: "0", Host: "0", Proctor: "0",
+		Burn: "0", Publisher: "0", Host: "0", ExpertAdvisor: "0",
 	}
 }
 

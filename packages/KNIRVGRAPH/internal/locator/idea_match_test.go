@@ -9,9 +9,9 @@ func linkIdeasForTest(n *LocatorSystem, from *IdeaNode, to ...string) {
 	n.ideaNodes[from.GetId()].SimilarIdeaIds = append([]string(nil), to...)
 }
 
-func mustIdeaStem(t *testing.T, n *LocatorSystem, owner, stem, desc string) *IdeaNode {
+func mustIdeaDVE(t *testing.T, n *LocatorSystem, owner, dve, desc string) *IdeaNode {
 	t.Helper()
-	node, err := n.CreateIdeaNode("feature", desc, nil, IdeaOwnership{OwnerCortexID: owner, CapturedByStemID: stem})
+	node, err := n.CreateIdeaNode("feature", desc, nil, IdeaOwnership{OwnerCortexID: owner, CapturedByDVEID: dve})
 	if err != nil {
 		t.Fatalf("create idea: %v", err)
 	}
@@ -20,9 +20,9 @@ func mustIdeaStem(t *testing.T, n *LocatorSystem, owner, stem, desc string) *Ide
 
 func TestLinkedIdeaResolveDropsCrossOwner(t *testing.T) {
 	n := NewLocatorSystem("peer", nil)
-	src := mustIdeaStem(t, n, "cortex-a", "stem-s1", "source")
-	own := mustIdeaStem(t, n, "cortex-a", "stem-s1", "own linked")
-	other := mustIdeaStem(t, n, "cortex-b", "stem-s1", "other owner")
+	src := mustIdeaDVE(t, n, "cortex-a", "stem-s1", "source")
+	own := mustIdeaDVE(t, n, "cortex-a", "stem-s1", "own linked")
+	other := mustIdeaDVE(t, n, "cortex-b", "stem-s1", "other owner")
 	linkIdeasForTest(n, src, own.GetId(), other.GetId())
 
 	got := n.ResolveLinkedIdeas("cortex-a", "stem-s1", false, n.ideaNodes[src.GetId()])
@@ -31,28 +31,28 @@ func TestLinkedIdeaResolveDropsCrossOwner(t *testing.T) {
 	}
 }
 
-func TestLinkedIdeaResolveDropsOtherStem(t *testing.T) {
+func TestLinkedIdeaResolveDropsOtherDVE(t *testing.T) {
 	n := NewLocatorSystem("peer", nil)
-	src := mustIdeaStem(t, n, "cortex-a", "stem-s1", "source")
-	sameStem := mustIdeaStem(t, n, "cortex-a", "stem-s1", "same stem")
-	otherStem := mustIdeaStem(t, n, "cortex-a", "stem-s2", "other stem")
-	linkIdeasForTest(n, src, sameStem.GetId(), otherStem.GetId())
+	src := mustIdeaDVE(t, n, "cortex-a", "stem-s1", "source")
+	sameDVE := mustIdeaDVE(t, n, "cortex-a", "stem-s1", "same dve")
+	otherDVE := mustIdeaDVE(t, n, "cortex-a", "stem-s2", "other dve")
+	linkIdeasForTest(n, src, sameDVE.GetId(), otherDVE.GetId())
 
 	got := n.ResolveLinkedIdeas("cortex-a", "stem-s1", false, n.ideaNodes[src.GetId()])
-	if len(got) != 1 || got[0].GetId() != sameStem.GetId() {
-		t.Fatalf("other Stem link must be dropped, got %d links", len(got))
+	if len(got) != 1 || got[0].GetId() != sameDVE.GetId() {
+		t.Fatalf("other DVE link must be dropped, got %d links", len(got))
 	}
-	// crossStem widens the read to the owner's other Stems (OQ-41 = C, per request).
+	// crossDVE widens the read to the owner's other DVEs (OQ-41 = C, per request).
 	wide := n.ResolveLinkedIdeas("cortex-a", "stem-s1", true, n.ideaNodes[src.GetId()])
 	if len(wide) != 2 {
-		t.Fatalf("crossStem read should resolve both links, got %d", len(wide))
+		t.Fatalf("crossDVE read should resolve both links, got %d", len(wide))
 	}
 }
 
 func TestLinkedIdeaResolveDropsPublic(t *testing.T) {
 	n := NewLocatorSystem("peer", nil)
-	src := mustIdeaStem(t, n, "cortex-a", "stem-s1", "source")
-	pub, err := n.CreateIdeaNode("feature", "public one", nil, IdeaOwnership{OwnerCortexID: "cortex-a", CapturedByStemID: "stem-s1", Visibility: IdeaVisibilityPublic})
+	src := mustIdeaDVE(t, n, "cortex-a", "stem-s1", "source")
+	pub, err := n.CreateIdeaNode("feature", "public one", nil, IdeaOwnership{OwnerCortexID: "cortex-a", CapturedByDVEID: "stem-s1", Visibility: IdeaVisibilityPublic})
 	if err != nil {
 		t.Fatalf("create public idea: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestLinkedIdeaResolveDropsPublic(t *testing.T) {
 
 func TestMatchIdeasForReaderBoundaryAndPartition(t *testing.T) {
 	n := NewLocatorSystem("peer", nil)
-	if _, err := n.CreateIdeaNode("feature", "app idea", nil, IdeaOwnership{OwnerCortexID: "cortex-a", CapturedByStemID: "stem-s1", RepoPath: "/home/dev/app"}); err != nil {
+	if _, err := n.CreateIdeaNode("feature", "app idea", nil, IdeaOwnership{OwnerCortexID: "cortex-a", CapturedByDVEID: "stem-s1", RepoPath: "/home/dev/app"}); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
@@ -86,9 +86,9 @@ func TestMatchIdeasForReaderBoundaryAndPartition(t *testing.T) {
 		}
 	}
 	if got, _ := n.MatchIdeasForReader("cortex-a", "stem-s2", false, "/home/dev/app", "", nil); len(got) != 0 {
-		t.Fatalf("other Stem must not match without crossStem, got %d", len(got))
+		t.Fatalf("other DVE must not match without crossDVE, got %d", len(got))
 	}
 	if got, _ := n.MatchIdeasForReader("cortex-a", "stem-s2", true, "/home/dev/app", "", nil); len(got) != 1 {
-		t.Fatalf("crossStem must match the owner's other Stem, got %d", len(got))
+		t.Fatalf("crossDVE must match the owner's other DVE, got %d", len(got))
 	}
 }

@@ -144,9 +144,9 @@ func spendSplitAddr(role string) types.Address {
 }
 
 // spendSplit divides a captured cost per pivot §7: 50% burn, 25% publisher,
-// 15% host, 10% proctor. The proctor receives the rounding remainder so the four
+// 15% host, 10% expert advisor. The expert advisor receives the rounding remainder so the four
 // parts always sum exactly to cost.
-func spendSplit(cost *big.Int) (burn, publisher, host, proctor *big.Int) {
+func spendSplit(cost *big.Int) (burn, publisher, host, expertAdvisor *big.Int) {
 	if cost == nil || cost.Sign() <= 0 {
 		return big.NewInt(0), big.NewInt(0), big.NewInt(0), big.NewInt(0)
 	}
@@ -156,8 +156,8 @@ func spendSplit(cost *big.Int) (burn, publisher, host, proctor *big.Int) {
 	publisher.Div(publisher, big.NewInt(100))
 	host = new(big.Int).Mul(cost, big.NewInt(15))
 	host.Div(host, big.NewInt(100))
-	proctor = new(big.Int).Sub(cost, new(big.Int).Add(burn, new(big.Int).Add(publisher, host)))
-	return burn, publisher, host, proctor
+	expertAdvisor = new(big.Int).Sub(cost, new(big.Int).Add(burn, new(big.Int).Add(publisher, host)))
+	return burn, publisher, host, expertAdvisor
 }
 
 // SpendHold opens a per-Connection spend hold. It reuses the bond Hold to escrow
@@ -184,10 +184,10 @@ func (n *NRN) SpendHold(connectionID, holdID string, hold knirvsigning.BondHold,
 
 // SpendHoldForClass is SpendHold with the hold's class named by the caller's
 // route, never by a request body: /spend/hold passes SpendClassConnection and
-// the rental route SpendClassStemRental. A re-open of an existing hold under
+// the rental route SpendClassDVERental. A re-open of an existing hold under
 // another class is refused with ErrSpendHoldMismatch (T-235 v2.1-R6).
 func (n *NRN) SpendHoldForClass(connectionID, holdID, class string, hold knirvsigning.BondHold, signed knirvsigning.SignedMessage, now time.Time) error {
-	if class != ledger.SpendClassConnection && class != ledger.SpendClassStemRental && class != ledger.SpendClassPaidSkill {
+	if class != ledger.SpendClassConnection && class != ledger.SpendClassDVERental && class != ledger.SpendClassPaidSkill {
 		return fmt.Errorf("spend hold: %w (class %q)", ErrSpendClassInvalid, class)
 	}
 	if connectionID == "" {
@@ -340,11 +340,11 @@ func (n *NRN) captureBound(holdID, callID, receiptID string, cost *big.Int, now 
 		return n.reserveLocked(sh, callID, receiptID, cost, now)
 	}
 
-	burn, publisher, host, proctor := spendSplit(cost)
+	burn, publisher, host, expertAdvisor := spendSplit(cost)
 	burnAddr := spendSplitAddr("burn")
 	pubAddr := spendSplitAddr("publisher")
 	hostAddr := spendSplitAddr("host")
-	procAddr := spendSplitAddr("proctor")
+	expertAdvisorAddr := spendSplitAddr("proctor")
 	// The escrow must cover the whole cost before anything is recorded or moved.
 	// The four parts sum exactly to cost, so once this passes no move below can fail.
 	if cost.Sign() > 0 {
@@ -359,8 +359,8 @@ func (n *NRN) captureBound(holdID, callID, receiptID string, cost *big.Int, now 
 			TicketID: bind.ticketIDOrEmpty(), ResourceID: bind.resourceIDOrEmpty(),
 			ResourceSeq: bind.seqOrZero(), RecordSHA256: bind.digestOrEmpty(),
 			EscrowAddr: sh.EscrowAddr.String(),
-			Burn:       burn.String(), Publisher: publisher.String(), Host: host.String(), Proctor: proctor.String(),
-			BurnAddr: burnAddr.String(), PubAddr: pubAddr.String(), HostAddr: hostAddr.String(), ProcAddr: procAddr.String(),
+			Burn:       burn.String(), Publisher: publisher.String(), Host: host.String(), ExpertAdvisor: expertAdvisor.String(),
+			BurnAddr: burnAddr.String(), PubAddr: pubAddr.String(), HostAddr: hostAddr.String(), ExpertAdvisorAddr: expertAdvisorAddr.String(),
 		}},
 	}); err != nil {
 		return fmt.Errorf("spend capture: record: %w", err)
@@ -369,7 +369,7 @@ func (n *NRN) captureBound(holdID, callID, receiptID string, cost *big.Int, now 
 	for _, part := range []struct {
 		to     types.Address
 		amount *big.Int
-	}{{burnAddr, burn}, {pubAddr, publisher}, {hostAddr, host}, {procAddr, proctor}} {
+	}{{burnAddr, burn}, {pubAddr, publisher}, {hostAddr, host}, {expertAdvisorAddr, expertAdvisor}} {
 		if part.amount.Sign() <= 0 {
 			continue
 		}

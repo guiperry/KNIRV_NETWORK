@@ -275,12 +275,12 @@ func Apply(s *State, r Record) error {
 				return fmt.Errorf("spend_capture host: %w", err)
 			}
 		}
-		if c.Proctor != "" && c.Proctor != "0" {
-			if err := subFromBalance(s, c.EscrowAddr, c.Proctor); err != nil {
-				return fmt.Errorf("spend_capture proctor: %w", err)
+		if c.ExpertAdvisor != "" && c.ExpertAdvisor != "0" {
+			if err := subFromBalance(s, c.EscrowAddr, c.ExpertAdvisor); err != nil {
+				return fmt.Errorf("spend_capture expertAdvisor: %w", err)
 			}
-			if err := addToBalance(s, c.ProcAddr, c.Proctor); err != nil {
-				return fmt.Errorf("spend_capture proctor: %w", err)
+			if err := addToBalance(s, c.ExpertAdvisorAddr, c.ExpertAdvisor); err != nil {
+				return fmt.Errorf("spend_capture expertAdvisor: %w", err)
 			}
 		}
 		sh.Spent = addDecimal(sh.Spent, c.Cost)
@@ -390,7 +390,7 @@ func Apply(s *State, r Record) error {
 		if sc.EscrowAddr != sh.EscrowAddr {
 			return fmt.Errorf("spend_settle_capture: escrow %q is not hold %q's escrow", sc.EscrowAddr, sc.HoldID)
 		}
-		parts := [4][2]string{{sc.Burn, sc.BurnAddr}, {sc.Publisher, sc.PubAddr}, {sc.Host, sc.HostAddr}, {sc.Proctor, sc.ProcAddr}}
+		parts := [4][2]string{{sc.Burn, sc.BurnAddr}, {sc.Publisher, sc.PubAddr}, {sc.Host, sc.HostAddr}, {sc.ExpertAdvisor, sc.ExpertAdvisorAddr}}
 		total := "0"
 		for _, p := range parts {
 			if strings.HasPrefix(p[0], "-") {

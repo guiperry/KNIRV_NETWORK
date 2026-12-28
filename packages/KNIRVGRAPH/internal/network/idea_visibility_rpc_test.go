@@ -26,19 +26,19 @@ func doJSONAs(t *testing.T, h http.Handler, method, path, token, cortex string, 
 	}
 	if cortex != "" {
 		req.Header.Set("X-KNIRV-Cortex-ID", cortex)
-		// T-348: every idea call carries a Stem. Tests use one Stem per Cortex unless they
-		// set their own via doJSONAsStem.
-		req.Header.Set("X-KNIRV-Stem-ID", "stem-"+cortex)
+		// T-348: every idea call carries a DVE. Tests use one DVE per Cortex unless they
+		// set their own via doJSONAsDVE.
+		req.Header.Set("X-KNIRV-DVE-ID", "stem-"+cortex)
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
 }
 
-// TestPersonalStemNeverSeesWorkIdea is the Story 4 acceptance check: a work
-// idea captured for the work Cortex is invisible to the personal Cortex's Stem,
+// TestPersonalDVENeverSeesWorkIdea is the Story 4 acceptance check: a work
+// idea captured for the work Cortex is invisible to the personal Cortex's DVE,
 // both in the list and by ID.
-func TestPersonalStemNeverSeesWorkIdea(t *testing.T) {
+func TestPersonalDVENeverSeesWorkIdea(t *testing.T) {
 	t.Setenv("KNIRV_INTERNAL_AUTH_TOKEN", "secret")
 	h := contextIdeaRouter(t, true)
 	rec := doJSONAs(t, h, "POST", "/graph/ideas", "secret", "cortex-work", map[string]interface{}{
@@ -58,10 +58,10 @@ func TestPersonalStemNeverSeesWorkIdea(t *testing.T) {
 	}
 	_ = json.Unmarshal(lr.Body.Bytes(), &list)
 	if len(list) != 0 {
-		t.Fatalf("personal Stem saw %d ideas, want 0", len(list))
+		t.Fatalf("personal DVE saw %d ideas, want 0", len(list))
 	}
 	if rec := doJSONAs(t, h, "GET", "/graph/ideas/"+work.ID, "secret", "cortex-personal", nil); rec.Code != http.StatusNotFound {
-		t.Fatalf("personal Stem read work idea by id: %d", rec.Code)
+		t.Fatalf("personal DVE read work idea by id: %d", rec.Code)
 	}
 	var mine []locator.IdeaWire
 	_ = json.Unmarshal(doJSONAs(t, h, "GET", "/graph/ideas", "secret", "cortex-work", nil).Body.Bytes(), &mine)

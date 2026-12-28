@@ -54,7 +54,7 @@ type OwnerOverride struct {
 	LabelSource        LabelSource      `json:"label_source"`
 	Review             ReviewInfo       `json:"review"`
 	ConfirmationDigest string           `json:"confirmation_digest"`
-	StemID             string           `json:"stem_id"`
+	DVEID              string           `json:"stem_id"`
 	CortexID           string           `json:"cortex_id"`
 }
 
@@ -79,7 +79,7 @@ func (o *OwnerOverride) Validate() error {
 		{"chosen.action", o.Chosen.Action},
 		{"chosen.next_phase", string(o.Chosen.NextPhase)},
 		{"confirmation_digest", o.ConfirmationDigest},
-		{"stem_id", o.StemID},
+		{"stem_id", o.DVEID},
 		{"cortex_id", o.CortexID},
 	}
 	for _, r := range required {
@@ -124,7 +124,7 @@ func (o *OwnerOverride) ComputeOwnerOverrideID() string {
 		LabelSource        LabelSource      `json:"label_source"`
 		Review             ReviewInfo       `json:"review"`
 		ConfirmationDigest string           `json:"confirmation_digest"`
-		StemID             string           `json:"stem_id"`
+		DVEID              string           `json:"stem_id"`
 		CortexID           string           `json:"cortex_id"`
 	}
 	co := canonicalOverride{
@@ -137,7 +137,7 @@ func (o *OwnerOverride) ComputeOwnerOverrideID() string {
 		LabelSource:        o.LabelSource,
 		Review:             o.Review,
 		ConfirmationDigest: o.ConfirmationDigest,
-		StemID:             o.StemID,
+		DVEID:              o.DVEID,
 		CortexID:           o.CortexID,
 	}
 	data, _ := json.Marshal(co)

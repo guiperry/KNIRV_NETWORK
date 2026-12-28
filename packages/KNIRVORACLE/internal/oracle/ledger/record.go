@@ -210,7 +210,7 @@ const (
 // identity, so a hold opened for one purpose can never be re-opened as another.
 const (
 	SpendClassConnection = "connection"
-	SpendClassStemRental = "stem_rental"
+	SpendClassDVERental  = "stem_rental"
 	// SpendClassPaidSkill is the class for paid skill purchases (OQ-1223 A).
 	SpendClassPaidSkill = "paid_skill"
 )
@@ -231,7 +231,7 @@ type SpendHold struct {
 	// is empty for an operator-funded hold (the remainder goes to Operator) and
 	// names the starter-allowance account for a hold funded from one (P-14).
 	RefundAddr string `json:"refund_addr,omitempty"`
-	// Class is the hold's purpose (SpendClassConnection or SpendClassStemRental).
+	// Class is the hold's purpose (SpendClassConnection or SpendClassDVERental).
 	// It is empty in records written before T-235 K2; those hydrate as
 	// SpendClassConnection.
 	Class string `json:"class,omitempty"`
@@ -253,19 +253,19 @@ type SpendCapture struct {
 	// ticket the receipt delivered against, and the resource directory record
 	// that named the provider's listener key. Replay raises the ticket's captured
 	// total and the resource's highest seen record seq from them.
-	TicketID     string `json:"ticket_id,omitempty"`
-	ResourceID   string `json:"resource_id,omitempty"`
-	ResourceSeq  uint64 `json:"resource_seq,omitempty"`
-	RecordSHA256 string `json:"record_sha256,omitempty"`
-	EscrowAddr   string `json:"escrow_addr"`
-	Burn         string `json:"burn"`
-	Publisher    string `json:"publisher"`
-	Host         string `json:"host"`
-	Proctor      string `json:"proctor"`
-	BurnAddr     string `json:"burn_addr"`
-	PubAddr      string `json:"pub_addr"`
-	HostAddr     string `json:"host_addr"`
-	ProcAddr     string `json:"proc_addr"`
+	TicketID          string `json:"ticket_id,omitempty"`
+	ResourceID        string `json:"resource_id,omitempty"`
+	ResourceSeq       uint64 `json:"resource_seq,omitempty"`
+	RecordSHA256      string `json:"record_sha256,omitempty"`
+	EscrowAddr        string `json:"escrow_addr"`
+	Burn              string `json:"burn"`
+	Publisher         string `json:"publisher"`
+	Host              string `json:"host"`
+	ExpertAdvisor     string `json:"proctor"`
+	BurnAddr          string `json:"burn_addr"`
+	PubAddr           string `json:"pub_addr"`
+	HostAddr          string `json:"host_addr"`
+	ExpertAdvisorAddr string `json:"proc_addr"`
 }
 
 // Issued spend-ticket states (T-235 K1a). A row is "issuing" from the index record
@@ -320,7 +320,7 @@ type SpendReserve struct {
 // the cost leaves Spent again. On an open hold it returns to the hold's free
 // allowance; on a closing hold the same batch carries the TokenTransfer that
 // refunds it. Kind is "payer" (signed by the hold's operator, verified by the
-// Oracle) or "reconciler" (the Proctor's internal-token finding).
+// Oracle) or "reconciler" (the Expert Advisor's internal-token finding).
 type SpendDispute struct {
 	HoldID     string `json:"hold_id"`
 	CallID     string `json:"call_id"`
@@ -335,19 +335,19 @@ type SpendDispute struct {
 // Cost is already counted in the hold's Spent (by spend_reserve); it is not
 // added again. A reservation is paid at most once and never after a dispute.
 type SpendSettleCapture struct {
-	HoldID     string `json:"hold_id"`
-	CallID     string `json:"call_id"`
-	ReceiptID  string `json:"receipt_id"`
-	Cost       string `json:"cost"`
-	EscrowAddr string `json:"escrow_addr"`
-	Burn       string `json:"burn"`
-	Publisher  string `json:"publisher"`
-	Host       string `json:"host"`
-	Proctor    string `json:"proctor"`
-	BurnAddr   string `json:"burn_addr"`
-	PubAddr    string `json:"pub_addr"`
-	HostAddr   string `json:"host_addr"`
-	ProcAddr   string `json:"proc_addr"`
+	HoldID            string `json:"hold_id"`
+	CallID            string `json:"call_id"`
+	ReceiptID         string `json:"receipt_id"`
+	Cost              string `json:"cost"`
+	EscrowAddr        string `json:"escrow_addr"`
+	Burn              string `json:"burn"`
+	Publisher         string `json:"publisher"`
+	Host              string `json:"host"`
+	ExpertAdvisor     string `json:"proctor"`
+	BurnAddr          string `json:"burn_addr"`
+	PubAddr           string `json:"pub_addr"`
+	HostAddr          string `json:"host_addr"`
+	ExpertAdvisorAddr string `json:"proc_addr"`
 }
 
 // StarterAllowance seeds a developer's starter allowance (pivot §7, P-14): Amount

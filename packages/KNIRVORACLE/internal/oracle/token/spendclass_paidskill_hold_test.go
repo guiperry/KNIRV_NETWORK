@@ -95,7 +95,7 @@ func TestSetDisputeWindowCoversPaidSkill(t *testing.T) {
 	if env.nrn.spendDisputeWindows[ledger.SpendClassPaidSkill] == 0 {
 		t.Fatalf("SetDisputeWindow did not set paid_skill")
 	}
-	if env.nrn.spendDisputeWindows[ledger.SpendClassStemRental] == 0 || env.nrn.spendDisputeWindows[ledger.SpendClassConnection] == 0 {
+	if env.nrn.spendDisputeWindows[ledger.SpendClassDVERental] == 0 || env.nrn.spendDisputeWindows[ledger.SpendClassConnection] == 0 {
 		t.Fatalf("SetDisputeWindow dropped an existing class: %v", env.nrn.spendDisputeWindows)
 	}
 }
@@ -105,7 +105,7 @@ func TestSpendClassWireValues(t *testing.T) {
 	if ledger.SpendClassPaidSkill != "paid_skill" {
 		t.Fatalf("SpendClassPaidSkill = %q, want paid_skill", ledger.SpendClassPaidSkill)
 	}
-	if ledger.SpendClassStemRental != "stem_rental" || ledger.SpendClassConnection != "connection" {
+	if ledger.SpendClassDVERental != "stem_rental" || ledger.SpendClassConnection != "connection" {
 		t.Fatalf("existing class values changed")
 	}
 }

@@ -168,13 +168,13 @@ func settleEntriesLocked(sh *spendHold, calls []string) []ledger.BatchEntry {
 	entries := make([]ledger.BatchEntry, 0, len(calls))
 	for _, c := range calls {
 		r := sh.Reserved[c]
-		burn, publisher, host, proctor := spendSplit(r.Cost)
+		burn, publisher, host, expertAdvisor := spendSplit(r.Cost)
 		entries = append(entries, ledger.BatchEntry{Kind: ledger.KindSpendSettleCapture, Payload: ledger.SpendSettleCapture{
 			HoldID: sh.HoldID, CallID: c, ReceiptID: r.ReceiptID, Cost: r.Cost.String(),
 			EscrowAddr: sh.EscrowAddr.String(),
-			Burn:       burn.String(), Publisher: publisher.String(), Host: host.String(), Proctor: proctor.String(),
+			Burn:       burn.String(), Publisher: publisher.String(), Host: host.String(), ExpertAdvisor: expertAdvisor.String(),
 			BurnAddr: spendSplitAddr("burn").String(), PubAddr: spendSplitAddr("publisher").String(),
-			HostAddr: spendSplitAddr("host").String(), ProcAddr: spendSplitAddr("proctor").String(),
+			HostAddr: spendSplitAddr("host").String(), ExpertAdvisorAddr: spendSplitAddr("proctor").String(),
 		}})
 	}
 	return entries
@@ -187,11 +187,11 @@ func settleEntriesLocked(sh *spendHold, calls []string) []ledger.BatchEntry {
 func (n *NRN) payReservationsLocked(sh *spendHold, calls []string) {
 	for _, c := range calls {
 		r := sh.Reserved[c]
-		burn, publisher, host, proctor := spendSplit(r.Cost)
+		burn, publisher, host, expertAdvisor := spendSplit(r.Cost)
 		for _, part := range []struct {
 			role   string
 			amount *big.Int
-		}{{"burn", burn}, {"publisher", publisher}, {"host", host}, {"proctor", proctor}} {
+		}{{"burn", burn}, {"publisher", publisher}, {"host", host}, {"proctor", expertAdvisor}} {
 			if part.amount.Sign() <= 0 {
 				continue
 			}

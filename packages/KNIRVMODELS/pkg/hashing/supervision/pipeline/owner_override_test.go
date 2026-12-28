@@ -43,7 +43,7 @@ func overrideFor(anchor string) schema.OwnerOverride {
 		LabelSource:        schema.LabelSourceHumanReview,
 		Review:             schema.ReviewInfo{Status: schema.ReviewStatusApproved, Reviewer: "cortex-1", RubricVersion: schema.OwnerConfirmationRubricV1},
 		ConfirmationDigest: "sha256:conf1",
-		StemID:             "stem-1",
+		DVEID:              "stem-1",
 		CortexID:           "cortex-1",
 	}
 	o.OverrideID = o.ComputeOwnerOverrideID()

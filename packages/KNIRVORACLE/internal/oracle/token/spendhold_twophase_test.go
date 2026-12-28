@@ -612,7 +612,7 @@ func TestReopenWithOtherClassRefused(t *testing.T) {
 	holdID := env.openSpendHold(t, "k2-class", 100, expiry)
 	bal := env.nrn.GetBalance(env.operatorKP.Address).Int64()
 	hold, signed := env.signBondHold(t, holdID, 100, expiry)
-	if err := env.nrn.SpendHoldForClass("k2-class", holdID, ledger.SpendClassStemRental, hold, signed, time.Now()); !errors.Is(err, ErrSpendHoldMismatch) {
+	if err := env.nrn.SpendHoldForClass("k2-class", holdID, ledger.SpendClassDVERental, hold, signed, time.Now()); !errors.Is(err, ErrSpendHoldMismatch) {
 		t.Fatalf("re-open as stem_rental = %v, want ErrSpendHoldMismatch", err)
 	}
 	if got := env.nrn.GetBalance(env.operatorKP.Address).Int64(); got != bal {

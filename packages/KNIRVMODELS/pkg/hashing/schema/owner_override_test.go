@@ -21,7 +21,7 @@ func validOverride() OwnerOverride {
 		LabelSource:        LabelSourceHumanReview,
 		Review:             ReviewInfo{Status: ReviewStatusApproved, Reviewer: "cortex-1", RubricVersion: OwnerConfirmationRubricV1},
 		ConfirmationDigest: "sha256:conf1",
-		StemID:             "stem-1",
+		DVEID:              "stem-1",
 		CortexID:           "cortex-1",
 	}
 	o.OverrideID = o.ComputeOwnerOverrideID()
@@ -118,7 +118,7 @@ func TestOwnerOverrideRequiredFields(t *testing.T) {
 		"chosen.action":       func(o *OwnerOverride) { o.Chosen.Action = "" },
 		"chosen.next_phase":   func(o *OwnerOverride) { o.Chosen.NextPhase = "" },
 		"confirmation_digest": func(o *OwnerOverride) { o.ConfirmationDigest = "" },
-		"stem_id":             func(o *OwnerOverride) { o.StemID = "" },
+		"stem_id":             func(o *OwnerOverride) { o.DVEID = "" },
 		"cortex_id":           func(o *OwnerOverride) { o.CortexID = ""; o.Review.Reviewer = "" },
 	}
 	for name, f := range blank {
@@ -146,7 +146,7 @@ func TestOwnerOverrideIDCoversEveryField(t *testing.T) {
 		"reason":       func(o *OwnerOverride) { o.Reason = "other" },
 		"review":       func(o *OwnerOverride) { o.Review.Status = ReviewStatusPending },
 		"confirmation": func(o *OwnerOverride) { o.ConfirmationDigest = "sha256:conf2" },
-		"stem":         func(o *OwnerOverride) { o.StemID = "stem-2" },
+		"dve":          func(o *OwnerOverride) { o.DVEID = "stem-2" },
 		"cortex":       func(o *OwnerOverride) { o.CortexID = "cortex-2" },
 	}
 	for name, f := range change {

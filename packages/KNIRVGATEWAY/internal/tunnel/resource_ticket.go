@@ -2,7 +2,7 @@ package tunnel
 
 // Gateway-side recheck of resource tickets (M3 / Q384). The gateway verifies a root
 // (or promoted bootnode) signature locally against its trusted root keys. It makes
-// no Proctor lookup. The ticket is bound to one connection: the signed
+// no Expert Advisor lookup. The ticket is bound to one connection: the signed
 // connection_id must equal the connection the request arrives on. Single use is
 // enforced here, keyed by ticket id until the ticket expires. Since T-232 W3 (owner
 // OQ-37) this gate is the only relay admission: the old ed25519 M0 relay challenge

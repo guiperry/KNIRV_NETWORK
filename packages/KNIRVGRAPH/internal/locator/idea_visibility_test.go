@@ -56,7 +56,7 @@ func TestOwnerListAndGetNeverShowAnotherOwnersIdea(t *testing.T) {
 		t.Fatalf("personal list leaked: %d nodes", len(list))
 	}
 	if _, ok := n.GetIdeaNodeForOwner("cortex-personal", work.GetId()); ok {
-		t.Fatal("personal Stem read a work idea by id")
+		t.Fatal("personal DVE read a work idea by id")
 	}
 	if _, ok := n.GetIdeaNodeForOwner("", mine.GetId()); ok {
 		t.Fatal("empty caller read an idea")

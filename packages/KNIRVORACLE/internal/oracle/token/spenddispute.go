@@ -19,7 +19,7 @@ import (
 // capture RESERVES its cost inside the hold: the cost counts in Spent, so the
 // Spent+cost <= Cap gate is unchanged and parallel calls still cannot overspend,
 // but nothing is paid out and nothing is burned. The reservation matures at
-// now+window. Inside the window the hold's payer (or the Proctor's reconciler)
+// now+window. Inside the window the hold's payer (or the Expert Advisor's reconciler)
 // may dispute it, which releases the cost back to the hold. Paying matured
 // reservations is the batch settle (K3).
 
@@ -63,7 +63,7 @@ var disputeReasonPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 // dispute window for every hold class. It refuses a window that is not a
 // positive whole number of seconds. Call it once at startup, before any capture.
 func (n *NRN) SetDisputeWindow(window time.Duration) error {
-	for _, class := range []string{ledger.SpendClassConnection, ledger.SpendClassStemRental, ledger.SpendClassPaidSkill} {
+	for _, class := range []string{ledger.SpendClassConnection, ledger.SpendClassDVERental, ledger.SpendClassPaidSkill} {
 		if err := n.SetDisputeWindowForClass(class, window); err != nil {
 			return err
 		}
@@ -76,7 +76,7 @@ func (n *NRN) SetDisputeWindow(window time.Duration) error {
 // stem_rental). The values are configuration: nothing here has a default. It
 // refuses a non-positive or sub-second window and an unknown class.
 func (n *NRN) SetDisputeWindowForClass(class string, window time.Duration) error {
-	if class != ledger.SpendClassConnection && class != ledger.SpendClassStemRental && class != ledger.SpendClassPaidSkill {
+	if class != ledger.SpendClassConnection && class != ledger.SpendClassDVERental && class != ledger.SpendClassPaidSkill {
 		return fmt.Errorf("%w (class %q)", ErrSpendClassInvalid, class)
 	}
 	if window <= 0 || window%time.Second != 0 {
@@ -177,9 +177,9 @@ func (n *NRN) DisputeByPayer(req SpendDisputeRequest, signed knirvsigning.Signed
 	return n.dispute(req, SpendDisputeKindPayer, signed.Address, now)
 }
 
-// DisputeByReconciler releases a reservation on a Proctor reconciler finding
+// DisputeByReconciler releases a reservation on a Expert Advisor reconciler finding
 // (mismatch, overuse, overspend, late receipt). It is reachable only on the
-// internal-service-token route; it can only lower what the Proctor is paid.
+// internal-service-token route; it can only lower what the Expert Advisor is paid.
 func (n *NRN) DisputeByReconciler(req SpendDisputeRequest, now time.Time) error {
 	if err := req.validate(); err != nil {
 		return err

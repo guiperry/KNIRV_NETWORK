@@ -107,10 +107,10 @@ func TestSpendCaptureMovesSplitsAndTracksSpent(t *testing.T) {
 	applySpend(t, s, KindSpendCapture, SpendCapture{
 		HoldID: "h1", CallID: "c1", Cost: "200",
 		EscrowAddr: "escrow-1",
-		Burn: "100", BurnAddr: "burn-1",
+		Burn:       "100", BurnAddr: "burn-1",
 		Publisher: "50", PubAddr: "pub-1",
 		Host: "30", HostAddr: "host-1",
-		Proctor: "20", ProcAddr: "proc-1",
+		ExpertAdvisor: "20", ExpertAdvisorAddr: "proc-1",
 	})
 
 	if got := s.Balances["escrow-1"]; got != "999800" {
@@ -179,7 +179,7 @@ func TestSpendCaptureSkipsEmptySplits(t *testing.T) {
 		EscrowAddr: "escrow-1",
 		Status:     SpendStatusPending,
 	})
-	// Only a burn leg; publisher/host/proctor omitted.
+	// Only a burn leg; publisher/host/expert advisor omitted.
 	applySpend(t, s, KindSpendCapture, SpendCapture{
 		HoldID: "h1", CallID: "c1", Cost: "40",
 		EscrowAddr: "escrow-1", Burn: "40", BurnAddr: "burn-1",

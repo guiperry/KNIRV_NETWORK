@@ -379,7 +379,7 @@ func (nrv *LocatorSystem) createIdeaNodeWithID(ideaID, ideaType, description str
 		Visibility:      owner.Visibility,
 		Symbols:         append([]string(nil), owner.Symbols...),
 		// T-348 / design §2.1: partition key and cross-device repo identity.
-		CapturedByStemId: owner.CapturedByStemID,
+		CapturedByStemId: owner.CapturedByDVEID,
 		RepoId:           owner.RepoID,
 	}
 

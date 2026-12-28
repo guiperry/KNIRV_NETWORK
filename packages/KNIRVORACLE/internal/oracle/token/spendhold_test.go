@@ -19,7 +19,7 @@ func spendHoldID(conn string) string { return SpendHoldIDForConnection(conn) }
 
 // openSpendHold places a per-Connection spend hold on the env's token, escrowing
 // capAmount from the operator, and returns the hold id. It reuses the bond-hold
-// signing path (signBondHold) exactly as a real Stem Broker would.
+// signing path (signBondHold) exactly as a real DVE Broker would.
 func (e *bondTestEnv) openSpendHold(t *testing.T, conn string, capAmount int64, expiry time.Time) string {
 	t.Helper()
 	holdID := spendHoldID(conn)
@@ -225,7 +225,7 @@ func TestSpendSplitSettlement(t *testing.T) {
 		t.Fatalf("host balance = %d, want 150", got)
 	}
 	if got := env.nrn.GetBalance(spendSplitAddr("proctor")).Int64(); got != 100 {
-		t.Fatalf("proctor balance = %d, want 100", got)
+		t.Fatalf("expert advisor balance = %d, want 100", got)
 	}
 	sh, _ := env.nrn.GetSpendHold(holdID)
 	if sh.Spent.Cmp(big.NewInt(1000)) != 0 {
@@ -271,7 +271,7 @@ func TestSpendFailoverReplay(t *testing.T) {
 		t.Fatalf("replayed burn balance = %q, want 25", got)
 	}
 	if got := state.Balances[spendSplitAddr("proctor").String()]; got != "6" {
-		t.Fatalf("replayed proctor balance = %q, want 6", got)
+		t.Fatalf("replayed expertAdvisor balance = %q, want 6", got)
 	}
 }
 

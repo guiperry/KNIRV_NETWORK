@@ -169,7 +169,7 @@ func (r *OracleRoutes) handleRentalOpen(w http.ResponseWriter, req *http.Request
 	// after a failed lease write (holds opened, record not written): the token's
 	// exact-replay rule below accepts it only for the same signed terms.
 	if withSpend {
-		if sh, err := tok.GetSpendHold(body.SpendHoldID); err == nil && sh.Class != ledger.SpendClassStemRental {
+		if sh, err := tok.GetSpendHold(body.SpendHoldID); err == nil && sh.Class != ledger.SpendClassDVERental {
 			http.Error(w, "spend hold already exists and was not opened by this lease", http.StatusConflict)
 			return
 		}
@@ -180,7 +180,7 @@ func (r *OracleRoutes) handleRentalOpen(w http.ResponseWriter, req *http.Request
 		return
 	}
 	if withSpend {
-		if err := tok.SpendHoldForClass(body.ConnectionID, body.SpendHoldID, ledger.SpendClassStemRental, body.SpendHold, spendSigned, now); err != nil {
+		if err := tok.SpendHoldForClass(body.ConnectionID, body.SpendHoldID, ledger.SpendClassDVERental, body.SpendHold, spendSigned, now); err != nil {
 			http.Error(w, fmt.Sprintf("Rental spend hold failed: %v", err), spendHoldStatus(err))
 			return
 		}
