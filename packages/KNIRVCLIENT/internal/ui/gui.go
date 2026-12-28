@@ -276,6 +276,10 @@ type guiState struct {
 	// svcMgr owns every client-started child (services_menu.go, S-1 C2.5).
 	svcMgr *services.Manager
 
+	// modelCtl reaches the private model daemon for the "Your Model" panel
+	// (your_model.go). Nil means unwired: the panel reports "not connected".
+	modelCtl ModelController
+
 	// rt is the installer runtime main.go hands in (see installer_runtime.go).
 	rt Runtime
 }
@@ -490,6 +494,7 @@ func (gs *guiState) buildDesktopPanel() fyne.CanvasObject {
 	hint.Wrapping = fyne.TextWrapWord
 
 	return container.NewVBox(
+		gs.buildModelPanel(), // "Your Model", above Controller & CLI (your_model.go)
 		container.NewPadded(title),
 		container.NewGridWithColumns(3, modeTile, frontendTile, accessTile),
 		statusTile,
