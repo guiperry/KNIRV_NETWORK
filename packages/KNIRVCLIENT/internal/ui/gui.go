@@ -9,7 +9,7 @@
 //
 // Build dependency: fyne.io/fyne/v2 (CGO required — use fyne-cross for
 // cross-platform release builds; see Makefile).
-package main
+package ui
 
 import (
 	"context"
@@ -37,11 +37,10 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
-
+	cm "knirv-installer/internal/clientmode"
+	knirvhost "knirv-installer/internal/host"
 	"knirv-installer/internal/services"
 	"knirv-installer/internal/testlab"
-
-	knirvhost "knirv-installer/internal/host"
 )
 
 // ---------------------------------------------------------------------------
@@ -278,13 +277,13 @@ type guiState struct {
 	svcMgr *services.Manager
 
 	// rt is the installer runtime main.go hands in (see installer_runtime.go).
-	rt installerRuntime
+	rt Runtime
 }
 
 var gState *guiState
 
-// guiAvailable reports whether the GUI should be shown for this invocation.
-func guiAvailable(rt installerRuntime) bool { return !rt.FlagQuiet() }
+// Available reports whether the GUI should be shown for this invocation.
+func Available(rt Runtime) bool { return !rt.FlagQuiet() }
 
 // AppendLog is a no-op kept for call-site compatibility with main.go.
 func AppendLog(_ string) {}
@@ -293,9 +292,9 @@ func AppendLog(_ string) {}
 // Public API called from main.go
 // ---------------------------------------------------------------------------
 
-// launchGUI initialises the Fyne application and shows the monitor window.
+// Launch initialises the Fyne application and shows the monitor window.
 // Blocks until the event loop exits.
-func launchGUI(rt installerRuntime) {
+func Launch(rt Runtime) {
 	iconRes := fyne.NewStaticResource("icon.png", iconBytes)
 
 	a := app.NewWithID("com.knirvcorp.client")
@@ -504,7 +503,7 @@ func (gs *guiState) buildDesktopPanel() fyne.CanvasObject {
 	)
 }
 
-// The loginView methods (login_view.go). They delegate to the unexported
+// The LoginStatusSink methods (login_view.go). They delegate to the unexported
 // helpers in controller_login.go and gui.go, so the login flow sees only the interface.
 func (gs *guiState) SetControllerLoginStatus(status string)     { gs.setControllerLoginStatus(status) }
 func (gs *guiState) ShowControllerQR(png []byte, status string) { gs.showControllerQR(png, status) }
@@ -571,7 +570,7 @@ func (gs *guiState) refreshHostBadges()         { deskRefreshHostBadges(gs) }
 func (gs *guiState) enableModelBridge()         { deskEnableModelBridge(gs) }
 func (gs *guiState) disableModelBridge()        { deskDisableModelBridge(gs) }
 func (gs *guiState) openCPAManager()            { deskOpenCPAManager(gs) }
-func (gs *guiState) openServerFrontend()        { deskOpenServerFrontend(gs) }
+func (gs *guiState) openServerFrontend()        { deskOpenServerFrontend(gs, gs.rt) }
 func (gs *guiState) openServerInstaller()       { deskOpenServerInstaller(gs) }
 func (gs *guiState) openArena()                 { deskOpenArena(gs) }
 func (gs *guiState) openTestlab()               { deskOpenTestlab(gs) }
@@ -582,7 +581,7 @@ func (gs *guiState) openTestlab()               { deskOpenTestlab(gs) }
 func (gs *guiState) refreshControllerEntitlement() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	entitlement, err := refreshControllerEntitlement(ctx)
+	entitlement, err := cm.RefreshControllerEntitlement(ctx)
 
 	fyne.Do(func() {
 		if err != nil {
@@ -605,15 +604,15 @@ func (gs *guiState) refreshControllerEntitlement() {
 		}
 
 		if gs.entitlementMode != nil {
-			gs.entitlementMode.Text = entitlement.mode.displayName()
+			gs.entitlementMode.Text = entitlement.Mode.DisplayName()
 			gs.entitlementMode.Refresh()
 		}
 		if gs.entitlementFrontend != nil {
-			gs.entitlementFrontend.Text = gs.rt.ServerFrontendURL(entitlement.mode)
+			gs.entitlementFrontend.Text = gs.rt.ServerFrontendURL(entitlement.Mode)
 			gs.entitlementFrontend.Refresh()
 		}
 		if gs.entitlementAccess != nil {
-			if entitlement.canInstallServer() {
+			if entitlement.CanInstallServer() {
 				gs.entitlementAccess.Text = "Allowed"
 			} else {
 				gs.entitlementAccess.Text = "Hidden"
@@ -621,7 +620,7 @@ func (gs *guiState) refreshControllerEntitlement() {
 			gs.entitlementAccess.Refresh()
 		}
 		if gs.serverFrontendBtn != nil {
-			if gs.rt.ServerFrontendURL(entitlement.mode) == "" {
+			if gs.rt.ServerFrontendURL(entitlement.Mode) == "" {
 				gs.serverFrontendBtn.Disable()
 			} else {
 				gs.serverFrontendBtn.Enable()
@@ -629,7 +628,7 @@ func (gs *guiState) refreshControllerEntitlement() {
 		}
 		if gs.serverActions != nil {
 			actions := []fyne.CanvasObject{gs.serverFrontendBtn}
-			if entitlement.canInstallServer() {
+			if entitlement.CanInstallServer() {
 				actions = append(actions, widget.NewButton("Install KNIRVSERVER", gs.openServerInstaller))
 			}
 			gs.serverActions.Objects = actions
@@ -878,7 +877,7 @@ func (gs *guiState) refreshFailoverStatus() {
 	})
 }
 
-func probeFailoverStatus(rt installerRuntime) string {
+func probeFailoverStatus(rt Runtime) string {
 	if !rt.ContainerRunning() {
 		return "n/a"
 	}
@@ -910,7 +909,7 @@ func probeFailoverStatus(rt installerRuntime) string {
 	return parsed.Data.Phase + " (root down)"
 }
 
-func probeServerHealth(rt installerRuntime) (serverHealthStatus, string) {
+func probeServerHealth(rt Runtime) (serverHealthStatus, string) {
 	if !rt.ContainerRunning() {
 		return healthStopped, healthStopped.detail()
 	}

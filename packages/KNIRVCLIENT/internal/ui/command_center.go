@@ -1,6 +1,6 @@
 // command_center.go — runs the Command Center backend as a client-managed
 // service and opens it through the 47101 front door (S-1 C3.3, C3.5, C3.6).
-package main
+package ui
 
 import (
 	"context"

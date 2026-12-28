@@ -1,4 +1,4 @@
-package main
+package ui
 
 import (
 	"context"
@@ -7,12 +7,17 @@ import (
 	"reflect"
 	"testing"
 
+	cm "knirv-installer/internal/clientmode"
 	knirvhost "knirv-installer/internal/host"
 )
 
 // T-810 (T-748c) test patch by t2v. Covers the statusSink/hostSink split:
 // failure paths of the desk* actions write only through the sinks, the
-// interface method sets stay at the briefed size, and cliStateText reads PATH.
+// interface method sets stay at the briefed size, and CLIStateText reads PATH.
+
+// nopRuntime stands in for the installer runtime where the test path never
+// reaches a runtime call (entitlement checks return first).
+type nopRuntime struct{ Runtime }
 
 type fakeStatusSink struct {
 	desktop     []string
@@ -171,13 +176,13 @@ func TestDeskStopHostControlWithoutRuntimeIsIdempotent(t *testing.T) {
 }
 
 func TestDeskServerActionsRequireEntitlementThroughSink(t *testing.T) {
-	prev := currentEntitlement()
-	setCurrentEntitlement(controllerEntitlement{})
-	t.Cleanup(func() { setCurrentEntitlement(prev) })
+	prev := cm.CurrentEntitlement()
+	cm.SetCurrentEntitlement(cm.Entitlement{})
+	t.Cleanup(func() { cm.SetCurrentEntitlement(prev) })
 
 	t.Run("frontend", func(t *testing.T) {
 		st := &fakeStatusSink{}
-		deskOpenServerFrontend(st)
+		deskOpenServerFrontend(st, nopRuntime{})
 		want := []string{"Controller entitlement has not been verified yet."}
 		if !reflect.DeepEqual(st.desktop, want) {
 			t.Fatalf("desktop status = %q, want %q", st.desktop, want)
@@ -186,7 +191,7 @@ func TestDeskServerActionsRequireEntitlementThroughSink(t *testing.T) {
 	t.Run("installer", func(t *testing.T) {
 		st := &fakeStatusSink{}
 		deskOpenServerInstaller(st)
-		want := []string{serverInstallEntitlementMessage()}
+		want := []string{cm.ServerInstallEntitlementMessage()}
 		if !reflect.DeepEqual(st.desktop, want) {
 			t.Fatalf("desktop status = %q, want %q", st.desktop, want)
 		}
@@ -196,16 +201,16 @@ func TestDeskServerActionsRequireEntitlementThroughSink(t *testing.T) {
 func TestCLIStateTextFollowsPATH(t *testing.T) {
 	t.Run("absent", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
-		if got := cliStateText(); got != "CLI not installed" {
-			t.Fatalf("cliStateText() = %q, want %q", got, "CLI not installed")
+		if got := CLIStateText(); got != "CLI not installed" {
+			t.Fatalf("CLIStateText() = %q, want %q", got, "CLI not installed")
 		}
 	})
 	t.Run("present", func(t *testing.T) {
 		dir := writeFakeKNIRVCLI(t)
 		t.Setenv("PATH", dir)
 		want := "CLI ready: " + filepath.Join(dir, "knirv")
-		if got := cliStateText(); got != want {
-			t.Fatalf("cliStateText() = %q, want %q", got, want)
+		if got := CLIStateText(); got != want {
+			t.Fatalf("CLIStateText() = %q, want %q", got, want)
 		}
 	})
 }

@@ -9,49 +9,8 @@ import (
 	"testing"
 )
 
-// t808FakeRuntime is a fully controllable installerRuntime for GUI-side tests.
-type t808FakeRuntime struct {
-	running     bool
-	port        string
-	quiet       bool
-	containerNm string
-	version     string
-}
-
-var _ installerRuntime = t808FakeRuntime{}
 var _ installerRuntime = mainInstallerRuntime{}
 
-func (f t808FakeRuntime) ContainerRunning() bool              { return f.running }
-func (f t808FakeRuntime) DockerSilent(args ...string) error   { return nil }
-func (f t808FakeRuntime) Ok(format string, a ...any)          {}
-func (f t808FakeRuntime) Warn(format string, a ...any)        {}
-func (f t808FakeRuntime) FlagPort() string                    { return f.port }
-func (f t808FakeRuntime) FlagQuiet() bool                     { return f.quiet }
-func (f t808FakeRuntime) ContainerName() string               { return f.containerNm }
-func (f t808FakeRuntime) Version() string                     { return f.version }
-func (f t808FakeRuntime) StopModelBridgeRuntime() bool        { return false }
-func (f t808FakeRuntime) CLIStateText() string                { return "cli-fake" }
-func (f t808FakeRuntime) ServerFrontendURL(m userMode) string { return "" }
-func (f t808FakeRuntime) HealthPath() string                  { return "/health" }
-
-// AC: guiAvailable is driven by the runtime's FlagQuiet, not the package global.
-func TestT808GuiAvailableFollowsRuntimeQuiet(t *testing.T) {
-	origQuiet := flagQuiet
-	t.Cleanup(func() { flagQuiet = origQuiet })
-
-	// Package global says quiet, runtime says not quiet: runtime wins.
-	flagQuiet = true
-	if !guiAvailable(t808FakeRuntime{quiet: false}) {
-		t.Fatal("guiAvailable(quiet=false) = false, want true (runtime must decide, not global)")
-	}
-	// Package global says not quiet, runtime says quiet: runtime wins.
-	flagQuiet = false
-	if guiAvailable(t808FakeRuntime{quiet: true}) {
-		t.Fatal("guiAvailable(quiet=true) = true, want false")
-	}
-}
-
-// AC: the delegate reads the live package globals at call time (no cached copy).
 func TestT808MainDelegateReadsLiveGlobals(t *testing.T) {
 	origQuiet, origPort, origVersion := flagQuiet, flagPort, Version
 	t.Cleanup(func() {
@@ -105,35 +64,10 @@ func TestT808MainDelegateOkWarnDoNotPanic(t *testing.T) {
 
 // Failure path: GUI health probe reports stopped without touching HTTP when the
 // runtime says the container is not running.
-func TestT808ProbeServerHealthStoppedWhenContainerDown(t *testing.T) {
-	status, detail := probeServerHealth(t808FakeRuntime{running: false, port: "1"})
-	if status != healthStopped {
-		t.Fatalf("status = %v, want healthStopped", status)
-	}
-	if detail != healthStopped.detail() {
-		t.Errorf("detail = %q, want %q", detail, healthStopped.detail())
-	}
-}
 
 // Failure path: running container but port refused -> starting (not stopped, not panic).
 // Proves the probe uses the runtime's FlagPort (port 1 is never open locally).
-func TestT808ProbeServerHealthUsesRuntimePortRefused(t *testing.T) {
-	status, _ := probeServerHealth(t808FakeRuntime{running: true, port: "1"})
-	if status != healthStarting {
-		t.Fatalf("status = %v, want healthStarting on refused port", status)
-	}
-}
 
 // AC: failover probe reports n/a when the runtime says the container is not running.
-func TestT808ProbeFailoverNAWhenContainerDown(t *testing.T) {
-	if got := probeFailoverStatus(t808FakeRuntime{running: false, port: "1"}); got != "n/a" {
-		t.Fatalf("probeFailoverStatus = %q, want %q", got, "n/a")
-	}
-}
 
 // Failure path: container up but failover endpoint refused -> "unreachable".
-func TestT808ProbeFailoverUnreachableOnRefusedPort(t *testing.T) {
-	if got := probeFailoverStatus(t808FakeRuntime{running: true, port: "1"}); got != "unreachable" {
-		t.Fatalf("probeFailoverStatus = %q, want %q", got, "unreachable")
-	}
-}

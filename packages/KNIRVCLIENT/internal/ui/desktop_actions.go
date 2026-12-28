@@ -1,4 +1,4 @@
-package main
+package ui
 
 import (
 	"context"
@@ -11,12 +11,11 @@ import (
 	"time"
 
 	qrcode "github.com/skip2/go-qrcode"
-
-	"knirv-installer/internal/knirvserver"
-	"knirv-installer/internal/testlab"
-
+	cm "knirv-installer/internal/clientmode"
 	knirvhost "knirv-installer/internal/host"
+	"knirv-installer/internal/knirvserver"
 	"knirv-installer/internal/modelbridge"
+	"knirv-installer/internal/testlab"
 )
 
 // Desktop actions. They take a statusSink (status text) and, for host pairing,
@@ -37,7 +36,7 @@ func deskInstallCLI(st statusSink) {
 			st.SetDesktopStatus(fmt.Sprintf("CLI installation failed: %s", modelbridge.CompactCommandError(output, err)))
 			return
 		}
-		st.SetDesktopStatus(cliStateText())
+		st.SetDesktopStatus(CLIStateText())
 	}()
 }
 
@@ -61,7 +60,7 @@ func deskStartCLISupervisorPairing(st statusSink) {
 		st.SetDesktopStatus("Install the KNIRV CLI before pairing a controller.")
 		return
 	}
-	session, err := loadControllerSession()
+	session, err := cm.LoadControllerSession()
 	if err != nil {
 		st.SetDesktopStatus("Connect this desktop to KNIRV Controller by QR before pairing the CLI.")
 		return
@@ -80,7 +79,7 @@ func deskStartCLISupervisorPairing(st statusSink) {
 // the bridge worker, the client owns a real host terminal, so controller input
 // and interrupts are always confirmed on this desktop before they execute.
 func deskPairControllerWithHost(st statusSink, hs hostSink) {
-	session, err := loadControllerSession()
+	session, err := cm.LoadControllerSession()
 	if err != nil {
 		st.SetHostStatus("Connect this desktop to KNIRV Controller by QR before pairing host access.")
 		return
@@ -209,17 +208,17 @@ func deskStopHostControl(st statusSink) {
 	st.SetHostStatus("Host control stopped and the OS DVE was deregistered.")
 }
 
-func deskOpenServerFrontend(st statusSink) {
-	entitlement := currentEntitlement()
-	if !entitlement.verified {
+func deskOpenServerFrontend(st statusSink, rt Runtime) {
+	entitlement := cm.CurrentEntitlement()
+	if !entitlement.Verified {
 		st.SetDesktopStatus("Controller entitlement has not been verified yet.")
 		return
 	}
-	if !containerRunning() {
+	if !rt.ContainerRunning() {
 		st.SetDesktopStatus("KNIRVSERVER is not running yet.")
 		return
 	}
-	url := serverFrontendURL(entitlement.mode)
+	url := cm.ServerFrontendURL(entitlement.Mode)
 	if url == "" {
 		st.SetDesktopStatus("The verified Controller account has no KNIRVSERVER frontend mode.")
 		return
@@ -230,8 +229,8 @@ func deskOpenServerFrontend(st statusSink) {
 }
 
 func deskOpenServerInstaller(st statusSink) {
-	if !currentEntitlement().canInstallServer() {
-		st.SetDesktopStatus(serverInstallEntitlementMessage())
+	if !cm.CurrentEntitlement().CanInstallServer() {
+		st.SetDesktopStatus(cm.ServerInstallEntitlementMessage())
 		return
 	}
 	exe, err := os.Executable()
@@ -297,12 +296,12 @@ func openTerminalWithEnv(command string, args, extraEnv []string) error {
 		return fmt.Errorf("no supported terminal emulator was found")
 	}
 	if len(extraEnv) > 0 {
-		cmd.Env = terminalEnvironment(extraEnv)
+		cmd.Env = TerminalEnvironment(extraEnv)
 	}
 	return cmd.Start()
 }
 
-func terminalEnvironment(extraEnv []string) []string {
+func TerminalEnvironment(extraEnv []string) []string {
 	environment := append([]string(nil), os.Environ()...)
 	positions := make(map[string]int, len(environment))
 	for index, entry := range environment {
@@ -368,7 +367,7 @@ func terminalShellQuote(value string) string {
 // URL. Pairing with a CLI supervisor (?pair=) is done from the Arena itself.
 func deskOpenArena(st statusSink) {
 	go func() {
-		target, err := knirvserver.ArenaURL(controllerGateway(), "")
+		target, err := knirvserver.ArenaURL(cm.ControllerGateway(), "")
 		if err != nil {
 			st.SetModelBridgeStatus("Could not start the Arena: " + err.Error())
 			return
@@ -384,7 +383,7 @@ func deskOpenArena(st statusSink) {
 // deskOpenTestlab starts the Testlab host and opens it. Testlab is available in
 // Developer mode only, and only where the sandbox gate passes (see testlab_host.go).
 func deskOpenTestlab(st statusSink) {
-	if currentEntitlement().mode != userModeDeveloper {
+	if cm.CurrentEntitlement().Mode != cm.UserModeDeveloper {
 		st.SetModelBridgeStatus("Testlab is available in Developer mode only.")
 		return
 	}

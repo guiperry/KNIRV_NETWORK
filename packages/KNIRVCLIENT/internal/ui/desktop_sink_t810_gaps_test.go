@@ -1,4 +1,4 @@
-package main
+package ui
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	cm "knirv-installer/internal/clientmode"
 	knirvhost "knirv-installer/internal/host"
 )
 
@@ -140,7 +141,7 @@ func t810GapWaitFor(t *testing.T, what string, cond func() bool) {
 // t810GapLiveRuntime builds a runtime whose gateway is a refused loopback port,
 // so every outbound call fails fast without leaving the host.
 func t810GapLiveRuntime() *knirvhost.HostRuntime {
-	return knirvhost.NewTestHostRuntime(controllerSession{Gateway: "http://127.0.0.1:1", Token: "t810-gap"}, &http.Client{Timeout: 2 * time.Second}, func(string) {})
+	return knirvhost.NewTestHostRuntime(cm.ControllerSession{Gateway: "http://127.0.0.1:1", Token: "t810-gap"}, &http.Client{Timeout: 2 * time.Second}, func(string) {})
 }
 
 func TestDeskPairControllerWithHostBadGatewayFailsThroughSinkOnly(t *testing.T) {

@@ -39,6 +39,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"knirv-installer/internal/modelbridge"
+	"knirv-installer/internal/services"
 	"net/http"
 	"os"
 	"os/exec"
@@ -49,9 +51,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"knirv-installer/internal/modelbridge"
-	"knirv-installer/internal/services"
 )
 
 // ---------------------------------------------------------------------------

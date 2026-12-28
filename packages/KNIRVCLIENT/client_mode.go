@@ -2,262 +2,58 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"net/http"
-	"os"
-	"path/filepath"
-	"strings"
-	"sync"
 	"time"
 
-	knirvhost "knirv-installer/internal/host"
+	cm "knirv-installer/internal/clientmode"
 )
 
-// userMode comes only from the authenticated Controller gateway. It is never
-// read from a local role flag or KNIRV_USER_MODE environment variable.
-type userMode string
+// The Controller client-mode state lives in internal/clientmode. These aliases
+// and wrappers keep the installer's own call sites unchanged.
+type userMode = cm.UserMode
 
 const (
-	userModeUnknown       userMode = ""
-	userModeDeveloper     userMode = "developer"
-	userModeProfessional  userMode = "professional"
-	userModeAdministrator userMode = "administrator"
-	userModeEnterprise    userMode = "enterprise"
-	userModeInvestor      userMode = "investor"
+	userModeUnknown       = cm.UserModeUnknown
+	userModeDeveloper     = cm.UserModeDeveloper
+	userModeProfessional  = cm.UserModeProfessional
+	userModeAdministrator = cm.UserModeAdministrator
+	userModeEnterprise    = cm.UserModeEnterprise
+	userModeInvestor      = cm.UserModeInvestor
 )
 
-type controllerEntitlement struct {
-	mode     userMode
-	entitled bool
-	verified bool
-	plan     string
-}
-
-type controllerMeResponse struct {
-	Role string `json:"role"`
-}
-
-type controllerEntitlementResponse struct {
-	Plan     string `json:"plan"`
-	Entitled bool   `json:"entitled"`
-}
-
-const defaultControllerGateway = "https://testnet-gateway.knirv.com"
+type controllerEntitlement = cm.Entitlement
 
 // controllerSession is the Controller gateway session; the type lives in internal/host.
-type controllerSession = knirvhost.ControllerSession
+type controllerSession = cm.ControllerSession
 
-var entitlementState = struct {
-	sync.RWMutex
-	controllerEntitlement
-}{controllerEntitlement: controllerEntitlement{mode: userModeUnknown}}
+func currentEntitlement() controllerEntitlement { return cm.CurrentEntitlement() }
 
-func currentEntitlement() controllerEntitlement {
-	entitlementState.RLock()
-	defer entitlementState.RUnlock()
-	return entitlementState.controllerEntitlement
-}
+func setCurrentEntitlement(value controllerEntitlement) { cm.SetCurrentEntitlement(value) }
 
-func setCurrentEntitlement(value controllerEntitlement) {
-	entitlementState.Lock()
-	entitlementState.controllerEntitlement = value
-	entitlementState.Unlock()
-}
+func serverFrontendURL(m userMode) string { return cm.ServerFrontendURL(m) }
 
-func (m userMode) displayName() string {
-	if m == userModeUnknown {
-		return "Not verified"
-	}
-	return strings.ToUpper(string(m[:1])) + string(m[1:])
-}
+func controllerGateway() string { return cm.ControllerGateway() }
 
-func (e controllerEntitlement) canInstallServer() bool {
-	return e.verified && e.entitled && (e.mode == userModeEnterprise || e.mode == userModeInvestor)
-}
-
-func serverFrontendURL(m userMode) string {
-	switch m {
-	case userModeDeveloper, userModeProfessional:
-		return "http://localhost:8080"
-	case userModeAdministrator, userModeEnterprise, userModeInvestor:
-		return "http://localhost:8090"
-	default:
-		return ""
-	}
-}
-
-// refreshControllerEntitlement exchanges the Controller-issued signed bearer
-// token for the gateway's server-verified identity and entitlement. The
-// server, rather than a local environment role, is authoritative for mode.
-func refreshControllerEntitlement(ctx context.Context) (controllerEntitlement, error) {
-	session, err := loadControllerSession()
-	if err != nil {
-		setCurrentEntitlement(controllerEntitlement{mode: userModeUnknown})
-		return controllerEntitlement{}, err
-	}
-	value, err := fetchControllerEntitlement(ctx, session.Gateway, session.Token, http.DefaultClient)
-	if err != nil {
-		setCurrentEntitlement(controllerEntitlement{mode: userModeUnknown})
-		return controllerEntitlement{}, err
-	}
-	setCurrentEntitlement(value)
-	return value, nil
-}
-
-func controllerGateway() string {
-	if session, err := loadControllerSession(); err == nil && session.Gateway != "" {
-		return session.Gateway
-	}
-	return defaultControllerGateway
-}
-
-func controllerSessionPath() (string, error) {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", fmt.Errorf("resolve client configuration directory: %w", err)
-	}
-	return filepath.Join(dir, "knirv-client", "controller-session.json"), nil
-}
-
-func loadControllerSession() (controllerSession, error) {
-	path, err := controllerSessionPath()
-	if err != nil {
-		return controllerSession{}, err
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return controllerSession{}, fmt.Errorf("no Controller session; scan the QR code in KNIRV Client")
-		}
-		return controllerSession{}, fmt.Errorf("read Controller session: %w", err)
-	}
-	var session controllerSession
-	if err := json.Unmarshal(data, &session); err != nil {
-		return controllerSession{}, fmt.Errorf("decode Controller session: %w", err)
-	}
-	if _, err := trustedGatewayURL(session.Gateway); err != nil || strings.TrimSpace(session.Token) == "" {
-		return controllerSession{}, fmt.Errorf("stored Controller session is invalid; scan a new QR code")
-	}
-	return session, nil
-}
+func loadControllerSession() (controllerSession, error) { return cm.LoadControllerSession() }
 
 func saveControllerSession(session controllerSession) error {
-	if _, err := trustedGatewayURL(session.Gateway); err != nil {
-		return err
-	}
-	if strings.TrimSpace(session.Token) == "" {
-		return fmt.Errorf("Controller session token is empty")
-	}
-	path, err := controllerSessionPath()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("create client configuration directory: %w", err)
-	}
-	data, err := json.Marshal(session)
-	if err != nil {
-		return err
-	}
-	temp, err := os.CreateTemp(filepath.Dir(path), ".controller-session-*")
-	if err != nil {
-		return err
-	}
-	tempName := temp.Name()
-	defer os.Remove(tempName)
-	if err := temp.Chmod(0o600); err != nil {
-		temp.Close()
-		return err
-	}
-	if _, err := temp.Write(data); err != nil {
-		temp.Close()
-		return err
-	}
-	if err := temp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tempName, path); err != nil {
-		return fmt.Errorf("save Controller session: %w", err)
-	}
-	return nil
+	return cm.SaveControllerSession(session)
 }
 
-func fetchControllerEntitlement(ctx context.Context, gatewayURL, token string, client *http.Client) (controllerEntitlement, error) {
-	if strings.TrimSpace(token) == "" {
-		return controllerEntitlement{}, fmt.Errorf("Controller access token is unavailable")
-	}
-	base, err := trustedGatewayURL(gatewayURL)
-	if err != nil {
-		return controllerEntitlement{}, err
-	}
-	if client == nil {
-		client = http.DefaultClient
-	}
+func trustedGatewayURL(raw string) (string, error) { return cm.TrustedGatewayURL(raw) }
 
-	var me controllerMeResponse
-	if err := authenticatedControllerJSON(ctx, client, base+"/api/auth/me", token, &me); err != nil {
-		return controllerEntitlement{}, fmt.Errorf("verify Controller identity: %w", err)
-	}
-	var entitlement controllerEntitlementResponse
-	if err := authenticatedControllerJSON(ctx, client, base+"/api/auth/entitlement", token, &entitlement); err != nil {
-		return controllerEntitlement{}, fmt.Errorf("verify Controller entitlement: %w", err)
-	}
+func serverInstallEntitlementMessage() string { return cm.ServerInstallEntitlementMessage() }
 
-	return controllerEntitlement{
-		mode:     controllerMode(me.Role, entitlement.Plan),
-		entitled: entitlement.Entitled,
-		verified: true,
-		plan:     entitlement.Plan,
-	}, nil
-}
-
-func trustedGatewayURL(raw string) (string, error) {
-	return knirvhost.TrustedGatewayURL(raw)
-}
-
-func authenticatedControllerJSON(ctx context.Context, client *http.Client, endpoint, token string, target any) error {
-	return knirvhost.AuthenticatedControllerJSON(ctx, client, endpoint, token, target)
-}
-
-func controllerMode(role, plan string) userMode {
-	for _, value := range []string{role, plan} {
-		switch strings.ToLower(strings.TrimSpace(value)) {
-		case string(userModeDeveloper):
-			return userModeDeveloper
-		case string(userModeProfessional), "pro":
-			return userModeProfessional
-		case string(userModeAdministrator), "admin":
-			return userModeAdministrator
-		case string(userModeEnterprise):
-			return userModeEnterprise
-		case string(userModeInvestor):
-			return userModeInvestor
-		}
-	}
-	return userModeUnknown
-}
-
+// requireServerInstallEntitlement exits the installer unless the verified
+// Controller entitlement allows KNIRVSERVER installation.
 func requireServerInstallEntitlement() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	entitlement, err := refreshControllerEntitlement(ctx)
+	entitlement, err := cm.RefreshControllerEntitlement(ctx)
 	if err != nil {
 		fatal("KNIRVSERVER installation requires a verified Controller entitlement: %v", err)
 	}
-	if entitlement.canInstallServer() {
+	if entitlement.CanInstallServer() {
 		return
 	}
 	fatal("KNIRVSERVER installation requires an entitled Enterprise or Investor Controller account")
-}
-
-func serverInstallEntitlementMessage() string {
-	entitlement := currentEntitlement()
-	if !entitlement.verified {
-		return "Waiting for verified Controller entitlement."
-	}
-	if entitlement.canInstallServer() {
-		return fmt.Sprintf("%s Controller entitlement can install KNIRVSERVER locally or remotely.", entitlement.mode.displayName())
-	}
-	return fmt.Sprintf("%s Controller mode does not include KNIRVSERVER installation.", entitlement.mode.displayName())
 }

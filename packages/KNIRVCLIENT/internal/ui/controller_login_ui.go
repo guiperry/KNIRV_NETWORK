@@ -1,4 +1,4 @@
-package main
+package ui
 
 import (
 	"bytes"
@@ -7,6 +7,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/widget"
+	cm "knirv-installer/internal/clientmode"
 	knirvhost "knirv-installer/internal/host"
 )
 
@@ -37,8 +38,8 @@ func (gs *guiState) beginControllerLogin() {
 }
 
 // runControllerLogin resolves the trusted gateway, then runs the host-side flow.
-func runControllerLogin(view loginView) {
-	base, err := trustedGatewayURL(controllerGateway())
+func runControllerLogin(view LoginStatusSink) {
+	base, err := cm.TrustedGatewayURL(cm.ControllerGateway())
 	if err != nil {
 		view.SetControllerLoginStatus("Controller connection unavailable: " + err.Error())
 		return
@@ -46,9 +47,9 @@ func runControllerLogin(view loginView) {
 	knirvhost.RunControllerLogin(view, base)
 }
 
-// SaveControllerSession persists the approved session (loginView, controller_login flow).
+// SaveControllerSession persists the approved session (LoginStatusSink, controller_login flow).
 func (gs *guiState) SaveControllerSession(session knirvhost.ControllerSession) error {
-	return saveControllerSession(session)
+	return cm.SaveControllerSession(session)
 }
 
 func (gs *guiState) showControllerQR(png []byte, status string) {

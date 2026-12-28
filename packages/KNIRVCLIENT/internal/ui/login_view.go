@@ -1,11 +1,11 @@
-package main
+package ui
 
 import knirvhost "knirv-installer/internal/host"
 
-// loginView is what the Controller login flow (controller_login.go) needs from the
+// LoginStatusSink is what the Controller login flow (controller_login.go) needs from the
 // desktop UI. guiState implements it in gui.go. The flow must not call the gui.go
 // methods directly (T-748b, cycle C).
-type loginView interface {
+type LoginStatusSink interface {
 	SetControllerLoginStatus(status string)
 	ShowControllerQR(png []byte, status string)
 	ShowHostQR(png []byte, status string)
@@ -14,4 +14,4 @@ type loginView interface {
 	SaveControllerSession(session knirvhost.ControllerSession) error
 }
 
-var _ loginView = (*guiState)(nil)
+var _ LoginStatusSink = (*guiState)(nil)

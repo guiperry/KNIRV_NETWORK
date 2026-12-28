@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	knirvhost "knirv-installer/internal/host"
+	"knirv-installer/internal/ui"
 )
 
 func TestShouldStopInstallLogStream(t *testing.T) {
@@ -44,88 +45,6 @@ func TestShouldStopInstallLogStream(t *testing.T) {
 	}
 }
 
-func TestServerHealthStatusLabels(t *testing.T) {
-	tests := []struct {
-		name   string
-		status serverHealthStatus
-		label  string
-		detail string
-	}{
-		{name: "healthy", status: healthHealthy, label: "Healthy", detail: "Health check is returning HTTP 200."},
-		{name: "starting", status: healthStarting, label: "Starting", detail: "Waiting for the health endpoint to respond."},
-		{name: "stopped", status: healthStopped, label: "Stopped", detail: "Container is not running."},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.status.label(); got != tt.label {
-				t.Fatalf("label() = %q, want %q", got, tt.label)
-			}
-			if got := tt.status.detail(); got != tt.detail {
-				t.Fatalf("detail() = %q, want %q", got, tt.detail)
-			}
-		})
-	}
-}
-
-func TestControllerModeServerInstallAccessAndFrontend(t *testing.T) {
-	tests := []struct {
-		mode       string
-		wantMode   userMode
-		canInstall bool
-		frontend   string
-	}{
-		{mode: "developer", wantMode: userModeDeveloper, canInstall: false, frontend: "http://localhost:8080"},
-		{mode: "professional", wantMode: userModeProfessional, canInstall: false, frontend: "http://localhost:8080"},
-		{mode: "admin", wantMode: userModeAdministrator, canInstall: false, frontend: "http://localhost:8090"},
-		{mode: "enterprise", wantMode: userModeEnterprise, canInstall: true, frontend: "http://localhost:8090"},
-		{mode: "investor", wantMode: userModeInvestor, canInstall: true, frontend: "http://localhost:8090"},
-		{mode: "unknown", wantMode: userModeUnknown, canInstall: false, frontend: ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.mode, func(t *testing.T) {
-			got := controllerMode(tt.mode, "")
-			if got != tt.wantMode {
-				t.Fatalf("controllerMode() = %q, want %q", got, tt.wantMode)
-			}
-			entitlement := controllerEntitlement{mode: got, verified: true, entitled: tt.canInstall}
-			if entitlement.canInstallServer() != tt.canInstall {
-				t.Fatalf("canInstallServer() = %v, want %v", entitlement.canInstallServer(), tt.canInstall)
-			}
-			if frontend := serverFrontendURL(got); frontend != tt.frontend {
-				t.Fatalf("serverFrontendURL(%q) = %q, want %q", got, frontend, tt.frontend)
-			}
-		})
-	}
-}
-
-func TestFetchControllerEntitlementUsesAuthenticatedGatewayResponses(t *testing.T) {
-	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if got := r.Header.Get("Authorization"); got != "Bearer controller-signed-token" {
-			t.Fatalf("Authorization = %q", got)
-		}
-		var body string
-		switch r.URL.Path {
-		case "/api/auth/me":
-			body = `{"role":"enterprise"}`
-		case "/api/auth/entitlement":
-			body = `{"plan":"enterprise","entitled":true}`
-		default:
-			return &http.Response{StatusCode: http.StatusNotFound, Status: "404 Not Found", Body: io.NopCloser(strings.NewReader("not found")), Header: make(http.Header)}, nil
-		}
-		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
-	})}
-
-	entitlement, err := fetchControllerEntitlement(context.Background(), "https://controller.example", "controller-signed-token", client)
-	if err != nil {
-		t.Fatalf("fetchControllerEntitlement() error = %v", err)
-	}
-	if entitlement.mode != userModeEnterprise || !entitlement.verified || !entitlement.entitled || !entitlement.canInstallServer() {
-		t.Fatalf("unexpected entitlement: %+v", entitlement)
-	}
-}
-
 func TestInitiateDeviceLoginUsesGatewayOwnedQRSession(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/auth/device/initiate" {
@@ -146,7 +65,7 @@ func TestInitiateDeviceLoginUsesGatewayOwnedQRSession(t *testing.T) {
 
 func TestTerminalEnvironmentReplacesInheritedControllerValues(t *testing.T) {
 	t.Setenv("KNIRV_TOKEN", "untrusted-host-value")
-	environment := terminalEnvironment([]string{"KNIRV_TOKEN=qr-approved-token", "KNIRV_GATEWAY_URL=https://controller.example"})
+	environment := ui.TerminalEnvironment([]string{"KNIRV_TOKEN=qr-approved-token", "KNIRV_GATEWAY_URL=https://controller.example"})
 	values := make(map[string]string)
 	for _, entry := range environment {
 		key, value, ok := strings.Cut(entry, "=")

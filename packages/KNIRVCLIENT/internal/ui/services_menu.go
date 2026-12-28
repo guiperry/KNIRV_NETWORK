@@ -1,5 +1,5 @@
 // services_menu.go — tray "Services" menu and orphan cleanup (S-1 C2.5).
-package main
+package ui
 
 import (
 	"fmt"
