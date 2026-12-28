@@ -1504,7 +1504,7 @@ fn hex_bytes(payload: &Value, field: &str) -> Result<Vec<u8>, BindingError> {
 fn relay_keypair(payload: &Value) -> Op {
     let private = hex32(payload, "private_key")?;
     let public = relay_e2e::public_key(&private);
-    Ok(json!({ "private_key": hex::encode(private), "public_key": hex::encode(public) }))
+    Ok(json!({ "public_key": hex::encode(public) }))
 }
 
 #[cfg(feature = "relay-e2e")]
