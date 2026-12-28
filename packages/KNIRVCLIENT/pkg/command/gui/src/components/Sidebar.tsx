@@ -12,14 +12,19 @@ import {
   Globe,
   Shield,
   Activity,
-  DollarSign
+  DollarSign,
+  Cpu,
+  FlaskConical,
+  GitBranch,
+  SlidersHorizontal,
+  ClipboardList
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import { useAppLogo } from '../hooks/useAssetPath';
 import { ErrorNotificationBell } from './ErrorInferenceNotification';
 
-type ActiveView = 'dashboard' | 'agents' | 'capabilities' | 'targets' | 'workflows' | 'analytics' | 'settings' | 'web-connections' | 'tee-attestation' | 'performance' | 'network-explorer' | 'billing';
+type ActiveView = 'dashboard' | 'agents' | 'capabilities' | 'targets' | 'workflows' | 'analytics' | 'settings' | 'web-connections' | 'tee-attestation' | 'performance' | 'network-explorer' | 'billing' | 'model-training' | 'model-evaluations' | 'model-versions' | 'model-trust' | 'model-decisions';
 
 interface SidebarProps {
   activeView: ActiveView;
@@ -47,6 +52,18 @@ export const Sidebar = forwardRef<HTMLDivElement, SidebarProps>(
       { id: 'web-connections', name: 'Web Connections', icon: Globe, path: '/web-connections' },
       { id: 'analytics', name: 'Analytics', icon: BarChart3, path: '/analytics' },
       { id: 'settings', name: 'Settings', icon: Settings, path: '/settings' },
+    ];
+
+    // "Your Model" group (plan S-3 section 6.3). Team and Data reuse the existing
+    // /agents and /settings routes; they are listed here, not re-added as routes.
+    const yourModel = [
+      { id: 'model-training', name: 'Training', icon: Cpu, path: '/model/training' },
+      { id: 'model-evaluations', name: 'Evaluations', icon: FlaskConical, path: '/model/evaluations' },
+      { id: 'model-versions', name: 'Versions', icon: GitBranch, path: '/model/versions' },
+      { id: 'model-trust', name: 'Trust', icon: SlidersHorizontal, path: '/model/trust' },
+      { id: 'model-decisions', name: 'Decisions', icon: ClipboardList, path: '/model/decisions' },
+      { id: 'agents', name: 'Team', icon: Bot, path: '/agents' },
+      { id: 'settings', name: 'Data', icon: Settings, path: '/settings' },
     ];
 
     const handleNavigation = (view: ActiveView, path: string) => {
@@ -108,6 +125,34 @@ export const Sidebar = forwardRef<HTMLDivElement, SidebarProps>(
                 const Icon = item.icon;
                 const isActive = activeView === item.id;
                 
+                return (
+                  <li key={item.id}>
+                    <button
+                      onClick={() => handleNavigation(item.id as ActiveView, item.path)}
+                      data-page={item.id}
+                      className={`
+                        w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg transition-all duration-200
+                        ${isActive
+                          ? 'bg-gradient-to-r from-purple-500/20 to-blue-500/20 text-white border border-purple-500/30'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-700/50'
+                        }
+                      `}
+                    >
+                      <Icon className="w-5 h-5" />
+                      <span className="font-medium">{item.name}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+
+          <nav className="mt-6 px-3" aria-label="Your Model">
+            <p className="px-3 mb-2 text-xs uppercase tracking-[0.2em] text-slate-400 font-semibold">Your Model</p>
+            <ul className="space-y-2">
+              {yourModel.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeView === item.id;
                 return (
                   <li key={item.id}>
                     <button

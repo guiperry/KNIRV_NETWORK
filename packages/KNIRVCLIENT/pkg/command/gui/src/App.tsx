@@ -14,6 +14,11 @@ import TEEAttestationLogs from './components/TEEAttestationLogs';
 import PerformanceObservability from './components/PerformanceObservability';
 import NetworkResourceExplorer from './components/NetworkResourceExplorer';
 import BillingUsageReports from './components/BillingUsageReports';
+import ModelTraining from './components/model/ModelTraining';
+import ModelEvaluations from './components/model/ModelEvaluations';
+import ModelVersions from './components/model/ModelVersions';
+import ModelTrust from './components/model/ModelTrust';
+import ModelDecisions from './components/model/ModelDecisions';
 import { AuthProvider } from './components/AuthContext';
 import LoginPage from './components/LoginPage';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -28,7 +33,7 @@ import OnboardingSequence from './components/onboarding/OnboardingSequence';
 import LoadingScreen from './components/LoadingScreen';
 import './components/onboarding/onboarding.css';
 
-type ActiveView = 'dashboard' | 'agents' | 'capabilities' | 'targets' | 'workflows' | 'analytics' | 'settings' | 'web-connections' | 'tee-attestation' | 'performance' | 'network-explorer' | 'billing';
+type ActiveView = 'dashboard' | 'agents' | 'capabilities' | 'targets' | 'workflows' | 'analytics' | 'settings' | 'web-connections' | 'tee-attestation' | 'performance' | 'network-explorer' | 'billing' | 'model-training' | 'model-evaluations' | 'model-versions' | 'model-trust' | 'model-decisions';
 
 // Detect if we're running in Electron or web browser
 const isElectron = () => {
@@ -389,6 +394,11 @@ function App() {
           <Route path="/performance" element={protectedPage(<PerformanceObservability />)} />
           <Route path="/network-explorer" element={protectedPage(<NetworkResourceExplorer />)} />
           <Route path="/billing" element={protectedPage(<BillingUsageReports />)} />
+          <Route path="/model/training" element={protectedPage(<ModelTraining />, "ModelTraining")} />
+          <Route path="/model/evaluations" element={protectedPage(<ModelEvaluations />, "ModelEvaluations")} />
+          <Route path="/model/versions" element={protectedPage(<ModelVersions />, "ModelVersions")} />
+          <Route path="/model/trust" element={protectedPage(<ModelTrust />, "ModelTrust")} />
+          <Route path="/model/decisions" element={protectedPage(<ModelDecisions />, "ModelDecisions")} />
           
           {/* Redirect any other path to dashboard */}
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
