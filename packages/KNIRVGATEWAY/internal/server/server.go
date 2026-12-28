@@ -430,6 +430,7 @@ func (s *Server) setupRoutes() error {
 	// /api/v1/knirv/* is served only on KNIRVSERVER's internal Unix socket, never on
 	// its TCP listener. Registered regardless of ServerBaseURL. /git/* is internal
 	// only: it is answered 404 here, never proxied publicly.
+	registerCortexSocketRoutes(r, s.config.CortexSocketPath)
 	registerKnirvSocketRoutes(r, s.config.KnirvProofSocketPath)
 	registerGitPublicNotFound(r)
 	var backendProxy *httputil.ReverseProxy

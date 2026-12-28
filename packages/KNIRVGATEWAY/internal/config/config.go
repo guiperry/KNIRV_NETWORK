@@ -93,6 +93,11 @@ type Config struct {
 	// those paths are answered 404 and never reach the backend.
 	KnirvProofSocketPath string
 
+	// CortexSocketPath is the Unix socket of the Cortex service (release feed).
+	// Only the exact release-feed paths are proxied there. When empty, those
+	// paths are answered 404 and never reach the proof socket.
+	CortexSocketPath string
+
 	// GitSocketPath is the Unix socket of KNIRVSERVER's proof ledger (/git/*).
 	// The gateway does not proxy /git/* publicly (it is internal only), so this
 	// path is carried for the launcher's wiring but never routed by the gateway.
@@ -248,6 +253,7 @@ func Load() (*Config, error) {
 		OracleSocketPath:           getEnv("ORACLE_SOCKET_PATH", ""),
 		EnrollSocketPath:           getEnv("ENROLL_SOCKET_PATH", ""),
 		KnirvProofSocketPath:       getEnv("KNIRVPROOF_SOCKET_PATH", ""),
+		CortexSocketPath:           getEnv("KNIRVCORTEX_SOCKET_PATH", ""),
 		GitSocketPath:              getEnv("GIT_SOCKET_PATH", ""),
 		KnirvServerAppSocketPath:   getEnv("KNIRVSERVER_APP_SOCKET_PATH", ""),
 		OracleGatewayURL:           getEnv("ORACLE_GATEWAY_URL", ""),
