@@ -23,6 +23,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"knirv-installer/internal/arenahome"
 )
 
 // ExchangePath is the path a launcher opens once, with ?token=<session token>,
@@ -74,6 +76,12 @@ type routeProxy struct {
 	proxy  *httputil.ReverseProxy
 }
 
+// localRoute is an in-process handler mounted by MountLocal.
+type localRoute struct {
+	prefix string
+	h      http.Handler
+}
+
 // FrontDoor is an http.Handler guarding one upstream service.
 type FrontDoor struct {
 	cookieName   string
@@ -81,6 +89,7 @@ type FrontDoor struct {
 	allowed      map[string]struct{}
 	proxy        *httputil.ReverseProxy
 	routes       []routeProxy
+	local        []localRoute
 }
 
 // makeProxy builds a reverse proxy to base. strip is the prefix removed from
@@ -186,6 +195,12 @@ func (fd *FrontDoor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	for _, lr := range fd.local {
+		if strings.HasPrefix(r.URL.Path, lr.prefix) {
+			lr.h.ServeHTTP(w, r)
+			return
+		}
+	}
 	for _, rt := range fd.routes {
 		if strings.HasPrefix(r.URL.Path, rt.prefix) {
 			rt.proxy.ServeHTTP(w, r)
@@ -193,6 +208,29 @@ func (fd *FrontDoor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	fd.proxy.ServeHTTP(w, r)
+}
+
+// MountLocal serves prefix from h in this process. Local mounts sit behind the same Host and session
+// checks as the proxied routes and are matched before them. prefix must start and end with "/". h
+// receives the full request path. Call it before the front door starts serving.
+func (fd *FrontDoor) MountLocal(prefix string, h http.Handler) error {
+	if !strings.HasPrefix(prefix, "/") || !strings.HasSuffix(prefix, "/") {
+		return fmt.Errorf("frontdoor: local prefix %q must start and end with /", prefix)
+	}
+	if h == nil {
+		return errors.New("frontdoor: local handler is nil")
+	}
+	fd.local = append(fd.local, localRoute{prefix: prefix, h: h})
+	return nil
+}
+
+// MountArenaHome mounts the Home API (arenahome.Prefix) on this front door, backed by b. The Home
+// API's own session check is this front door's cookie check, so the cookie is required here too.
+func (fd *FrontDoor) MountArenaHome(b arenahome.Backend) error {
+	return fd.MountLocal(arenahome.Prefix+"/", arenahome.Handler(arenahome.Config{
+		Backend:      b,
+		SessionCheck: fd.sessionOK,
+	}))
 }
 
 func (fd *FrontDoor) exchange(w http.ResponseWriter, r *http.Request) {
