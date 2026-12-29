@@ -30,6 +30,8 @@ const expected: Record<string, string> = {
   PURPOSE_DVE_VISIT_CREDENTIAL: 'visit-credential',
   PURPOSE_DVE_LEASE_EVENT: 'lease-event',
   PURPOSE_DVE_SESSION_PAIR: 'session-pair',
+  OWNER_DOMAIN: 'knirv.owner',
+  PURPOSE_OWNER_CONFIRMATION: 'owner-confirmation',
 };
 
 const exported = signing as unknown as Record<string, unknown>;

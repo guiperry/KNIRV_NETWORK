@@ -71,6 +71,11 @@ export const PURPOSE_DVE_LEASE_EVENT = 'lease-event';
 // Session pairing request from a scanning device (D6A-1b, Q462).
 export const PURPOSE_DVE_SESSION_PAIR = 'session-pair';
 
+// knirv.owner owner-confirmation domain (T-1009, K3; OQ-1351 A). Mirrors
+// core/src/signing.rs (OWNER_DOMAIN, PURPOSE_OWNER_CONFIRMATION) and go-package/signing/domains.go.
+export const OWNER_DOMAIN = 'knirv.owner';
+export const PURPOSE_OWNER_CONFIRMATION = 'owner-confirmation';
+
 // Cortex command-center signing domain (constants-only reservation; purposes gated separately).
 export const CORTEX_DOMAIN = 'knirv.cortex';
 
@@ -192,8 +197,8 @@ export async function verifyMessage(signed: SignedMessageEnvelope, expectedDomai
 
 // verifyMessageAtIssue verifies a signed message against its own validity window
 // (evaluated at the envelope's issued-at time) for archival re-verification of
-// envelopes that may now be outside their original window. No-op until
-// knirv_core.wasm is rebuilt with the signing.verify_message_at_issue binding.
+// envelopes that may now be outside their original window. Runs the
+// signing.verify_message_at_issue binding in the embedded wasm (T-1009 K3).
 export async function verifyMessageAtIssue(signed: SignedMessageEnvelope, expectedDomain: string, expectedPurpose: string, expectedChainId: string, expectedNonce: string): Promise<void> {
   assertLowS(fromBase64(signed.signature));
   callLocal('signing.verify_message_at_issue', { signed, domain: expectedDomain, purpose: expectedPurpose, chain_id: expectedChainId, nonce: expectedNonce });

@@ -1,0 +1,167 @@
+{
+  "schema_version": "knirv.testvector.owner.v1",
+  "description": "knirv.owner owner-confirmation parity vector (T-1009, K3). Each case must give the same verdict in core (verify_message + verify_message_payload), go-package/signing and npm-package. accept cases verify; reject cases must fail. Synthetic test key only.",
+  "generated_by": "scratch/T-1009/rust/core/tests/owner_vectors.rs (owner_vectors_generate, RFC 6979 + low-S)",
+  "cases": [
+    {
+      "name": "accept_owner_confirmation",
+      "expect": "accept",
+      "payload_base64": "a25pcnYub3duZXIgdmVjdG9yIG92ZXJyaWRlOiBub3RlPXBsYW4tcm9sbGJhY2stc3RlcDtjaG9pY2U9cmV2aXNlOnBsYW4=",
+      "verify_domain": "knirv.owner",
+      "verify_purpose": "owner-confirmation",
+      "verify_chain_id": "knirv-test-1",
+      "verify_nonce": "owner-vector-confirm",
+      "now_unix": 1800000000,
+      "signed": {
+        "envelope_base64": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5vd25lchoSb3duZXItY29uZmlybWF0aW9uIgxrbmlydi10ZXN0LTEqFG93bmVyLXZlY3Rvci1jb25maXJtMJyjp9oGOJDAp9oGQkdrbmlydi5vd25lciB2ZWN0b3Igb3ZlcnJpZGU6IG5vdGU9cGxhbi1yb2xsYmFjay1zdGVwO2Nob2ljZT1yZXZpc2U6cGxhbg==",
+        "signature_base64": "xr3p2lqZErUjKzT29kRDkXJideqSJWZIMDysaZgKCs4HiDJvo+KZpH94mDKlPBBbpRMkkcAq6FlEnj43hp460Q==",
+        "public_key_base64": "ArcbYQ2vnoigCuLoozb6Zhx5JKq/HX41jJdR9knQXpiH",
+        "address": "knirv1gmh3qwrl4capyjcslhq4u6j3v5pykz624f9ngd"
+      }
+    },
+    {
+      "name": "reject_wrong_purpose",
+      "expect": "reject",
+      "payload_base64": "a25pcnYub3duZXIgdmVjdG9yIG92ZXJyaWRlOiBub3RlPXBsYW4tcm9sbGJhY2stc3RlcDtjaG9pY2U9cmV2aXNlOnBsYW4=",
+      "verify_domain": "knirv.owner",
+      "verify_purpose": "validation-result",
+      "verify_chain_id": "knirv-test-1",
+      "verify_nonce": "owner-vector-confirm",
+      "now_unix": 1800000000,
+      "signed": {
+        "envelope_base64": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5vd25lchoSb3duZXItY29uZmlybWF0aW9uIgxrbmlydi10ZXN0LTEqFG93bmVyLXZlY3Rvci1jb25maXJtMJyjp9oGOJDAp9oGQkdrbmlydi5vd25lciB2ZWN0b3Igb3ZlcnJpZGU6IG5vdGU9cGxhbi1yb2xsYmFjay1zdGVwO2Nob2ljZT1yZXZpc2U6cGxhbg==",
+        "signature_base64": "xr3p2lqZErUjKzT29kRDkXJideqSJWZIMDysaZgKCs4HiDJvo+KZpH94mDKlPBBbpRMkkcAq6FlEnj43hp460Q==",
+        "public_key_base64": "ArcbYQ2vnoigCuLoozb6Zhx5JKq/HX41jJdR9knQXpiH",
+        "address": "knirv1gmh3qwrl4capyjcslhq4u6j3v5pykz624f9ngd"
+      }
+    },
+    {
+      "name": "reject_wrong_domain",
+      "expect": "reject",
+      "payload_base64": "a25pcnYub3duZXIgdmVjdG9yIG92ZXJyaWRlOiBub3RlPXBsYW4tcm9sbGJhY2stc3RlcDtjaG9pY2U9cmV2aXNlOnBsYW4=",
+      "verify_domain": "knirv.dve",
+      "verify_purpose": "owner-confirmation",
+      "verify_chain_id": "knirv-test-1",
+      "verify_nonce": "owner-vector-confirm",
+      "now_unix": 1800000000,
+      "signed": {
+        "envelope_base64": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5vd25lchoSb3duZXItY29uZmlybWF0aW9uIgxrbmlydi10ZXN0LTEqFG93bmVyLXZlY3Rvci1jb25maXJtMJyjp9oGOJDAp9oGQkdrbmlydi5vd25lciB2ZWN0b3Igb3ZlcnJpZGU6IG5vdGU9cGxhbi1yb2xsYmFjay1zdGVwO2Nob2ljZT1yZXZpc2U6cGxhbg==",
+        "signature_base64": "xr3p2lqZErUjKzT29kRDkXJideqSJWZIMDysaZgKCs4HiDJvo+KZpH94mDKlPBBbpRMkkcAq6FlEnj43hp460Q==",
+        "public_key_base64": "ArcbYQ2vnoigCuLoozb6Zhx5JKq/HX41jJdR9knQXpiH",
+        "address": "knirv1gmh3qwrl4capyjcslhq4u6j3v5pykz624f9ngd"
+      }
+    },
+    {
+      "name": "reject_wrong_chain",
+      "expect": "reject",
+      "payload_base64": "a25pcnYub3duZXIgdmVjdG9yIG92ZXJyaWRlOiBub3RlPXBsYW4tcm9sbGJhY2stc3RlcDtjaG9pY2U9cmV2aXNlOnBsYW4=",
+      "verify_domain": "knirv.owner",
+      "verify_purpose": "owner-confirmation",
+      "verify_chain_id": "knirv-test-2",
+      "verify_nonce": "owner-vector-confirm",
+      "now_unix": 1800000000,
+      "signed": {
+        "envelope_base64": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5vd25lchoSb3duZXItY29uZmlybWF0aW9uIgxrbmlydi10ZXN0LTEqFG93bmVyLXZlY3Rvci1jb25maXJtMJyjp9oGOJDAp9oGQkdrbmlydi5vd25lciB2ZWN0b3Igb3ZlcnJpZGU6IG5vdGU9cGxhbi1yb2xsYmFjay1zdGVwO2Nob2ljZT1yZXZpc2U6cGxhbg==",
+        "signature_base64": "xr3p2lqZErUjKzT29kRDkXJideqSJWZIMDysaZgKCs4HiDJvo+KZpH94mDKlPBBbpRMkkcAq6FlEnj43hp460Q==",
+        "public_key_base64": "ArcbYQ2vnoigCuLoozb6Zhx5JKq/HX41jJdR9knQXpiH",
+        "address": "knirv1gmh3qwrl4capyjcslhq4u6j3v5pykz624f9ngd"
+      }
+    },
+    {
+      "name": "reject_wrong_nonce",
+      "expect": "reject",
+      "payload_base64": "a25pcnYub3duZXIgdmVjdG9yIG92ZXJyaWRlOiBub3RlPXBsYW4tcm9sbGJhY2stc3RlcDtjaG9pY2U9cmV2aXNlOnBsYW4=",
+      "verify_domain": "knirv.owner",
+      "verify_purpose": "owner-confirmation",
+      "verify_chain_id": "knirv-test-1",
+      "verify_nonce": "owner-vector-other",
+      "now_unix": 1800000000,
+      "signed": {
+        "envelope_base64": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5vd25lchoSb3duZXItY29uZmlybWF0aW9uIgxrbmlydi10ZXN0LTEqFG93bmVyLXZlY3Rvci1jb25maXJtMJyjp9oGOJDAp9oGQkdrbmlydi5vd25lciB2ZWN0b3Igb3ZlcnJpZGU6IG5vdGU9cGxhbi1yb2xsYmFjay1zdGVwO2Nob2ljZT1yZXZpc2U6cGxhbg==",
+        "signature_base64": "xr3p2lqZErUjKzT29kRDkXJideqSJWZIMDysaZgKCs4HiDJvo+KZpH94mDKlPBBbpRMkkcAq6FlEnj43hp460Q==",
+        "public_key_base64": "ArcbYQ2vnoigCuLoozb6Zhx5JKq/HX41jJdR9knQXpiH",
+        "address": "knirv1gmh3qwrl4capyjcslhq4u6j3v5pykz624f9ngd"
+      }
+    },
+    {
+      "name": "reject_altered_note",
+      "expect": "reject",
+      "payload_base64": "a25pcnYub3duZXIgdmVjdG9yIG92ZXJyaWRlOiBub3RlPXBsYW4tcm9sbGJhY2stRURJVEVEO2Nob2ljZT1yZXZpc2U6cGxhbg==",
+      "verify_domain": "knirv.owner",
+      "verify_purpose": "owner-confirmation",
+      "verify_chain_id": "knirv-test-1",
+      "verify_nonce": "owner-vector-confirm",
+      "now_unix": 1800000000,
+      "signed": {
+        "envelope_base64": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5vd25lchoSb3duZXItY29uZmlybWF0aW9uIgxrbmlydi10ZXN0LTEqFG93bmVyLXZlY3Rvci1jb25maXJtMJyjp9oGOJDAp9oGQkdrbmlydi5vd25lciB2ZWN0b3Igb3ZlcnJpZGU6IG5vdGU9cGxhbi1yb2xsYmFjay1zdGVwO2Nob2ljZT1yZXZpc2U6cGxhbg==",
+        "signature_base64": "xr3p2lqZErUjKzT29kRDkXJideqSJWZIMDysaZgKCs4HiDJvo+KZpH94mDKlPBBbpRMkkcAq6FlEnj43hp460Q==",
+        "public_key_base64": "ArcbYQ2vnoigCuLoozb6Zhx5JKq/HX41jJdR9knQXpiH",
+        "address": "knirv1gmh3qwrl4capyjcslhq4u6j3v5pykz624f9ngd"
+      }
+    },
+    {
+      "name": "reject_altered_choice",
+      "expect": "reject",
+      "payload_base64": "a25pcnYub3duZXIgdmVjdG9yIG92ZXJyaWRlOiBub3RlPXBsYW4tcm9sbGJhY2stc3RlcDtjaG9pY2U9YXBwcm92ZTpidWlsZA==",
+      "verify_domain": "knirv.owner",
+      "verify_purpose": "owner-confirmation",
+      "verify_chain_id": "knirv-test-1",
+      "verify_nonce": "owner-vector-confirm",
+      "now_unix": 1800000000,
+      "signed": {
+        "envelope_base64": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5vd25lchoSb3duZXItY29uZmlybWF0aW9uIgxrbmlydi10ZXN0LTEqFG93bmVyLXZlY3Rvci1jb25maXJtMJyjp9oGOJDAp9oGQkdrbmlydi5vd25lciB2ZWN0b3Igb3ZlcnJpZGU6IG5vdGU9cGxhbi1yb2xsYmFjay1zdGVwO2Nob2ljZT1yZXZpc2U6cGxhbg==",
+        "signature_base64": "xr3p2lqZErUjKzT29kRDkXJideqSJWZIMDysaZgKCs4HiDJvo+KZpH94mDKlPBBbpRMkkcAq6FlEnj43hp460Q==",
+        "public_key_base64": "ArcbYQ2vnoigCuLoozb6Zhx5JKq/HX41jJdR9knQXpiH",
+        "address": "knirv1gmh3qwrl4capyjcslhq4u6j3v5pykz624f9ngd"
+      }
+    },
+    {
+      "name": "reject_replay_other_episode",
+      "expect": "reject",
+      "payload_base64": "a25pcnYub3duZXIgdmVjdG9yIG92ZXJyaWRlOiBub3RlPW90aGVyLWVwaXNvZGU7Y2hvaWNlPXJldmlzZTpwbGFu",
+      "verify_domain": "knirv.owner",
+      "verify_purpose": "owner-confirmation",
+      "verify_chain_id": "knirv-test-1",
+      "verify_nonce": "owner-vector-confirm",
+      "now_unix": 1800000000,
+      "signed": {
+        "envelope_base64": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5vd25lchoSb3duZXItY29uZmlybWF0aW9uIgxrbmlydi10ZXN0LTEqFG93bmVyLXZlY3Rvci1jb25maXJtMJyjp9oGOJDAp9oGQkdrbmlydi5vd25lciB2ZWN0b3Igb3ZlcnJpZGU6IG5vdGU9cGxhbi1yb2xsYmFjay1zdGVwO2Nob2ljZT1yZXZpc2U6cGxhbg==",
+        "signature_base64": "xr3p2lqZErUjKzT29kRDkXJideqSJWZIMDysaZgKCs4HiDJvo+KZpH94mDKlPBBbpRMkkcAq6FlEnj43hp460Q==",
+        "public_key_base64": "ArcbYQ2vnoigCuLoozb6Zhx5JKq/HX41jJdR9knQXpiH",
+        "address": "knirv1gmh3qwrl4capyjcslhq4u6j3v5pykz624f9ngd"
+      }
+    },
+    {
+      "name": "reject_wrong_key",
+      "expect": "reject",
+      "payload_base64": "a25pcnYub3duZXIgdmVjdG9yIG92ZXJyaWRlOiBub3RlPXBsYW4tcm9sbGJhY2stc3RlcDtjaG9pY2U9cmV2aXNlOnBsYW4=",
+      "verify_domain": "knirv.owner",
+      "verify_purpose": "owner-confirmation",
+      "verify_chain_id": "knirv-test-1",
+      "verify_nonce": "owner-vector-confirm",
+      "now_unix": 1800000000,
+      "signed": {
+        "envelope_base64": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5vd25lchoSb3duZXItY29uZmlybWF0aW9uIgxrbmlydi10ZXN0LTEqFG93bmVyLXZlY3Rvci1jb25maXJtMJyjp9oGOJDAp9oGQkdrbmlydi5vd25lciB2ZWN0b3Igb3ZlcnJpZGU6IG5vdGU9cGxhbi1yb2xsYmFjay1zdGVwO2Nob2ljZT1yZXZpc2U6cGxhbg==",
+        "signature_base64": "xr3p2lqZErUjKzT29kRDkXJideqSJWZIMDysaZgKCs4HiDJvo+KZpH94mDKlPBBbpRMkkcAq6FlEnj43hp460Q==",
+        "public_key_base64": "AyRlPqxDRIgALMBrv7fxD+GJkeNfn+QwLb6m0jU9wKsc",
+        "address": "knirv1znd5zwx4dghvlvggsx5muw2dnuepnpdj9aeuw0"
+      }
+    },
+    {
+      "name": "reject_expired",
+      "expect": "reject",
+      "payload_base64": "a25pcnYub3duZXIgdmVjdG9yIG92ZXJyaWRlOiBub3RlPXBsYW4tcm9sbGJhY2stc3RlcDtjaG9pY2U9cmV2aXNlOnBsYW4=",
+      "verify_domain": "knirv.owner",
+      "verify_purpose": "owner-confirmation",
+      "verify_chain_id": "knirv-test-1",
+      "verify_nonce": "owner-vector-confirm",
+      "now_unix": 1800003601,
+      "signed": {
+        "envelope_base64": "ChBrbmlydi5tZXNzYWdlLnYxEgtrbmlydi5vd25lchoSb3duZXItY29uZmlybWF0aW9uIgxrbmlydi10ZXN0LTEqFG93bmVyLXZlY3Rvci1jb25maXJtMJyjp9oGOJDAp9oGQkdrbmlydi5vd25lciB2ZWN0b3Igb3ZlcnJpZGU6IG5vdGU9cGxhbi1yb2xsYmFjay1zdGVwO2Nob2ljZT1yZXZpc2U6cGxhbg==",
+        "signature_base64": "xr3p2lqZErUjKzT29kRDkXJideqSJWZIMDysaZgKCs4HiDJvo+KZpH94mDKlPBBbpRMkkcAq6FlEnj43hp460Q==",
+        "public_key_base64": "ArcbYQ2vnoigCuLoozb6Zhx5JKq/HX41jJdR9knQXpiH",
+        "address": "knirv1gmh3qwrl4capyjcslhq4u6j3v5pykz624f9ngd"
+      }
+    }
+  ]
+}

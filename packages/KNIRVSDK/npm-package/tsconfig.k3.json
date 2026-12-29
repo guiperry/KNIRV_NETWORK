@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "exclude": ["wasm", "wasm-core", "src/wallet.ts", "src/wallet/**"]
+}
