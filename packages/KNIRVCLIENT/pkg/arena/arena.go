@@ -28,6 +28,34 @@ const Addr = "127.0.0.1:47102"
 // Prefix is the Arena's Vite base path.
 const Prefix = "/arena/"
 
+// RuntimeConfigPath is the document the Arena reads at startup to learn which
+// server it talks to (src/config/runtimeConfig.ts).
+const RuntimeConfigPath = "/arena/runtime-config.json"
+
+// RuntimeConfig is served at RuntimeConfigPath. It names this Client, so the
+// embedded Arena resolves no remote testnet or mainnet server. Network "local"
+// is the value the Arena's runtimeConfig accepts for this case.
+type RuntimeConfig struct {
+	Network   string `json:"network"`
+	ServerURL string `json:"serverUrl"`
+}
+
+// selfRuntimeConfig points the Arena at the fixed loopback address of this Client.
+func selfRuntimeConfig() RuntimeConfig {
+	return RuntimeConfig{Network: "local", ServerURL: "http://" + Addr}
+}
+
+func writeRuntimeConfig(w http.ResponseWriter) {
+	data, err := json.Marshal(selfRuntimeConfig())
+	if err != nil {
+		http.Error(w, "Arena runtime config unavailable", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(data)
+}
+
 //go:embed all:dist
 var distFS embed.FS
 
@@ -51,6 +79,10 @@ func Handler() (http.Handler, error) {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, Prefix) {
 			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path == RuntimeConfigPath {
+			writeRuntimeConfig(w)
 			return
 		}
 		if _, err := fs.Stat(sub, "index.html"); err != nil {

@@ -33,6 +33,14 @@ describe('arena runtime config', () => {
     expect(getKnirvServerUrl()).toBe(MAINNET_SERVER_URL);
   });
 
+  it('a self-pointing local config resolves no remote server (T-878)', async () => {
+    (global as unknown as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ network: 'local', serverUrl: 'http://127.0.0.1:47102' }) });
+    await expect(loadRuntimeConfig()).resolves.toEqual({ network: 'local', serverUrl: 'http://127.0.0.1:47102' });
+    expect(getKnirvServerUrl()).toBe('http://127.0.0.1:47102');
+    expect(getKnirvServerUrl()).not.toBe(TESTNET_SERVER_URL);
+    expect(getKnirvNetwork()).toBe('local');
+  });
+
   it('falls back to testnet when the config is missing or malformed', async () => {
     (global as unknown as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ network: 'devnet' }) });
     await expect(loadRuntimeConfig()).resolves.toBeNull();

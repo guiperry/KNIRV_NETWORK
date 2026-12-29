@@ -10,7 +10,8 @@ export const TESTNET_SERVER_URL = 'https://testnet-gateway.knirv.com';
 export const MAINNET_SERVER_URL = 'https://gateway.knirv.com';
 
 export interface ArenaRuntimeConfig {
-  network: 'testnet' | 'mainnet';
+  /** 'local': the desktop Client serves this Arena and names itself (T-878). */
+  network: 'testnet' | 'mainnet' | 'local';
   serverUrl: string;
   /**
    * KNIRVGATEWAY running on this computer, supplied by the desktop Client only.
@@ -27,7 +28,7 @@ const isRuntimeConfig = (value: unknown): value is ArenaRuntimeConfig => {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
   if (v.localGatewayUrl !== undefined && (typeof v.localGatewayUrl !== 'string' || !/^https?:\/\//.test(v.localGatewayUrl))) return false;
-  return (v.network === 'testnet' || v.network === 'mainnet') && typeof v.serverUrl === 'string' && v.serverUrl !== '';
+  return (v.network === 'testnet' || v.network === 'mainnet' || v.network === 'local') && typeof v.serverUrl === 'string' && v.serverUrl !== '';
 };
 
 /** Fetches the server-published config once; resolves null when unavailable. */
@@ -76,7 +77,7 @@ export const getKnirvServerUrl = (): string => {
 /** Gateway origin. Same origin as KNIRVSERVER in every deployment. */
 export const getKnirvGatewayUrl = (): string => getKnirvServerUrl();
 
-export const getKnirvNetwork = (): 'testnet' | 'mainnet' => {
+export const getKnirvNetwork = (): 'testnet' | 'mainnet' | 'local' => {
   if (runtimeConfig) return runtimeConfig.network;
   return getKnirvServerUrl() === MAINNET_SERVER_URL ? 'mainnet' : 'testnet';
 };
