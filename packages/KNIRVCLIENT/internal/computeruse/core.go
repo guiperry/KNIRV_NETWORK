@@ -47,6 +47,10 @@ type Core struct {
 	localOff bool
 	seen     map[string]time.Time // request_id -> expiry, for replay rejection
 	sessions map[string]*session
+	// revoked holds pairing ids revoked at this computer (T-1014). A grant that
+	// names a revoked pairing is refused. Held in memory: see the report for the
+	// restart gap.
+	revoked map[string]bool
 }
 
 // NewCore validates cfg and returns a Core with no sessions open.
@@ -81,6 +85,7 @@ func NewCore(cfg Config) (*Core, error) {
 		slot:     make(chan struct{}, 1),
 		seen:     make(map[string]time.Time),
 		sessions: make(map[string]*session),
+		revoked:  make(map[string]bool),
 	}, nil
 }
 
@@ -129,6 +134,9 @@ func (e *Core) Handle(raw []byte) (Result, error) {
 
 	if e.LocalOff() {
 		return Result{}, e.refuse(ev, "local off")
+	}
+	if g.PairingID != "" && e.PairingRevoked(g.PairingID) {
+		return Result{}, e.refuse(ev, "pairing revoked")
 	}
 	if err := Authorize(g, a, e.policy, now); err != nil {
 		return Result{}, e.refuse(ev, err.Error())
@@ -210,6 +218,28 @@ func (e *Core) RevokeAll() {
 	for _, s := range sessions {
 		s.cancel()
 	}
+}
+
+// RevokePairing marks a pairing revoked at this computer, ends every open
+// session and cancels running actions. Grants that name the pairing are refused
+// from then on. It is called only by local code (the desktop UI when the host
+// pairing is dropped). It never grants anything. An empty id is a no-op.
+func (e *Core) RevokePairing(pairingID string) {
+	if pairingID == "" {
+		return
+	}
+	e.mu.Lock()
+	e.revoked[pairingID] = true
+	e.mu.Unlock()
+	e.RevokeAll()
+	e.audit.Record(Event{Time: e.clock(), Kind: EventRevoke, Requester: LocalActor, Reason: "pairing revoked"})
+}
+
+// PairingRevoked reports whether pairingID was revoked at this computer.
+func (e *Core) PairingRevoked(pairingID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.revoked[pairingID]
 }
 
 func (e *Core) sessionContext(id string) context.Context {

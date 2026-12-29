@@ -28,6 +28,7 @@ func (gs *guiState) trayMenu() *fyne.Menu {
 		fyne.NewMenuItem("See Logs", func() { openExternalLogs(gs.rt.ContainerName()) }),
 		fyne.NewMenuItemSeparator(),
 		gs.servicesMenuItem(),
+		gs.computerControlItem(),
 		fyne.NewMenuItemSeparator(),
 		fyne.NewMenuItem("Stop Server", func() {
 			go func() { _ = gs.rt.DockerSilent("stop", gs.rt.ContainerName()) }()
@@ -106,6 +107,9 @@ func (gs *guiState) cleanOrphansAtStart() {
 func (gs *guiState) stopServicesOnExit() {
 	stopCommandCenterFrontDoor()
 	stopEmbeddedModelsDaemon()
+	if gs.cc != nil {
+		_ = gs.cc.Close() // unregister the Stop hotkey (T-1014)
+	}
 	if gs.svcMgr == nil {
 		return
 	}

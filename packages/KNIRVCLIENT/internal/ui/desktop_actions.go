@@ -90,6 +90,7 @@ func deskPairControllerWithHost(st statusSink, hs hostSink) {
 		knirvhost.ActiveRuntime.Lock()
 		var pairing knirvhost.HostPairing
 		if knirvhost.ActiveRuntime.Runtime != nil {
+			revokeHostPairing(knirvhost.ActiveRuntime.Runtime) // T-1014
 			knirvhost.ActiveRuntime.Runtime.Close()
 			knirvhost.ActiveRuntime.Runtime = nil
 		}
@@ -204,6 +205,7 @@ func deskStopHostControl(st statusSink) {
 	knirvhost.ActiveRuntime.Runtime = nil
 	knirvhost.ActiveRuntime.Unlock()
 	if host != nil {
+		revokeHostPairing(host) // T-1014: stopping host control revokes its pairing
 		go host.Close()
 	}
 	st.SetHostStatus("Host control stopped and the OS DVE was deregistered.")

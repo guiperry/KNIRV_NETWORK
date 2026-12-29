@@ -53,6 +53,10 @@ type FileAudit struct {
 // NewFileAudit returns a sink that appends to path.
 func NewFileAudit(path string) *FileAudit { return &FileAudit{path: path} }
 
+// Path returns the file this sink appends to. The audit viewer reads it back
+// (AuditPath adapter, T-1014).
+func (f *FileAudit) Path() string { return f.path }
+
 // Record appends one JSON line. Write errors are dropped so the audit path can
 // never change an authorization decision.
 func (f *FileAudit) Record(e Event) {

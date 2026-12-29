@@ -38,6 +38,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	cm "knirv-installer/internal/clientmode"
+	"knirv-installer/internal/computeruse"
 	knirvhost "knirv-installer/internal/host"
 	"knirv-installer/internal/services"
 	"knirv-installer/internal/testlab"
@@ -242,6 +243,9 @@ type guiState struct {
 	fyneApp fyne.App
 	window  fyne.Window
 
+	// cc is the computer-control object (T-1014). Nil when it could not start.
+	cc *computeruse.LocalControl
+
 	healthMu      sync.Mutex
 	healthStatus  serverHealthStatus
 	healthDetail  string
@@ -319,6 +323,12 @@ func Launch(rt Runtime) {
 		rt:           rt,
 	}
 	gState = gs
+	if cc, err := computeruse.NewLocalControl(computeruse.LocalConfig{AuditPath: computerControlAuditPath()}); err != nil {
+		log.Printf("computer control: %v", err)
+	} else {
+		gs.cc = cc
+		setComputerControl(cc)
+	}
 	gs.cleanOrphansAtStart()
 	// Every quit path ends in a.Quit(), so this one hook stops all children.
 	a.Lifecycle().SetOnStopped(gs.stopServicesOnExit)
@@ -437,8 +447,30 @@ func (gs *guiState) buildUI(win fyne.Window, iconRes fyne.Resource) {
 		desk.SetSystemTrayMenu(gs.trayMenu()) // services_menu.go
 	}
 
+	// ── Computer control banner (T-1014): Stop, Revoke, hotkey state ─────
+	var top fyne.CanvasObject = header
+	if gs.cc != nil {
+		var refreshBanner func()
+		banner, update := buildIndicator(gs.cc, func() { refreshBanner() })
+		refreshBanner = update
+		top = container.NewVBox(header, banner)
+		// The Controller can open a session at any time, so poll the state.
+		go func() {
+			t := time.NewTicker(2 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-gs.quit:
+					return
+				case <-t.C:
+					update()
+				}
+			}
+		}()
+	}
+
 	win.SetContent(container.NewBorder(
-		header,
+		top,
 		container.NewVBox(widget.NewSeparator(), container.NewPadded(toolbar)),
 		nil, nil,
 		container.NewVScroll(container.NewPadded(container.NewVBox(desktopContent, widget.NewSeparator(), healthContent))),

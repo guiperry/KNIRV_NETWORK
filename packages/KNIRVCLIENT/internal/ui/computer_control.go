@@ -6,7 +6,10 @@ package ui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -14,6 +17,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"knirv-installer/internal/computeruse"
+	knirvhost "knirv-installer/internal/host"
 )
 
 // ComputerControl is the subset of computeruse.Surface the UI uses.
@@ -23,6 +27,9 @@ type ComputerControl interface {
 	Revoke()
 	Enable()
 	AuditPath() string
+	// HotkeyStatus is the Stop hotkey line; it starts "hotkey unavailable" when
+	// the key could not be registered (T-1014).
+	HotkeyStatus() string
 }
 
 // auditViewLimit bounds the viewer. The file itself is not truncated.
@@ -74,7 +81,7 @@ func buildIndicator(cc ComputerControl, refresh func()) (fyne.CanvasObject, func
 
 	update := func() {
 		st := cc.State()
-		label.SetText(indicatorText(st))
+		label.SetText(indicatorText(st) + "\n" + cc.HotkeyStatus())
 		if st.Controlled {
 			stop.Enable()
 			revoke.Enable()
@@ -116,4 +123,61 @@ func auditViewerContent(cc ComputerControl, win fyne.Window) fyne.CanvasObject {
 	return container.NewBorder(
 		widget.NewButton("Refresh", load), nil, nil, nil,
 		container.NewVScroll(list))
+}
+
+// activeComputerControl is the process-wide control object, set once at start.
+// The host pairing code reaches it to revoke a pairing's control (T-1014).
+var activeComputerControl struct {
+	sync.Mutex
+	cc *computeruse.LocalControl
+}
+
+func setComputerControl(cc *computeruse.LocalControl) {
+	activeComputerControl.Lock()
+	activeComputerControl.cc = cc
+	activeComputerControl.Unlock()
+}
+
+func currentComputerControl() *computeruse.LocalControl {
+	activeComputerControl.Lock()
+	defer activeComputerControl.Unlock()
+	return activeComputerControl.cc
+}
+
+// revokeHostPairing ends computer control granted under host's pairing. Called
+// before a host runtime is dropped or replaced. A nil host or no control is a
+// no-op.
+func revokeHostPairing(host *knirvhost.HostRuntime) {
+	if host == nil {
+		return
+	}
+	if cc := currentComputerControl(); cc != nil {
+		cc.RevokePairing(host.PairingID())
+	}
+}
+
+// computerControlAuditPath is the per-user audit log for computer control. It
+// creates the directory (0700) and returns "" when no config dir exists.
+func computerControlAuditPath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	dir = filepath.Join(dir, "knirv")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "computer-control-audit.jsonl")
+}
+
+// computerControlItem is the tray entry. Without a control object it is a
+// disabled line, so the menu shape never changes.
+func (gs *guiState) computerControlItem() *fyne.MenuItem {
+	cc := currentComputerControl()
+	if cc == nil {
+		return fyne.NewMenuItem("Computer control: unavailable", nil)
+	}
+	item := fyne.NewMenuItem("Computer control", nil)
+	item.ChildMenu = fyne.NewMenu("Computer control", computerControlMenuItems(cc, gs.refreshTrayMenu)...)
+	return item
 }

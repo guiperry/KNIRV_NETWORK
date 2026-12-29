@@ -70,3 +70,18 @@ func (s *Surface) Revoke() {
 func (s *Surface) Enable() {
 	s.core.SetLocalOff(false) // audits local_on
 }
+
+// RevokePairing ends control for one pairing at this computer. Local only: the
+// desktop calls it when the host pairing is dropped or revoked (T-1014).
+func (s *Surface) RevokePairing(pairingID string) {
+	s.core.RevokePairing(pairingID)
+}
+
+// AuditPath returns the real audit log path when the sink is a FileAudit, else
+// "" (no file; the viewer shows an empty log). Adapter for the audit viewer.
+func (s *Surface) AuditPath() string {
+	if p, ok := s.audit.(interface{ Path() string }); ok {
+		return p.Path()
+	}
+	return ""
+}
