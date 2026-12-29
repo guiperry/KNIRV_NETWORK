@@ -16,6 +16,7 @@ import (
 	"knirv-installer/internal/knirvserver"
 	"knirv-installer/internal/modelbridge"
 	"knirv-installer/internal/testlab"
+	"knirv-installer/pkg/models"
 )
 
 // Desktop actions. They take a statusSink (status text) and, for host pairing,
@@ -367,16 +368,25 @@ func terminalShellQuote(value string) string {
 // URL. Pairing with a CLI supervisor (?pair=) is done from the Arena itself.
 func deskOpenArena(st statusSink) {
 	go func() {
+		// Opening Arena starts the embedded models daemon (S-2 AT0.5). A start
+		// failure is reported on the status line; the Arena still opens.
+		daemonNote := ""
+		st.SetModelBridgeStatus("Starting the models daemon…")
+		dctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		if err := models.StartEmbeddedDaemon(dctx, nil); err != nil {
+			daemonNote = " (models daemon did not start: " + err.Error() + ")"
+		}
+		cancel()
 		target, err := knirvserver.ArenaURL(cm.ControllerGateway(), "")
 		if err != nil {
-			st.SetModelBridgeStatus("Could not start the Arena: " + err.Error())
+			st.SetModelBridgeStatus("Could not start the Arena: " + err.Error() + daemonNote)
 			return
 		}
 		if err := openURL(target); err != nil {
-			st.SetModelBridgeStatus("Could not open the Arena: " + err.Error())
+			st.SetModelBridgeStatus("Could not open the Arena: " + err.Error() + daemonNote)
 			return
 		}
-		st.SetModelBridgeStatus("Arena opened in your browser at " + target)
+		st.SetModelBridgeStatus("Arena opened in your browser at " + target + daemonNote)
 	}()
 }
 

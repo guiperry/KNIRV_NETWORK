@@ -2,11 +2,14 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"log"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/driver/desktop"
+	"knirv-installer/pkg/models"
 )
 
 // trayMenu builds the whole system-tray menu. Tray labels are fixed when set,
@@ -102,10 +105,21 @@ func (gs *guiState) cleanOrphansAtStart() {
 // fires on every quit path: the tray item, the window, SIGTERM and SIGINT.
 func (gs *guiState) stopServicesOnExit() {
 	stopCommandCenterFrontDoor()
+	stopEmbeddedModelsDaemon()
 	if gs.svcMgr == nil {
 		return
 	}
 	if err := gs.svcMgr.StopAll(); err != nil {
 		log.Printf("services: stop on quit: %v", err)
+	}
+}
+
+// stopEmbeddedModelsDaemon stops the embedded models daemon that deskOpenArena started
+// (S-2 AT0.5). It runs on every quit path through stopServicesOnExit.
+func stopEmbeddedModelsDaemon() {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := models.StopEmbeddedDaemon(ctx); err != nil {
+		log.Printf("models daemon: stop on quit: %v", err)
 	}
 }
