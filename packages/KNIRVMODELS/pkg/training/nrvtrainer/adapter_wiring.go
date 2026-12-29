@@ -63,7 +63,8 @@ func (r *Registry) TrainGatedDiscard(ctx context.Context, dataset string, record
 	if err := ctx.Err(); err != nil {
 		return Decision{}, errors.Join(err, r.discardIfSet(discard, id))
 	}
-	if err := r.registerNew(dataset, id); err != nil {
+	version := DatasetVersion(records)
+	if err := r.registerNew(dataset, id, version); err != nil {
 		return Decision{Candidate: id}, errors.Join(err, r.discardIfSet(discard, id))
 	}
 	d, gerr := r.Gate(dataset, id, heldOut, eval)
@@ -98,7 +99,7 @@ func (r *Registry) discardIfSet(discard CandidateDiscarder, id string) error {
 // registerNew registers id for dataset only if no dataset already owns that id.
 // The check and the insert happen under one lock, so two concurrent callers
 // cannot both succeed for the same id.
-func (r *Registry) registerNew(dataset, id string) error {
+func (r *Registry) registerNew(dataset, id, version string) error {
 	if id == "" {
 		return errors.New("adapter gate: empty adapter id")
 	}
@@ -109,6 +110,7 @@ func (r *Registry) registerNew(dataset, id string) error {
 	}
 	return r.commitLocked(func(s *registryState) {
 		s.Datasets[id] = dataset
+		s.Versions[id] = version
 	})
 }
 
@@ -127,5 +129,6 @@ func (r *Registry) forgetCandidate(dataset, id string) error {
 	}
 	return r.commitLocked(func(s *registryState) {
 		delete(s.Datasets, id)
+		delete(s.Versions, id)
 	})
 }

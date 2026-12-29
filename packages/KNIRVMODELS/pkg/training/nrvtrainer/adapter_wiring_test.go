@@ -134,7 +134,7 @@ func TestRegisterNewConcurrentSingleWinner(t *testing.T) {
 	for i := 0; i < n; i++ {
 		go func() {
 			<-start
-			errs <- r.registerNew("ds", "same")
+			errs <- r.registerNew("ds", "same", "v")
 		}()
 	}
 	close(start)

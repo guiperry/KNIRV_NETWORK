@@ -94,9 +94,10 @@ type Decision struct {
 
 // registryState is the full persisted state of a Registry.
 type registryState struct {
-	Active   map[string]string   `json:"active"`   // dataset -> active adapter id
-	History  map[string][]string `json:"history"`  // dataset -> activation stack, oldest first
-	Datasets map[string]string   `json:"datasets"` // adapter id -> dataset it was trained on
+	Active   map[string]string   `json:"active"`             // dataset -> active adapter id
+	History  map[string][]string `json:"history"`            // dataset -> activation stack, oldest first
+	Datasets map[string]string   `json:"datasets"`           // adapter id -> dataset it was trained on
+	Versions map[string]string   `json:"versions,omitempty"` // adapter id -> DatasetVersion of its training records
 }
 
 func newRegistryState() registryState {
@@ -104,6 +105,7 @@ func newRegistryState() registryState {
 		Active:   map[string]string{},
 		History:  map[string][]string{},
 		Datasets: map[string]string{},
+		Versions: map[string]string{},
 	}
 }
 
@@ -118,6 +120,9 @@ func (s registryState) clone() registryState {
 	}
 	for k, v := range s.Datasets {
 		out.Datasets[k] = v
+	}
+	for k, v := range s.Versions {
+		out.Versions[k] = v
 	}
 	return out
 }
@@ -169,6 +174,9 @@ func NewPersistentRegistry(dir string) (*Registry, error) {
 	}
 	if loaded.Datasets == nil {
 		loaded.Datasets = map[string]string{}
+	}
+	if loaded.Versions == nil {
+		loaded.Versions = map[string]string{}
 	}
 	r.state = loaded
 	return r, nil
@@ -335,6 +343,7 @@ func (r *Registry) DeleteDataset(dataset string) ([]string, error) {
 			if ds == dataset {
 				removed = append(removed, id)
 				delete(s.Datasets, id)
+				delete(s.Versions, id)
 			}
 		}
 		delete(s.Active, dataset)
