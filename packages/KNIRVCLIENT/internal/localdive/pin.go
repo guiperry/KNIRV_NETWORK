@@ -38,10 +38,12 @@ type Pin struct {
 	Digest string
 }
 
-// DefaultPin returns the compiled-in pin. Digest is empty until the artifact
-// digest is recorded, so Start fails closed.
+// pinnedDigest is the owner-confirmed sha256 of the localdive artifact (OQ-1362 A).
+const pinnedDigest = "f15e2e44c557faecbe57b2b386fd609e2d44cd11c80bb905328428121ed80a21"
+
+// DefaultPin returns the compiled-in pin. Start fails closed if Digest is empty.
 func DefaultPin() Pin {
-	return Pin{Repo: PinRepo, Commit: PinCommit, Version: "", Digest: ""}
+	return Pin{Repo: PinRepo, Commit: PinCommit, Version: "", Digest: pinnedDigest}
 }
 
 // VerifyArtifact checks the sha256 of the file at path against wantHex.
