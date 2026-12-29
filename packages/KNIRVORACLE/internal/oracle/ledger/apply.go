@@ -57,20 +57,18 @@ func Apply(s *State, r Record) error {
 		if err := json.Unmarshal(r.Payload, &m); err != nil {
 			return fmt.Errorf("token_mint: %w", err)
 		}
-		if err := addToBalance(s, m.To, m.Amount); err != nil {
-			return err
+		if err := applyMint(s, m); err != nil {
+			return fmt.Errorf("token_mint: %w", err)
 		}
-		s.TotalSupply = addDecimal(s.TotalSupply, m.Amount)
 
 	case KindTokenBurn:
 		var b TokenBurn
 		if err := json.Unmarshal(r.Payload, &b); err != nil {
 			return fmt.Errorf("token_burn: %w", err)
 		}
-		if err := subFromBalance(s, b.From, b.Amount); err != nil {
-			return err
+		if err := applyBurn(s, b); err != nil {
+			return fmt.Errorf("token_burn: %w", err)
 		}
-		s.TotalSupply = subDecimal(s.TotalSupply, b.Amount)
 
 	case KindTokenTransfer:
 		var t TokenTransfer
@@ -589,6 +587,101 @@ func Replay(records []Record) (*State, error) {
 		}
 	}
 	return s, nil
+}
+
+// maxAmountDigits bounds an amount to the uint256 width (78 decimal digits).
+const maxAmountDigits = 78
+
+// parseAmount accepts only a plain unsigned decimal integer for token_mint and
+// token_burn: digits only, no sign, no exponent, no decimal point, no spaces,
+// at most maxAmountDigits. Anything else is refused (T-1016).
+//
+// Leading zeros are accepted and read as decimal: "007" is 7 (canonical-form
+// ruling, T-1016: accepted and documented, not refused). They count toward the
+// maxAmountDigits limit, so a padded amount longer than 78 characters is refused.
+func parseAmount(v string) (*big.Int, error) {
+	if v == "" {
+		return nil, fmt.Errorf("amount is empty")
+	}
+	if len(v) > maxAmountDigits {
+		return nil, fmt.Errorf("amount has %d digits, max %d", len(v), maxAmountDigits)
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			return nil, fmt.Errorf("amount %q is not an unsigned decimal integer", v)
+		}
+	}
+	n, ok := new(big.Int).SetString(v, 10)
+	if !ok {
+		return nil, fmt.Errorf("amount %q is not an unsigned decimal integer", v)
+	}
+	return n, nil
+}
+
+// applyMint checks every condition before it mutates state, so a refused mint
+// leaves the state exactly as it was. A zero mint takes the same write path as
+// before T-1016 (it stores "0" for the recipient), so the state root of an
+// existing log with zero records is unchanged.
+func applyMint(s *State, m TokenMint) error {
+	amt, err := parseAmount(m.Amount)
+	if err != nil {
+		return err
+	}
+	total, err := parseBalance(s.TotalSupply)
+	if err != nil {
+		return err
+	}
+	next := new(big.Int).Add(total, amt)
+	if s.MaxSupply != "" {
+		capN, err := parseBig("max supply", s.MaxSupply)
+		if err != nil {
+			return err
+		}
+		if next.Cmp(capN) > 0 {
+			return fmt.Errorf("mint of %s takes supply to %s, above cap %s", amt, next, capN)
+		}
+	}
+	bal, err := parseBalance(s.Balances[m.To])
+	if err != nil {
+		return err
+	}
+	s.Balances[m.To] = new(big.Int).Add(bal, amt).String()
+	s.TotalSupply = next.String()
+	return nil
+}
+
+// applyBurn checks amount, balance and total supply before it mutates state.
+// A zero burn takes the same write path as before T-1016, keeping replay identical.
+func applyBurn(s *State, b TokenBurn) error {
+	amt, err := parseAmount(b.Amount)
+	if err != nil {
+		return err
+	}
+	total, err := parseBalance(s.TotalSupply)
+	if err != nil {
+		return err
+	}
+	if amt.Cmp(total) > 0 {
+		return fmt.Errorf("burn of %s exceeds total supply %s", amt, total)
+	}
+	bal, err := parseBalance(s.Balances[b.From])
+	if err != nil {
+		return err
+	}
+	if amt.Cmp(bal) > 0 {
+		return fmt.Errorf("insufficient balance for %s: have %s, need %s", b.From, bal, amt)
+	}
+	s.Balances[b.From] = new(big.Int).Sub(bal, amt).String()
+	s.TotalSupply = new(big.Int).Sub(total, amt).String()
+	return nil
+}
+
+// parseBalance reads a stored balance; an absent entry is zero.
+func parseBalance(v string) (*big.Int, error) {
+	if v == "" {
+		return new(big.Int), nil
+	}
+	return parseBig("balance", v)
 }
 
 func addToBalance(s *State, address, amount string) error {
