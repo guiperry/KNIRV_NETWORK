@@ -451,24 +451,25 @@ func crossEntropyLoss(g *gorgonia.ExprGraph, logits *gorgonia.Node, targetIDs []
 	if err != nil {
 		return nil, fmt.Errorf("log softmax: %w", err)
 	}
-	logProbs, err := gorgonia.Transpose(logProbsT)
-	if err != nil {
-		return nil, fmt.Errorf("transpose log probabilities: %w", err)
-	}
-
-	oneHot := make([]float32, seqLen*vocabSize)
+	// T-1030: pick target log-probs from the [V, seqLen] log-softmax result
+	// directly, with a transposed one-hot constant. The previous code took a
+	// second Transpose of logProbsT and multiplied that view in place
+	// (HadamardProd), which read/overwrote shared storage for non-constant
+	// logits (rows of the picked matrix were zeroed or reshuffled; T-919 rev5
+	// edge G). Same math: sum over i of logProbsT[target_i, i].
+	oneHotT := make([]float32, vocabSize*seqLen)
 	for i, targetID := range targetIDs {
 		target := targetID % vocabSize
 		if target < 0 {
 			target += vocabSize
 		}
-		oneHot[i*vocabSize+target] = 1
+		oneHotT[target*seqLen+i] = 1
 	}
 	targetNode := gorgonia.NewConstant(
-		tensor.New(tensor.WithBacking(oneHot), tensor.WithShape(seqLen, vocabSize)),
-		gorgonia.WithName("target_one_hot"),
+		tensor.New(tensor.WithBacking(oneHotT), tensor.WithShape(vocabSize, seqLen)),
+		gorgonia.WithName("target_one_hot_T"),
 	)
-	picked, err := gorgonia.HadamardProd(logProbs, targetNode)
+	picked, err := gorgonia.HadamardProd(logProbsT, targetNode)
 	if err != nil {
 		return nil, fmt.Errorf("select target probabilities: %w", err)
 	}
@@ -481,7 +482,13 @@ func crossEntropyLoss(g *gorgonia.ExprGraph, logits *gorgonia.Node, targetIDs []
 		return nil, fmt.Errorf("negate summed target probabilities: %w", err)
 	}
 
-	n := gorgonia.NewScalar(g, tensor.Float32, gorgonia.WithValue(float32(seqLen)))
+	// T-1030: the divisor must be seqLen. gorgonia.NewScalar(..., WithValue(...))
+	// reads back as 0.25 for seqLen=64 before any run (probe4: "nA before run =
+	// 0.25"), i.e. the attention scale 1/sqrt(headDim=16). Likely the unnamed
+	// NewScalar node is shared with the attention scaleNode (line ~323). That
+	// made the mean CE 4x too large and the scale ~250x in the full graph.
+	// A named constant scalar tensor holds seqLen exactly and is not shared.
+	n := gorgonia.NewScalar(g, tensor.Float32, gorgonia.WithName("seq_len_divisor"), gorgonia.WithValue(float32(seqLen)))
 	return gorgonia.HadamardDiv(negSummed, n)
 }
 
