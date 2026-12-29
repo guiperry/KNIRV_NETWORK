@@ -1,11 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import { useKnirvana, isRingSet, isRingCommitted, ringCount, RING_SIZE } from './stores/useKnirvana';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
+import { useKnirvana, isSimulatedAllowed, isRingSet, isRingCommitted, ringCount, RING_SIZE } from './stores/useKnirvana';
 import { useAudio } from './stores/useAudio';
-import { SabotageType } from '../../engine/Sabotage';
+import type { SabotageType } from '../../engine/Sabotage';
 import VerifierOverlay from './VerifierOverlay';
-import EpochResultsPanel from './EpochResultsPanel';
 import DVEWorkspaceModal from './DVEWorkspaceModal';
-import { initializeTournamentController } from '../../engine/TournamentControllerIntegration';
 import { AgentManagementModal } from '../modals/AgentManagementModal';
 
 // ── Next logical action guidance ──────────────────────────────────────────
@@ -30,9 +28,12 @@ interface SubAgent {
   description: string;
 }
 
+const EpochResultsPanel = lazy(() => import('./EpochResultsPanel'));
+
 export default function GameUI() {
   const {
     gamePhase,
+    ground,
     nrnBalance,
     errorsResolved,
     skillsLearned,
@@ -146,22 +147,26 @@ export default function GameUI() {
     ids.includes(nextAction.id)
       ? ' ring-2 ring-amber-300 shadow-[0_0_16px_rgba(251,191,36,0.65)] animate-pulse'
       : '';
-  const [sabotageType, setSabotageType] = useState<SabotageType>(SabotageType.NOISE_INJECTION);
+  const isSimulated = isSimulatedAllowed(ground);
+  const [sabotageType, setSabotageType] = useState<SabotageType>('NOISE_INJECTION' as SabotageType);
   const [sabotageMagnitude, setSabotageMagnitude] = useState<number>(1);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isTranspiling, setIsTranspiling] = useState(false);
 
   // Initialize Tournament Controller on mount
+  // Loaded only on Public Ground: keeps the engine module out of the Home path.
   useEffect(() => {
-    initializeTournamentController();
-  }, []);
+    if (!isSimulated) return;
+    import('../../engine/TournamentControllerIntegration')
+      .then(m => m.initializeTournamentController());
+  }, [isSimulated]);
 
   // Auto-show results panel when a new epoch completes
   useEffect(() => {
-    if (lastEpochResult) {
+    if (isSimulated && lastEpochResult) {
       setShowEpochResults(true);
     }
-  }, [lastEpochResult]);
+  }, [lastEpochResult, isSimulated]);
 
   // ── HUD ──────────────────────────────────────────────────────────────────
 
@@ -234,7 +239,8 @@ export default function GameUI() {
             );
           })()}
 
-          {/* Tournament panel */}
+          {/* Tournament panel (Public Ground only) */}
+          {isSimulated && (
           <div className="bg-gray-900/80 backdrop-blur-sm border border-purple-500/30 rounded-lg p-3 flex-shrink-0 ml-auto">
             <h3 className="text-purple-400 font-semibold text-sm mb-1">Tournament</h3>
             <div className="space-y-1 text-xs">
@@ -283,6 +289,7 @@ export default function GameUI() {
               </div>
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -438,7 +445,7 @@ export default function GameUI() {
               </div>
 
               {/* Sabotage options */}
-              {selectedAgent && !stagedAgents.some(s => s.id === selectedAgent) && (
+              {isSimulated && selectedAgent && !stagedAgents.some(s => s.id === selectedAgent) && (
                 <div className="pt-2 border-t border-gray-700 mt-2">
                   <h4 className="text-red-300 font-medium text-xs mb-1">Sabotage</h4>
                   <select
@@ -446,9 +453,9 @@ export default function GameUI() {
                     onChange={e => setSabotageType(e.target.value as SabotageType)}
                     className="w-full bg-gray-800 text-white text-xs p-1 rounded pointer-events-auto border border-gray-600 mb-1"
                   >
-                    <option value={SabotageType.NOISE_INJECTION}>Noise Injection</option>
-                    <option value={SabotageType.BACKPROP_PULSE}>Backprop Pulse</option>
-                    <option value={SabotageType.GRADIENT_GHOSTING}>Gradient Ghosting</option>
+                    <option value="NOISE_INJECTION">Noise Injection</option>
+                    <option value="BACKPROP_PULSE">Backprop Pulse</option>
+                    <option value="GRADIENT_GHOSTING">Gradient Ghosting</option>
                   </select>
                   <div className="flex items-center gap-2 mb-1">
                     <span className="text-gray-400 text-xs">Mag:</span>
@@ -647,13 +654,15 @@ export default function GameUI() {
       )}
 
       {/* ── Epoch results panel ───────────────────────────────────────────── */}
-      {showEpochResults && lastEpochResult && (
+      {isSimulated && showEpochResults && lastEpochResult && (
         <div className="pointer-events-auto">
-          <EpochResultsPanel
-            result={lastEpochResult}
-            epochNumber={epochNumber}
-            onClose={() => setShowEpochResults(false)}
-          />
+          <Suspense fallback={null}>
+            <EpochResultsPanel
+              result={lastEpochResult}
+              epochNumber={epochNumber}
+              onClose={() => setShowEpochResults(false)}
+            />
+          </Suspense>
         </div>
       )}
 

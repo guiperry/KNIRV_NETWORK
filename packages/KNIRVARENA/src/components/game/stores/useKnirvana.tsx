@@ -38,6 +38,13 @@ export interface DeployAnimation {
 
 export type GamePhase = "menu" | "playing" | "paused" | "training";
 
+// Home Ground: no simulated mechanics (epochs, sabotage, training, LoRA calls).
+// Public Ground: current behaviour. Default is 'public' so nothing changes until a Home entry sets 'home'.
+export type GameGround = "home" | "public";
+
+/** True when simulated game mechanics may run. Single predicate for every guard. */
+export const isSimulatedAllowed = (ground: GameGround): boolean => ground !== "home";
+
 export interface AgentResources {
   compute: number;
   parity: number;
@@ -213,6 +220,8 @@ export interface EpochResult {
 export interface KnirvanaState {
   // Game state
   gamePhase: GamePhase;
+  ground: GameGround;
+  setGround: (ground: GameGround) => void;
   gameTime: number;
   epochNumber: number;
   usingMockLLM: boolean;
@@ -490,6 +499,8 @@ export const useKnirvana = create<KnirvanaState>()(
   subscribeWithSelector((set, get) => ({
     // Initial state
     gamePhase: "playing",
+    ground: "public",
+    setGround: (ground) => set({ ground }),
     gameTime: 0,
     epochNumber: persisted.epochNumber ?? 0,
     usingMockLLM: llmSvc.isUsingMock(),
@@ -1053,6 +1064,7 @@ export const useKnirvana = create<KnirvanaState>()(
 
     runEpoch: async () => {
       const state = get();
+      if (!isSimulatedAllowed(state.ground)) return;
       if (state.gamePhase !== 'playing') return;
       sfx('epoch');
 
@@ -1153,6 +1165,7 @@ export const useKnirvana = create<KnirvanaState>()(
 
     applySabotage: (targetAgentId, type, magnitude) => {
       const state = get();
+      if (!isSimulatedAllowed(state.ground)) return;
       const targetAgent = state.agents.find(a => a.id === targetAgentId);
 
       if (targetAgent) {
@@ -1176,16 +1189,19 @@ export const useKnirvana = create<KnirvanaState>()(
     // ── Training ──────────────────────────────────────────────────────────
 
     startTraining: (agentId) => {
+      if (!isSimulatedAllowed(get().ground)) return;
       set({ gamePhase: 'training' });
       console.log(`[Training] Starting for agent ${agentId}`);
     },
 
     distillTrajectory: (agentId) => {
+      if (!isSimulatedAllowed(get().ground)) return;
       console.log(`[Training] Distilling trajectory for agent ${agentId}`);
     },
 
     hardenAgent: (agentId) => {
       const state = get();
+      if (!isSimulatedAllowed(state.ground)) return;
       const agent = state.agents.find(a => a.id === agentId);
       if (agent) {
         state.trainingManager.harden(agent);
