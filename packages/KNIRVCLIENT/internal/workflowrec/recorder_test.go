@@ -26,7 +26,7 @@ func newTestRecorder(t *testing.T) (*Recorder, string) {
 func TestNoRecordingWithoutExplicitStart(t *testing.T) {
 	r, dir := newTestRecorder(t)
 
-	if err := r.Record("click", "open file"); !errors.Is(err, ErrNotRecording) {
+	if err := r.Observe(Context{}, "click", "open file"); !errors.Is(err, ErrNotRecording) {
 		t.Fatalf("Record before Start: want ErrNotRecording, got %v", err)
 	}
 	if _, err := r.Stop(); !errors.Is(err, ErrNotRecording) {
@@ -57,7 +57,7 @@ func TestRedactionBeforeStorage(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	secret := "password=hunter2 mail alice@example.com key sk-abcdefghijklmnopqrstuv"
-	if err := r.Record("type", secret); err != nil {
+	if err := r.Observe(Context{}, "type", secret); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
 	if _, err := r.Stop(); err != nil {
@@ -88,7 +88,7 @@ func TestLabelRedactedBeforeStorage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if err := r.Record("click", "open login"); err != nil {
+	if err := r.Observe(Context{}, "click", "open login"); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
 	if _, err := r.Stop(); err != nil {
@@ -122,7 +122,7 @@ func TestKindRedactedBeforeStorage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if err := r.Record("sk-abcdefghijklmnopqrstuv", "open settings"); err != nil {
+	if err := r.Observe(Context{}, "sk-abcdefghijklmnopqrstuv", "open settings"); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
 	if _, err := r.Stop(); err != nil {
@@ -170,7 +170,7 @@ func TestExportRequiresReview(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if err := r.Record("click", "open settings"); err != nil {
+	if err := r.Observe(Context{}, "click", "open settings"); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
 	if _, err := r.Stop(); err != nil {

@@ -6,13 +6,28 @@ import (
 	"strings"
 )
 
-// Load reads a stored recording by id.
+// Load reads and decrypts a stored recording by id.
 func (r *Recorder) Load(id string) (*Recording, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.loadLocked(id)
+}
+
+// loadLocked is Load for callers that already hold r.mu.
+func (r *Recorder) loadLocked(id string) (*Recording, error) {
 	p, err := r.path(id)
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(p)
+	blob, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	key, err := r.storeKey(false)
+	if err != nil {
+		return nil, err
+	}
+	data, err := open(key, blob)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +67,7 @@ func (r *Recorder) ListPending() ([]string, error) {
 func (r *Recorder) Review(id string, approve bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	rec, err := r.Load(id)
+	rec, err := r.loadLocked(id)
 	if err != nil {
 		return err
 	}
