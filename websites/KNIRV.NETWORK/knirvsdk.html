@@ -46,7 +46,6 @@
     <link rel="stylesheet" href="assets/css/style-dark.css?ver=210">
     <!-- Extra CSS -->
     <link rel="stylesheet" href="assets/css/theme.css?ver=210">
-    <link rel="stylesheet" href="assets/css/rtl.css?ver=210">
 
     <!-- Tailwind CSS for animated logo -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -91,12 +90,13 @@
             overflow-x: auto;
         }
     </style>
+    <link rel="stylesheet" href="assets/css/refresh.css">
 </head>
 
             <!-- CLI Section -->
             <section class="section bg-theme-dark tc-light" id="cli">
                 <div class="container">
-<body class="nk-body body-wider theme-dark mode-onepage has-rtl" dir="rtl">
+<body class="nk-body body-wider theme-dark mode-onepage">
     <div class="nk-wrap">
         <header class="nk-header page-header is-transparent is-sticky is-shrink is-dark" id="header">
             <!-- Header @s -->
@@ -132,7 +132,7 @@
                                             <li class="menu-item"><a class="menu-link nav-link" href="knirvsdk.html">KNIRV SDK</a></li>
                                             <li class="menu-item"><a class="menu-link nav-link" href="knirvrouter.html">KNIRVROUTER</a></li>
                                             <li class="menu-item"><a class="menu-link nav-link" href="knirvoracle.html">KNIRVORACLE</a></li>
-                                            <li class="menu-item"><a class="menu-link nav-link" href="knirvserver.html">KNIRVSERVER DVE</a></li>
+                                            <li class="menu-item"><a class="menu-link nav-link" href="knirvclient.html">KNIRVCLIENT</a></li>
                                             <li class="menu-item"><a class="menu-link nav-link" href="knirvana.html">KNIRVANA</a></li>
                                         </ul>
                                     </li>
@@ -163,10 +163,10 @@
                                     <div class="col-lg-6">
                                         <div class="banner-caption wide-auto text-center text-lg-start">
                                             <div class="cpn-head mt-0">
-                                                <h1 class="title title-xl-2 title-semibold animated" data-animate="fadeInUp" data-delay="1.35">KNIRV SDK <br/> Build the Future of AI</h1>
+                                                <h1 class="title title-xl-2 title-semibold animated" data-animate="fadeInUp" data-delay="1.35">KNIRV SDK <br/> Build Data Pipelines for AI</h1>
                                             </div>
                                             <div class="cpn-text cpn-text-s1">
-                                                <p class="lead animated" data-animate="fadeInUp" data-delay="1.45">Multi-language software development kit offering unified developer access to the KNIRV D-TEN ecosystem through high-level abstractions. Build, deploy, and scale AI applications with ease.</p>
+                                                <p class="lead animated" data-animate="fadeInUp" data-delay="1.45">Multi-language software development kit for capturing, cleaning, and organizing data on the KNIRV D-TEN, for your private model or for the network.</p>
                                             </div>
                                             <div class="cpn-btns">
                                                 <ul class="btn-grp animated" data-animate="fadeInUp" data-delay="1.55">
@@ -197,7 +197,7 @@
                         <div class="row align-items-center justify-content-center justify-content-md-between gutter-vr-30px">
                             <div class="col-mb-9 col-sm-7 col-md-6 col-lg-5 order-md-last">
                                 <div class="nk-block-img animated" data-animate="fadeInUp" data-delay=".1">
-                                    <img src="images/light/gfx-z-a.png" alt="KNIRV SDK Multi-Language Support">
+                                    <img src="images/kn/organize.svg" alt="KNIRV SDK Multi-Language Support">
                                 </div>
                             </div>
                             <div class="col-sm-10 col-md-6 text-center text-md-start">
@@ -242,11 +242,11 @@ const client = new KnirvClient({
 // Deploy an AI agent
 const agent = await client.agents.deploy({
   name: 'MyAgent',
-  skills: ['data-analysis', 'prediction']
+  skills: ['data-cleaning', 'labeling']
 });
 
 // Invoke a skill
-const result = await agent.invoke('analyze', {
+const result = await agent.invoke('clean', {
   data: myDataset
 });
                                     </div>
@@ -266,11 +266,11 @@ client = KnirvClient(
 # Deploy an AI agent
 agent = client.agents.deploy(
     name='MyAgent',
-    skills=['data-analysis', 'prediction']
+    skills=['data-cleaning', 'labeling']
 )
 
 # Invoke a skill
-result = agent.invoke('analyze', {
+result = agent.invoke('clean', {
     'data': my_dataset
 })
                                     </div>

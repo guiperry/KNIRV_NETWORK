@@ -17,6 +17,9 @@ type LocalConfig struct {
 	Drivers  []Driver
 	// AuditPath is the JSON-lines audit file. Empty discards events.
 	AuditPath string
+	// RevokePath is the JSON file that keeps revoked pairings across restarts
+	// (T-1029). Empty keeps them in memory only.
+	RevokePath string
 	// Keys overrides the platform key source (tests). Nil uses the default.
 	Keys  hotkey.KeySource
 	Clock func() time.Time
@@ -49,9 +52,13 @@ func NewLocalControl(cfg LocalConfig) (*LocalControl, error) {
 	if verifier == nil {
 		verifier = denyVerifier{}
 	}
+	var revoked RevokeStore
+	if cfg.RevokePath != "" {
+		revoked = FileRevokeStore{Path: cfg.RevokePath}
+	}
 	core, err := NewCore(Config{
 		Verifier: verifier, Policy: cfg.Policy, Audit: audit,
-		Drivers: cfg.Drivers, Clock: cfg.Clock,
+		Drivers: cfg.Drivers, Clock: cfg.Clock, Revoked: revoked,
 	})
 	if err != nil {
 		return nil, err
@@ -95,8 +102,12 @@ func (l *LocalControl) Revoke() { l.surface.Revoke() }
 func (l *LocalControl) Enable() { l.surface.Enable() }
 
 // RevokePairing revokes one pairing's computer-control grants and stops its
-// running sessions. Called by the desktop when the host pairing is dropped.
-func (l *LocalControl) RevokePairing(pairingID string) { l.surface.RevokePairing(pairingID) }
+// running sessions. Called by the desktop when the host pairing is dropped. A
+// non-nil error means the revoke was not persisted (T-1029); it still holds for
+// this run and grants stay refused until a later revoke is written.
+func (l *LocalControl) RevokePairing(pairingID string) error {
+	return l.surface.RevokePairing(pairingID)
+}
 
 // AuditPath is the real audit log path for the viewer, "" when unlogged.
 func (l *LocalControl) AuditPath() string { return l.surface.AuditPath() }

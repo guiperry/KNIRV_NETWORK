@@ -35,7 +35,7 @@ require (
 )
 
 require (
-	github.com/guiperry/knirv-sdk-go v0.2.4
+	github.com/guiperry/knirv-sdk-go v0.2.5
 	github.com/guiperry/knirv-sdk-go/models v0.0.0
 )
 

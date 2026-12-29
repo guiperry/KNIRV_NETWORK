@@ -303,7 +303,6 @@ client-arena:
 arena-test:
 	cd "$(KNIRVARENA_DIR)" && NODE_OPTIONS=--max-old-space-size=4096 KNIRVSDK_ROOT="$(abspath $(KNIRVARENA_DIR)/../KNIRVSDK)" npx tsc -b && NODE_OPTIONS=--max-old-space-size=4096 npx jest --config config/jest.config.cjs --coverage=false
 
-++ Makefile	2026-12-22 12:10:30.693764964 -0500
 
 # ---------------------------------------------------------------------------
 # Command Center backend (T-659 / C3.1). Builds pkg/command/gui, then the

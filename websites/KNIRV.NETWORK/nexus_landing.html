@@ -5,7 +5,7 @@
     <link rel="icon" type="image/png" href="../assets/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>KNIRV NEXUS - Decentralized Validation Network</title>
-    <meta name="description" content="Be the first to host a KNIRV NEXUS Node and start earning NRN tokens while securing the decentralized AI validation network!" />
+    <meta name="description" content="Host a KNIRV NEXUS Node and independently reproduce data records for the network." />
 
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -14,14 +14,14 @@
     <style>
       /* KNIRV branding */
       .knirv-gradient-text {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        background: linear-gradient(135deg, #667eea 0%, #4b6ea2 100%);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
         background-clip: text;
       }
 
       .knirv-card-gradient {
-        background: linear-gradient(135deg, rgba(102, 126, 234, 0.1) 0%, rgba(118, 75, 162, 0.1) 100%);
+        background: linear-gradient(135deg, rgba(102, 126, 234, 0.1) 0%, rgba(75, 110, 162, 0.1) 100%);
         border: 1px solid rgba(102, 126, 234, 0.2);
       }
 
@@ -34,12 +34,12 @@
       }
 
       .btn-gradient {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        background: linear-gradient(135deg, #667eea 0%, #4b6ea2 100%);
         transition: all 0.3s ease;
       }
 
       .btn-gradient:hover {
-        background: linear-gradient(135deg, #5a67d8 0%, #6b46c1 100%);
+        background: linear-gradient(135deg, #5a8cd8 0%, #4677c1 100%);
         transform: translateY(-2px);
         box-shadow: 0 10px 25px rgba(102, 126, 234, 0.3);
       }
@@ -54,14 +54,14 @@
       }
     </style>
   </head>
-  <body class="bg-gradient-to-br from-blue-50 via-purple-50 to-indigo-100">
+  <body class="bg-gradient-to-br from-blue-50 via-blue-50 to-blue-100">
 
     <!-- Header -->
-    <header class="bg-white/80 backdrop-blur-sm border-b border-purple-200">
+    <header class="bg-white/80 backdrop-blur-sm border-b border-blue-200">
       <div class="max-w-7xl mx-auto px-4 py-4">
         <div class="flex items-center justify-between">
           <div class="flex items-center space-x-3">
-            <svg class="w-8 h-8 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg class="w-8 h-8 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
             </svg>
             <div>
@@ -69,7 +69,7 @@
               <p class="text-sm text-gray-600">Decentralized Validation Network</p>
             </div>
           </div>
-          <a href="../index.html" class="text-purple-600 hover:text-purple-800 font-medium">
+          <a href="../index.html" class="text-blue-600 hover:text-blue-800 font-medium">
             ← Back to KNIRV Gateway
           </a>
         </div>
@@ -84,7 +84,7 @@
             No NEXUS Nodes Available
           </h1>
           <p class="text-xl md:text-2xl text-gray-700 max-w-3xl mx-auto">
-            Be the first to host a KNIRV NEXUS Node and start earning NRN tokens while securing the decentralized AI validation network!
+            Host a KNIRV NEXUS Node and independently reproduce data records for the network.
           </p>
         </div>
 
@@ -92,7 +92,7 @@
           <button class="btn-gradient text-white px-8 py-4 rounded-lg font-semibold text-lg shadow-lg">
             🚀 Start Hosting a NEXUS Node
           </button>
-          <button class="border-2 border-purple-600 text-purple-600 px-8 py-4 rounded-lg font-semibold text-lg hover:bg-purple-600 hover:text-white transition-all">
+          <button class="border-2 border-blue-600 text-blue-600 px-8 py-4 rounded-lg font-semibold text-lg hover:bg-blue-600 hover:text-white transition-all">
             📖 Learn More
           </button>
         </div>
@@ -111,10 +111,10 @@
             <div class="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto">
               <span class="text-2xl">💰</span>
             </div>
-            <h3 class="text-xl font-bold text-gray-800">Earn NRN Tokens</h3>
+            <h3 class="text-xl font-bold text-gray-800">Paid From Service Fees</h3>
             <p class="text-gray-600">
-              Receive NRN token rewards for validating AI agent decisions and maintaining network security.
-              Estimated earnings: <strong>50-200 NRN/day</strong>
+              Nodes are paid from service fees for reproducing records they did not author.
+              A record must be reproduced before it can mint.
             </p>
           </div>
 
@@ -126,14 +126,13 @@
             </div>
             <h3 class="text-xl font-bold text-gray-800">Secure the Network</h3>
             <p class="text-gray-600">
-              Help validate AI agent decisions and contribute to the world's first decentralized
-              AI validation infrastructure. Be part of the future!
+              Reproduce cleaned records so the network only learns from data that holds up.
             </p>
           </div>
 
           <div class="text-center space-y-4 p-6 bg-white/80 rounded-xl shadow-lg card-hover">
-            <div class="w-16 h-16 bg-purple-100 rounded-full flex items-center justify-center mx-auto">
-              <svg class="w-8 h-8 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <div class="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mx-auto">
+              <svg class="w-8 h-8 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"></path>
               </svg>
             </div>
@@ -156,27 +155,27 @@
 
         <div class="grid md:grid-cols-4 gap-6">
           <div class="text-center space-y-3">
-            <div class="w-12 h-12 bg-purple-600 text-white rounded-full flex items-center justify-center mx-auto font-bold text-lg">1</div>
+            <div class="w-12 h-12 bg-blue-600 text-white rounded-full flex items-center justify-center mx-auto font-bold text-lg">1</div>
             <h4 class="font-semibold">Deploy Node</h4>
             <p class="text-sm text-gray-600">Install NEXUS Node software on your server or use our cloud deployment</p>
           </div>
 
           <div class="text-center space-y-3">
-            <div class="w-12 h-12 bg-purple-600 text-white rounded-full flex items-center justify-center mx-auto font-bold text-lg">2</div>
+            <div class="w-12 h-12 bg-blue-600 text-white rounded-full flex items-center justify-center mx-auto font-bold text-lg">2</div>
             <h4 class="font-semibold">Stake NRN</h4>
-            <p class="text-sm text-gray-600">Stake NRN tokens to participate in validation and earn rewards</p>
+            <p class="text-sm text-gray-600">Stake NRN tokens to participate in validation</p>
           </div>
 
           <div class="text-center space-y-3">
-            <div class="w-12 h-12 bg-purple-600 text-white rounded-full flex items-center justify-center mx-auto font-bold text-lg">3</div>
-            <h4 class="font-semibold">Validate AI</h4>
-            <p class="text-sm text-gray-600">Your node validates AI agent decisions using TEE technology</p>
+            <div class="w-12 h-12 bg-blue-600 text-white rounded-full flex items-center justify-center mx-auto font-bold text-lg">3</div>
+            <h4 class="font-semibold">Reproduce Records</h4>
+            <p class="text-sm text-gray-600">Your node re-runs a record's checks inside a TEE</p>
           </div>
 
           <div class="text-center space-y-3">
-            <div class="w-12 h-12 bg-purple-600 text-white rounded-full flex items-center justify-center mx-auto font-bold text-lg">4</div>
-            <h4 class="font-semibold">Earn Rewards</h4>
-            <p class="text-sm text-gray-600">Receive NRN tokens for successful validations and network participation</p>
+            <div class="w-12 h-12 bg-blue-600 text-white rounded-full flex items-center justify-center mx-auto font-bold text-lg">4</div>
+            <h4 class="font-semibold">Collect Fees</h4>
+            <p class="text-sm text-gray-600">Receive service fees for completed reproductions</p>
           </div>
         </div>
       </div>
@@ -201,7 +200,7 @@
                 type="text"
                 id="nexusToken"
                 placeholder="Enter your NEXUS access token..."
-                class="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                class="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
               <button
                 onclick="accessWithToken()"
@@ -338,7 +337,7 @@
         <div class="mb-8">
           <h3 class="text-2xl font-bold knirv-gradient-text mb-4">Ready to Join the NEXUS Network?</h3>
           <p class="text-gray-300 mb-6">
-            Start earning NRN tokens while securing the future of decentralized AI validation.
+            Help the network keep its data clean and reproducible.
           </p>
           <div class="flex flex-col sm:flex-row gap-4 justify-center">
             <button class="btn-gradient text-white px-8 py-3 rounded-lg font-semibold">

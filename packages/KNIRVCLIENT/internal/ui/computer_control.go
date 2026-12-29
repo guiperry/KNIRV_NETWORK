@@ -6,6 +6,7 @@ package ui
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -152,8 +153,26 @@ func revokeHostPairing(host *knirvhost.HostRuntime) {
 		return
 	}
 	if cc := currentComputerControl(); cc != nil {
-		cc.RevokePairing(host.PairingID())
+		if err := cc.RevokePairing(host.PairingID()); err != nil {
+			// The revoke holds for this run; grants stay refused until it is saved (T-1029).
+			log.Printf("computer control: %v", err)
+		}
 	}
+}
+
+// computerControlRevokePath is the per-user file that keeps revoked pairings
+// across restarts (T-1029). It returns "" when no config dir exists, which keeps
+// the revoke list in memory only.
+func computerControlRevokePath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	dir = filepath.Join(dir, "knirv")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "computer-control-revoked.json")
 }
 
 // computerControlAuditPath is the per-user audit log for computer control. It

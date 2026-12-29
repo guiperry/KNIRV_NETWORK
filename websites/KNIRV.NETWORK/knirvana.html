@@ -5,8 +5,8 @@
     <meta charset="utf-8">
     <meta name="author" content="KNIRV Network">
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-    <meta name="description" content="KNIRVANA: Immersive cross-platform Real-Time Strategy game built with Rust and Bevy, serving as the experiential oracle to the KNIRV D-TEN ecosystem.">
-    <meta name="keywords" content="KNIRVANA, strategy game, RTS, real-time strategy, Rust game, Bevy engine, KNIRV D-TEN, cross-platform gaming">
+    <meta name="description" content="KNIRVANA: Cross-platform 3D view built with Rust and Bevy for working with data on the KNIRV D-TEN.">
+    <meta name="keywords" content="KNIRVANA, data workspace, 3D data view, data cleaning, Rust, Bevy engine, KNIRV D-TEN, cross-platform">
 
     <!-- Canonical URL -->
     <link rel="canonical" href="https://knirv.com/knirvana.html">
@@ -14,20 +14,15 @@
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://knirv.com/knirvana.html">
-    <meta property="og:title" content="KNIRVANA | Immersive Strategy Game & D-TEN Gateway">
-    <meta property="og:description" content="🎮 Experience KNIRVANA! Immersive Real-Time Strategy game built with Rust & Bevy. Your oracle to the KNIRV D-TEN ecosystem. Play now or download! 🚀">
+    <meta property="og:title" content="KNIRVANA | 3D Data Workspace for D-TEN">
+    <meta property="og:description" content="🎮 KNIRVANA is a 3D view for sorting, checking, and linking data records. Built with Rust & Bevy.">
     <meta property="og:image" content="https://knirv.com/images/social/knirvana-card.png">
 
     <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:url" content="https://knirv.com/knirvana.html">
-    <meta name="twitter:title" content="KNIRVANA | Strategy Game & D-TEN Gateway 🎮">
-    <meta name="twitter:description" content="🎮 Immersive RTS built with Rust & Bevy
-🌐 Gateway to KNIRV D-TEN ecosystem
-⚡ Cross-platform gaming experience
-🚀 Play now or download!
-
-#KNIRVANA #Gaming #Strategy #RTS">
+    <meta name="twitter:title" content="KNIRVANA | 3D Data Workspace for D-TEN">
+    <meta name="twitter:description" content="A 3D view for sorting, checking, and linking data records. Built with Rust &amp; Bevy.">
     <meta name="twitter:image" content="https://knirv.com/images/social/knirvana-card.png">
 
     <!-- Fav Icon  -->
@@ -37,7 +32,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
 
     <!-- Site Title  -->
-    <title>KNIRVANA | Immersive Strategy Game & Gateway to the D-TEN</title>
+    <title>KNIRVANA | 3D Data Workspace for D-TEN</title>
 
     <!-- Bootstrap CSS for accordion functionality -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/css/bootstrap.min.css" rel="stylesheet">
@@ -46,7 +41,6 @@
     <link rel="stylesheet" href="assets/css/style-dark.css?ver=210">
     <!-- Extra CSS -->
     <link rel="stylesheet" href="assets/css/theme.css?ver=210">
-    <link rel="stylesheet" href="assets/css/rtl.css?ver=210">
 
     <!-- Tailwind CSS for animated logo -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -115,9 +109,10 @@
             margin: 1rem 0;
         }
     </style>
+    <link rel="stylesheet" href="assets/css/refresh.css">
 </head>
 
-<body class="nk-body body-wider theme-dark mode-onepage has-rtl" dir="rtl">
+<body class="nk-body body-wider theme-dark mode-onepage">
     <div class="nk-wrap">
         <header class="nk-header page-header is-transparent is-sticky is-shrink is-dark" id="header">
             <!-- Header @s -->
@@ -153,14 +148,14 @@
                                             <li class="menu-item"><a class="menu-link nav-link" href="knirvsdk.html">KNIRV SDK</a></li>
                                             <li class="menu-item"><a class="menu-link nav-link" href="knirvrouter.html">KNIRVROUTER</a></li>
                                             <li class="menu-item"><a class="menu-link nav-link" href="knirvoracle.html">KNIRVORACLE</a></li>
-                                            <li class="menu-item"><a class="menu-link nav-link" href="knirvserver.html">KNIRVSERVER DVE</a></li>
+                                            <li class="menu-item"><a class="menu-link nav-link" href="knirvclient.html">KNIRVCLIENT</a></li>
                                             <li class="menu-item"><a class="menu-link nav-link" href="knirvana.html">KNIRVANA</a></li>
                                         </ul>
                                     </li>
                                 </ul>
                                 <ul class="menu-btns animated" data-animate="fadeInDown" data-delay=".85">
-                                    <li><a href="#play" class="btn btn-rg btn-auto btn-outline btn-grad on-bg-theme btn-round"><span>Play Now</span></a></li>
-                                    <li><a href="#download" class="btn btn-rg btn-auto btn-outline btn-grad on-bg-theme btn-round"><span>Download Game</span></a></li>
+                                    <li><a href="#play" class="btn btn-rg btn-auto btn-outline btn-grad on-bg-theme btn-round"><span>Open</span></a></li>
+                                    <li><a href="#download" class="btn btn-rg btn-auto btn-outline btn-grad on-bg-theme btn-round"><span>Download</span></a></li>
                                 </ul>
                             </nav>
                         </div><!-- .header-navbar @e -->
@@ -184,15 +179,15 @@
                                     <div class="col-lg-6">
                                         <div class="banner-caption wide-auto text-center text-lg-start">
                                             <div class="cpn-head mt-0">
-                                                <h1 class="title title-xl-2 title-semibold animated" data-animate="fadeInUp" data-delay="1.35">KNIRVANA <br/> Gateway to the D-TEN</h1>
+                                                <h1 class="title title-xl-2 title-semibold animated" data-animate="fadeInUp" data-delay="1.35">KNIRVANA <br/> A 3D View of Your Data</h1>
                                             </div>
                                             <div class="cpn-text cpn-text-s1">
-                                                <p class="lead animated" data-animate="fadeInUp" data-delay="1.45">Experience the immersive cross-platform Real-Time Strategy game built with Rust and Bevy. KNIRVANA serves as your experiential oracle to the KNIRV D-TEN ecosystem.</p>
+                                                <p class="lead animated" data-animate="fadeInUp" data-delay="1.45">A cross-platform 3D view, built with Rust and Bevy, for the data work you do on the KNIRV D-TEN: see what still needs cleaning, check it, and link it to what you already know.</p>
                                             </div>
                                             <div class="cpn-btns">
                                                 <ul class="btn-grp animated" data-animate="fadeInUp" data-delay="1.55">
-                                                    <li><button class="play-button" onclick="playGame()">🎮 Play Now</button></li>
-                                                    <li><a href="#features" class="btn btn-md btn-grad btn-grad-alternet btn-round">Game Features</a></li>
+                                                    <li><button class="play-button" onclick="playGame()">Open</button></li>
+                                                    <li><a href="#features" class="btn btn-md btn-grad btn-grad-alternet btn-round">Features</a></li>
                                                     <li><a href="#download" class="btn btn-md btn-outline btn-grad on-bg-theme btn-round">Download</a></li>
                                                 </ul>
                                             </div>
@@ -214,8 +209,8 @@
             <section class="section mask-c-blend-dark bg-theme-dark-alt tc-light ov-h" id="play">
                 <div class="container">
                     <div class="section-head text-center wide-auto-sm">
-                        <h2 class="title title-s4 animated" data-animate="fadeInUp" data-delay=".1">Play KNIRVANA</h2>
-                        <p class="animated" data-animate="fadeInUp" data-delay=".2">Experience the future of strategy gaming directly in your browser or download for the full experience.</p>
+                        <h2 class="title title-s4 animated" data-animate="fadeInUp" data-delay=".1">Open KNIRVANA</h2>
+                        <p class="animated" data-animate="fadeInUp" data-delay=".2">Work in your browser, or download the desktop app.</p>
                     </div>
                     <!-- Block @s -->
                     <div class="nk-block">
@@ -237,14 +232,14 @@
                                         </div>
                                         <div class="col-md-4">
                                             <div class="animated" data-animate="fadeInUp" data-delay=".5">
-                                                <h6>Game Progress</h6>
-                                                <p class="text-sm">Cloud save synchronization<br>Cross-platform progress<br>NRN token integration</p>
+                                                <h6>Work Progress</h6>
+                                                <p class="text-sm">Cloud save synchronization<br>Cross-platform progress<br>NRN balance view</p>
                                             </div>
                                         </div>
                                         <div class="col-md-4">
                                             <div class="animated" data-animate="fadeInUp" data-delay=".6">
                                                 <h6>Multiplayer</h6>
-                                                <p class="text-sm">Real-time battles<br>Global leaderboards<br>Tournament system</p>
+                                                <p class="text-sm">Real-time sessions<br>Shared node maps<br>Review queue</p>
                                             </div>
                                         </div>
                                     </div>
@@ -259,46 +254,46 @@
             <section class="section bg-theme-dark tc-light" id="features">
                 <div class="container">
                     <div class="section-head text-center wide-auto-sm">
-                        <h2 class="title title-s4 animated" data-animate="fadeInUp" data-delay=".1">Game Features</h2>
-                        <p class="animated" data-animate="fadeInUp" data-delay=".2">Built with cutting-edge Rust and Bevy engine technology, KNIRVANA delivers an unparalleled strategy gaming experience.</p>
+                        <h2 class="title title-s4 animated" data-animate="fadeInUp" data-delay=".1">Features</h2>
+                        <p class="animated" data-animate="fadeInUp" data-delay=".2">Built with Rust and Bevy, KNIRVANA lays out records so you can see and work through them.</p>
                     </div>
                     <!-- Block @s -->
                     <div class="nk-block">
                         <div class="row justify-content-center gutter-vr-40px">
                             <div class="col-lg-4 col-md-6">
                                 <div class="game-feature animated" data-animate="fadeInUp" data-delay=".3">
-                                    <h5>🏛️ Empire Building</h5>
-                                    <p>Construct and manage vast civilizations with complex resource management, technological advancement, and strategic city planning.</p>
+                                    <h5>🏛️ Organizing</h5>
+                                    <p>Group, label, and link records, and keep each one tied to its source.</p>
                                 </div>
                             </div>
                             <div class="col-lg-4 col-md-6">
                                 <div class="game-feature animated" data-animate="fadeInUp" data-delay=".4">
-                                    <h5>⚔️ Real-Time Combat</h5>
-                                    <p>Engage in epic battles with sophisticated unit tactics, terrain advantages, and dynamic weather systems affecting gameplay.</p>
+                                    <h5>⚔️ Checking</h5>
+                                    <p>Run a record's tests and see whether it holds, fails, or needs a second look.</p>
                                 </div>
                             </div>
                             <div class="col-lg-4 col-md-6">
                                 <div class="game-feature animated" data-animate="fadeInUp" data-delay=".5">
                                     <h5>🤖 AI Integration</h5>
-                                    <p>Experience KNIRV D-TEN AI agents as intelligent NPCs that learn and adapt to your strategies, powered by the network.</p>
+                                    <p>Your agents suggest labels and fixes and learn from what you accept or correct.</p>
                                 </div>
                             </div>
                             <div class="col-lg-4 col-md-6">
                                 <div class="game-feature animated" data-animate="fadeInUp" data-delay=".6">
-                                    <h5>💰 NRN Economy</h5>
-                                    <p>Earn and spend NRN tokens through gameplay achievements, trading, and participating in the game's decentralized economy.</p>
+                                    <h5>💰 Mining</h5>
+                                    <p>Public records that pass checks, independent reproduction, and the challenge window mine one NRN each. Private records earn Clarity.</p>
                                 </div>
                             </div>
                             <div class="col-lg-4 col-md-6">
                                 <div class="game-feature animated" data-animate="fadeInUp" data-delay=".7">
                                     <h5>🌐 Cross-Platform</h5>
-                                    <p>Seamless gameplay across Windows, macOS, Linux, and web browsers with synchronized progress and cloud saves.</p>
+                                    <p>Use it across Windows, macOS, Linux, and web browsers with synchronized progress and cloud saves.</p>
                                 </div>
                             </div>
                             <div class="col-lg-4 col-md-6">
                                 <div class="game-feature animated" data-animate="fadeInUp" data-delay=".8">
-                                    <h5>🏆 Tournaments</h5>
-                                    <p>Compete in global tournaments with NRN token prizes, seasonal events, and ranked competitive gameplay modes.</p>
+                                    <h5>🏆 Review</h5>
+                                    <p>Reproduce records submitted by others. You never validate your own.</p>
                                 </div>
                             </div>
                         </div>
@@ -366,7 +361,7 @@
                                     <div class="text-center mt-4">
                                         <p class="text-sm animated" data-animate="fadeInUp" data-delay=".7">
                                             System Requirements: 4GB RAM, 2GB Storage, DirectX 11/OpenGL 4.1<br>
-                                            Latest version: v1.0.0 | File size: ~500MB | Free to play
+                                            Latest version: v1.0.0 | File size: ~500MB | Free
                                         </p>
                                     </div>
                                 </div>
@@ -389,7 +384,7 @@
     <script>
         function playGame() {
             // In a real implementation, this would launch the web version of the game
-            alert('🎮 Launching KNIRVANA Web Player...\n\nFeatures:\n• Real-time strategy gameplay\n• NRN token integration\n• Cross-platform progress sync\n• Multiplayer battles\n\nNote: This is a demo. The actual game would launch in a new window or embedded player.');
+            alert('🎮 Launching KNIRVANA Web Player...\n\nFeatures:\n• 3D node maps\n• NRN balance view\n• Cross-platform progress sync\n• Shared sessions\n\nNote: This is a demo. The actual game would launch in a new window or embedded player.');
 
             // Track play analytics
             if (typeof gtag !== 'undefined') {
@@ -419,7 +414,7 @@
                     </svg>
                     <div>
                         <h1>KNIRVANA</h1>
-                        <h2>Strategy Game</h2>
+                        <h2>3D Data Workspace</h2>
                     </div>
                 `;
             }

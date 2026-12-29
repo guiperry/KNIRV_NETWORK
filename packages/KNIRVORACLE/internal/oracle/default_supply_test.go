@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Q506 S1: the default supply is 1000 / 10000 WHOLE NRN at the token's decimals (the old
+// Q506 S1: the default supply is 1000 / 1 trillion WHOLE NRN at the token's decimals (the old
 // literals were those whole amounts read at 6 decimals). The env overrides still win.
 
 func wholeAtTokenDecimals(t *testing.T, whole int64) *big.Int {
@@ -20,8 +20,8 @@ func TestDefaultSupplyIsWholeNRNAtTheTokensDecimals(t *testing.T) {
 	if want := wholeAtTokenDecimals(t, 1000); cfg.InitialSupply.Cmp(want) != 0 {
 		t.Fatalf("initial supply = %s, want 1000 NRN = %s", cfg.InitialSupply, want)
 	}
-	if want := wholeAtTokenDecimals(t, 10000); cfg.MaxSupply.Cmp(want) != 0 {
-		t.Fatalf("max supply = %s, want 10000 NRN = %s", cfg.MaxSupply, want)
+	if want := wholeAtTokenDecimals(t, 1_000_000_000_000); cfg.MaxSupply.Cmp(want) != 0 {
+		t.Fatalf("max supply = %s, want 1 trillion NRN = %s", cfg.MaxSupply, want)
 	}
 	if cfg.InitialSupply.Cmp(cfg.MaxSupply) >= 0 {
 		t.Fatal("initial supply must stay below the max supply")
@@ -50,8 +50,8 @@ func TestLoadConfigDefaultsToTheWholeNRNSupply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.InitialSupply.Cmp(wholeAtTokenDecimals(t, 1000)) != 0 || cfg.MaxSupply.Cmp(wholeAtTokenDecimals(t, 10000)) != 0 {
-		t.Fatalf("env-free supply = %s / %s, want 1000 / 10000 NRN", cfg.InitialSupply, cfg.MaxSupply)
+	if cfg.InitialSupply.Cmp(wholeAtTokenDecimals(t, 1000)) != 0 || cfg.MaxSupply.Cmp(wholeAtTokenDecimals(t, 1_000_000_000_000)) != 0 {
+		t.Fatalf("env-free supply = %s / %s, want 1000 / 1 trillion NRN", cfg.InitialSupply, cfg.MaxSupply)
 	}
 }
 

@@ -16,7 +16,7 @@ SDK_VERSION := $(shell sed -n 's/^version *= *"\(.*\)"/\1/p' core/Cargo.toml | h
 DIST        := dist/$(SDK_VERSION)
 WASI_OUT    := bindings/wasi/target/wasm32-wasip1/release/knirv_core.wasm
 
-.PHONY: help build-wasm stamp check-stamp check-divergence repro sync-modules build-npm build-go test-go parity build-sdk upload-wasm release-sdk clean
+.PHONY: help build-wasm stamp check-stamp check-divergence repro sync-modules build-npm test-npm build-go test-go parity build-sdk verify-sdk upload-wasm release-sdk clean
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -36,7 +36,9 @@ stamp: build-wasm ## write version + digests into the Go constants and npm core.
 check-stamp: ## fail unless Cargo.toml, manifest, Go and npm agree
 	node scripts/sdk-dist.mjs check
 
-build-npm: stamp ## build and test @knirv/sdk
+build-npm: stamp test-npm ## stamp, then build and test @knirv/sdk
+
+test-npm: ## build and test @knirv/sdk against the current stamp
 	cd npm-package && npm test
 
 test-go: ## go test, with the dist core seeded into a throwaway data directory
@@ -61,11 +63,20 @@ repro: ## clean-target rebuild of modules + both cores into a temp dir; verify t
 # check-divergence runs first: a stale Go stamp fails it with the fix (make stamp).
 build-sdk: check-divergence build-npm build-go parity check-stamp ## everything, no upload
 
-upload-wasm: check-stamp ## publish dist/ to R2 (identical files are skipped by checksum; changed files for the same version are overwritten)
+# The same gate without the `stamp` prerequisite, for release-sdk, which has
+# just stamped: modules and cores are built and stamped once per release.
+verify-sdk: check-divergence test-npm test-go parity check-stamp ## test an already stamped build
+
+# A published version is immutable: consumers pin its bytes by digest. --immutable
+# fails the upload when a .wasm already at <version>/ differs; its metadata
+# (manifests carry a build time) is written once and then left alone. Only the
+# latest/ pointer is ever overwritten.
+upload-wasm: check-stamp ## publish dist/ to R2 (a published version is never changed; latest/ is overwritten)
 	@command -v "$(R2_CMD)" >/dev/null 2>&1 || { echo "ERROR: $(R2_CMD) not found. Install/configure rclone or set R2_CMD."; exit 1; }
 	@test -f $(DIST)/knirv_core.wasm && test -f $(DIST)/manifest.json || { echo "ERROR: $(DIST) is incomplete; run make build-wasm"; exit 1; }
-	@# --checksum: compare content, not modtime. Unchanged files are skipped; changed files are overwritten.
-	$(R2_CMD) copy --checksum -v $(DIST) "$(R2_REMOTE):$(R2_SDK_PREFIX)/$(SDK_VERSION)/"
+	$(R2_CMD) copy --checksum --immutable --include "*.wasm" -v $(DIST) "$(R2_REMOTE):$(R2_SDK_PREFIX)/$(SDK_VERSION)/" || \
+		{ echo "ERROR: upload of $(SDK_VERSION) failed. If rclone reported an immutable file, $(SDK_VERSION) is already published with different bytes: bump the version (npm-package/package.json, then node scripts/bump-sdk-version.mjs --write) and release again." >&2; exit 1; }
+	$(R2_CMD) copy --ignore-existing --exclude "*.wasm" -v $(DIST) "$(R2_REMOTE):$(R2_SDK_PREFIX)/$(SDK_VERSION)/"
 	$(R2_CMD) copy --checksum dist/latest "$(R2_REMOTE):$(R2_SDK_PREFIX)/latest/"
 	@echo "Published $(SDK_VERSION) to $(R2_REMOTE):$(R2_SDK_PREFIX)/ (https://releases.knirv.com/sdk/$(SDK_VERSION)/)"
 
@@ -84,7 +95,7 @@ sync-modules: ## rebuild modules and replace tracked bytes if their sources chan
 release-sdk: ## sync modules, stamp, build, test and publish
 	$(MAKE) sync-modules
 	$(MAKE) stamp
-	$(MAKE) build-sdk
+	$(MAKE) verify-sdk
 	$(MAKE) upload-wasm
 
 clean: ## remove dist/

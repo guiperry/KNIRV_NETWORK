@@ -72,9 +72,11 @@ func (s *Surface) Enable() {
 }
 
 // RevokePairing ends control for one pairing at this computer. Local only: the
-// desktop calls it when the host pairing is dropped or revoked (T-1014).
-func (s *Surface) RevokePairing(pairingID string) {
-	s.core.RevokePairing(pairingID)
+// desktop calls it when the host pairing is dropped or revoked (T-1014). The
+// error is non-nil when the revoke could not be persisted (T-1029); the revoke
+// still holds for this run.
+func (s *Surface) RevokePairing(pairingID string) error {
+	return s.core.RevokePairing(pairingID)
 }
 
 // AuditPath returns the real audit log path when the sink is a FileAudit, else

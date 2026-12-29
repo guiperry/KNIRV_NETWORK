@@ -76,6 +76,7 @@ class KNIRVUniversalFooter {
                             <li><a href="${this.getLink('footer.social.telegram')}" target="_blank">Telegram</a></li>
                             <li><a href="${this.getLink('footer.social.twitter')}" target="_blank">Twitter</a></li>
                             <li><a href="${this.getLink('footer.resources.forum')}">Forum</a></li>
+                            <li><a href="https://syndicate.knirv.com" target="_blank">Syndicate (members)</a></li>
                         </ul>
                     </div>
 
@@ -184,7 +185,7 @@ class KNIRVUniversalFooter {
         styles.id = 'knirv-footer-styles';
         styles.textContent = `
             .knirv-footer {
-                background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+                background: linear-gradient(135deg, #1a222e 0%, #16213e 50%, #0f3460 100%);
                 color: #ffffff;
                 margin-top: auto;
                 border-top: 1px solid rgba(255, 255, 255, 0.1);

@@ -264,7 +264,7 @@ type OracleConfig struct {
 // ORACLE_INITIAL_SUPPLY / ORACLE_MAX_SUPPLY env overrides (raw base units) still win.
 const (
 	defaultInitialSupplyWholeNRN = 1000
-	defaultMaxSupplyWholeNRN     = 10000
+	defaultMaxSupplyWholeNRN     = 1_000_000_000_000 // owner decision 2026-12-27, all networks
 )
 
 // DefaultOracleConfig returns default configuration

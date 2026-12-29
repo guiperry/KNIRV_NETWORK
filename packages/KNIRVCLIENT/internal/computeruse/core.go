@@ -25,6 +25,9 @@ type Config struct {
 	Audit    AuditSink             // nil discards
 	Drivers  []Driver
 	Clock    func() time.Time // nil uses time.Now
+	// Revoked persists revoked pairing ids across restarts (T-1029). Nil keeps
+	// them in memory only, which is for tests and embedders with no store.
+	Revoked RevokeStore
 }
 
 type session struct {
@@ -43,14 +46,24 @@ type Core struct {
 
 	slot chan struct{} // capacity 1: one action at a time
 
-	mu       sync.Mutex
+	mu sync.Mutex
+	// saveMu serializes snapshot+write of the revoke list (T-1029 rev2) so two
+	// revokes cannot reach the store out of order. Taken before mu, never after.
+	saveMu   sync.Mutex
 	localOff bool
 	seen     map[string]time.Time // request_id -> expiry, for replay rejection
 	sessions map[string]*session
 	// revoked holds pairing ids revoked at this computer (T-1014). A grant that
-	// names a revoked pairing is refused. Held in memory: see the report for the
-	// restart gap.
+	// names a revoked pairing is refused. It is loaded from store at start and
+	// written back on every revoke (T-1029).
 	revoked map[string]bool
+	store   RevokeStore
+	// loadErr is set when the stored list could not be read at start. saveErr is
+	// set when a revoke could not be written; a later successful write clears it.
+	// While either is set every grant is refused (fail closed): a revoke the
+	// store does not hold would be lost on restart.
+	loadErr error
+	saveErr error
 }
 
 // NewCore validates cfg and returns a Core with no sessions open.
@@ -76,7 +89,7 @@ func NewCore(cfg Config) (*Core, error) {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Core{
+	c := &Core{
 		verifier: cfg.Verifier,
 		policy:   cfg.Policy,
 		audit:    audit,
@@ -86,7 +99,21 @@ func NewCore(cfg Config) (*Core, error) {
 		seen:     make(map[string]time.Time),
 		sessions: make(map[string]*session),
 		revoked:  make(map[string]bool),
-	}, nil
+		store:    cfg.Revoked,
+	}
+	if c.store != nil {
+		ids, err := c.store.Load()
+		if err != nil {
+			// Fail closed: the revoke list is unknown, so refuse all grants and
+			// audit the reason now. Stop and revoke still work.
+			c.loadErr = err
+			c.audit.Record(Event{Time: clock(), Kind: EventRefused, Reason: "revoke list unreadable"})
+		}
+		for _, id := range ids {
+			c.revoked[id] = true
+		}
+	}
+	return c, nil
 }
 
 // Handle processes one raw request from the relay. It returns the driver result
@@ -134,6 +161,9 @@ func (e *Core) Handle(raw []byte) (Result, error) {
 
 	if e.LocalOff() {
 		return Result{}, e.refuse(ev, "local off")
+	}
+	if err := e.revokeListState(); err != nil {
+		return Result{}, e.refuse(ev, err.Error())
 	}
 	if g.PairingID != "" && e.PairingRevoked(g.PairingID) {
 		return Result{}, e.refuse(ev, "pairing revoked")
@@ -222,17 +252,65 @@ func (e *Core) RevokeAll() {
 
 // RevokePairing marks a pairing revoked at this computer, ends every open
 // session and cancels running actions. Grants that name the pairing are refused
-// from then on. It is called only by local code (the desktop UI when the host
-// pairing is dropped). It never grants anything. An empty id is a no-op.
-func (e *Core) RevokePairing(pairingID string) {
+// from then on, including after a restart (T-1029). It is called only by local
+// code (the desktop UI when the host pairing is dropped). It never grants
+// anything. An empty id is a no-op.
+//
+// The revoke is applied in memory first, so it always holds for this run. It is
+// then written to the store. If the write fails, the error is returned and every
+// grant is refused until a later revoke writes successfully. If the stored list
+// could not be read at start, nothing is written (that would drop the unknown
+// entries) and the error is returned.
+func (e *Core) RevokePairing(pairingID string) error {
 	if pairingID == "" {
-		return
+		return nil
 	}
+	e.saveMu.Lock()
+	defer e.saveMu.Unlock()
 	e.mu.Lock()
 	e.revoked[pairingID] = true
+	ids := make([]string, 0, len(e.revoked))
+	for id := range e.revoked {
+		ids = append(ids, id)
+	}
 	e.mu.Unlock()
 	e.RevokeAll()
-	e.audit.Record(Event{Time: e.clock(), Kind: EventRevoke, Requester: LocalActor, Reason: "pairing revoked"})
+
+	var err error
+	switch {
+	case e.loadErr != nil:
+		err = fmt.Errorf("revoke list unreadable, not written: %w", e.loadErr)
+	case e.store != nil:
+		if serr := e.store.Save(ids); serr != nil {
+			err = fmt.Errorf("persist pairing revoke: %w", serr)
+		}
+	}
+	e.mu.Lock()
+	if e.store != nil && e.loadErr == nil {
+		e.saveErr = err
+	}
+	e.mu.Unlock()
+
+	reason := "pairing revoked"
+	if err != nil {
+		reason = "pairing revoked; not persisted"
+	}
+	e.audit.Record(Event{Time: e.clock(), Kind: EventRevoke, Requester: LocalActor, Reason: reason})
+	return err
+}
+
+// revokeListState returns an error while the revoke list is not trustworthy.
+// Grants are refused then; stop and revoke are not affected.
+func (e *Core) revokeListState() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	switch {
+	case e.loadErr != nil:
+		return errors.New("revoke list unavailable")
+	case e.saveErr != nil:
+		return errors.New("revoke list unavailable")
+	}
+	return nil
 }
 
 // PairingRevoked reports whether pairingID was revoked at this computer.
