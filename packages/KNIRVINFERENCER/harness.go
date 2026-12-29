@@ -30,6 +30,11 @@ const (
 	KindVerify         Kind = "verify"          // check claims against evidence           -> HASHER
 	KindVision         Kind = "vision"          // vision / multimodal (VLM)               -> HEAD
 	KindMirrorGenerate Kind = "mirror_generate" // HEAD + HEART candidates, arbitrated   -> HEAD (coordinates)
+	// KindResource is a Broker call to a network resource (§6.1). It is not a model: the
+	// table entry is "broker", which is never registered as a HarnessModel, so a resource
+	// task fails closed with ErrNoRoute until a Broker is wired in by a later card. The
+	// grant, Proctor and ticket steps are not part of this table.
+	KindResource Kind = "resource" // resolve knirv:// pointer, grant, ticket call -> broker (not a model)
 )
 
 // SkillRef names the compiled bundle an ExecuteSkill task runs.
@@ -174,6 +179,7 @@ func DefaultRoutes() map[Kind][]string {
 		KindPlan:           {"external"},
 		KindVision:         {"head"},
 		KindMirrorGenerate: {"head"},
+		KindResource:       {"broker"},
 	}
 }
 
