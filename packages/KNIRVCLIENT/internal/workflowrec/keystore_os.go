@@ -194,14 +194,15 @@ func NewKeystoreRecorder(dir string, redactor *Redactor) (*Recorder, error) {
 
 func newKeystoreRecorderWith(dir string, redactor *Redactor, s secretStore) (*Recorder, error) {
 	p := newOSKeyProvider(s)
-	if _, err := p.Key(true); err != nil {
-		return nil, fmt.Errorf("capture refused: %w", err)
-	}
-	profilePath, err := DefaultProfileKeyPath()
-	if err == nil {
+	// Migrate before any key is created. Key(true) on an empty keystore would
+	// store a fresh random key, and the legacy profile key would then conflict.
+	if profilePath, err := DefaultProfileKeyPath(); err == nil {
 		if err := MigrateProfileKeyToKeystore(profilePath, p); err != nil {
 			return nil, fmt.Errorf("capture refused: profile key migration: %w", err)
 		}
+	}
+	if _, err := p.Key(true); err != nil {
+		return nil, fmt.Errorf("capture refused: %w", err)
 	}
 	return NewRecorderWithKeys(dir, redactor, p)
 }

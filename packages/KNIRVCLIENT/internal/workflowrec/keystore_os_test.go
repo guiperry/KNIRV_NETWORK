@@ -3,6 +3,7 @@ package workflowrec
 import (
 	"encoding/base64"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -251,5 +252,61 @@ func TestRealKeyringMockRoundTrip(t *testing.T) {
 	k2, err := NewOSKeyProvider().Key(false)
 	if err != nil || string(k1) != string(k2) {
 		t.Fatalf("mock keyring round trip failed: %v", err)
+	}
+}
+
+// Regression (T-1019 rework): a legacy profile key must migrate into an empty
+// keystore before any random key is generated, and no second Set may happen.
+func TestRecorderMigratesLegacyProfileFirst(t *testing.T) {
+	isolateConfigHome(t)
+	profile, err := DefaultProfileKeyPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(profile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key := randomKey(t)
+	if err := os.WriteFile(profile, key, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := newFakeStore()
+	rec, err := newKeystoreRecorderWith(t.TempDir(), nil, st)
+	if err != nil || rec == nil {
+		t.Fatalf("legacy migration must enable capture: %v", err)
+	}
+	if got := st.items[keystoreService+"/"+keystoreAccount]; got != base64.StdEncoding.EncodeToString(key) {
+		t.Fatal("keystore does not hold the legacy profile key")
+	}
+	if st.setCalls != 1 {
+		t.Fatalf("expected exactly one keystore write (migration), got %d", st.setCalls)
+	}
+	if _, err := os.Stat(profile); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("profile key file not removed after migration")
+	}
+}
+
+// Regression: a keystore holding a different key refuses migration and keeps
+// both keys; capture is refused, not silently switched to a new key.
+func TestRecorderConflictKeepsProfileKey(t *testing.T) {
+	isolateConfigHome(t)
+	profile, err := DefaultProfileKeyPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(profile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profile, randomKey(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := newFakeStore()
+	st.items[keystoreService+"/"+keystoreAccount] = base64.StdEncoding.EncodeToString(randomKey(t))
+	rec, err := newKeystoreRecorderWith(t.TempDir(), nil, st)
+	if rec != nil || !errors.Is(err, ErrKeyConflict) {
+		t.Fatalf("want ErrKeyConflict refusal, got rec=%v err=%v", rec != nil, err)
+	}
+	if _, err := os.Stat(profile); err != nil {
+		t.Fatal("profile key removed despite conflict")
 	}
 }
