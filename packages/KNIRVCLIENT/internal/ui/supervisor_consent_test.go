@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,16 +129,36 @@ func TestSupervisorConsentSwitchOverridesGrant(t *testing.T) {
 func TestSupervisorConsentPathPrecedence(t *testing.T) {
 	t.Setenv("KNIRV_HOME", "/data/knirv-home")
 	t.Setenv("HOME", "/home/someone")
-	if got, want := supervisorConsentPath(), filepath.Join("/data/knirv-home", ".knirv", "supervisor", "consent.json"); got != want {
-		t.Fatalf("KNIRV_HOME path = %q, want %q", got, want)
+	if got, err := supervisorConsentPath(); err != nil || got != filepath.Join("/data/knirv-home", ".knirv", "supervisor", "consent.json") {
+		t.Fatalf("KNIRV_HOME path = %q, %v", got, err)
 	}
 	t.Setenv("KNIRV_HOME", "")
-	if got, want := supervisorConsentPath(), filepath.Join("/home/someone", ".knirv", "supervisor", "consent.json"); got != want {
-		t.Fatalf("HOME path = %q, want %q", got, want)
+	if got, err := supervisorConsentPath(); err != nil || got != filepath.Join("/home/someone", ".knirv", "supervisor", "consent.json") {
+		t.Fatalf("HOME path = %q, %v", got, err)
 	}
+}
+
+// T-1040: with neither KNIRV_HOME nor HOME set there is no consent home. The old
+// /tmp fallback is gone: the path is refused and nothing is read or written.
+func TestSupervisorConsentNoHomeRefusesEverything(t *testing.T) {
+	t.Setenv("KNIRV_HOME", "")
 	t.Setenv("HOME", "")
-	if got, want := supervisorConsentPath(), filepath.Join("/tmp", ".knirv", "supervisor", "consent.json"); got != want {
-		t.Fatalf("/tmp fallback = %q, want %q", got, want)
+	p, err := supervisorConsentPath()
+	if !errors.Is(err, errSupervisorConsentNoHome) || p != "" {
+		t.Fatalf("no home: path=%q err=%v, want empty path and errSupervisorConsentNoHome", p, err)
+	}
+	t.Setenv(supervisorCaptureSwitchEnv, "")
+	if supervisorCaptureAllowed("") {
+		t.Fatal("empty consent path must not allow capture")
+	}
+	if err := writeSupervisorConsent("", true, fixedConsentTime()); !errors.Is(err, errSupervisorConsentNoHome) {
+		t.Fatalf("grant with empty path: err = %v, want errSupervisorConsentNoHome", err)
+	}
+	if err := writeSupervisorConsent("", false, fixedConsentTime()); !errors.Is(err, errSupervisorConsentNoHome) {
+		t.Fatalf("revoke with empty path: err = %v, want errSupervisorConsentNoHome", err)
+	}
+	if _, err := loadSupervisorConsent(""); !errors.Is(err, errSupervisorConsentNoHome) {
+		t.Fatalf("load with empty path: err = %v, want errSupervisorConsentNoHome", err)
 	}
 }
 

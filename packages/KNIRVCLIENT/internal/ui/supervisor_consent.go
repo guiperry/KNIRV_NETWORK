@@ -46,22 +46,31 @@ var supervisorCapturedItems = []string{
 	"Corrections you make to a supervisor answer",
 }
 
+// errSupervisorConsentNoHome is returned when neither KNIRV_HOME nor HOME is set.
+// There is no safe place for consent then, so nothing is read as granted and
+// nothing is written. The old /tmp fallback is gone (T-1040); the CLI matches.
+var errSupervisorConsentNoHome = errors.New("supervisor consent needs KNIRV_HOME or HOME to be set")
+
 // supervisorConsentPath returns the consent file, using KNIRV_HOME, then HOME,
-// then /tmp, exactly as the CLI does, so both read the same file.
-func supervisorConsentPath() string {
+// exactly as the CLI does, so both read the same file. With neither set it
+// returns an error and an empty path.
+func supervisorConsentPath() (string, error) {
 	home := os.Getenv("KNIRV_HOME")
 	if home == "" {
 		home = os.Getenv("HOME")
-		if home == "" {
-			home = "/tmp"
-		}
 	}
-	return filepath.Join(home, ".knirv", "supervisor", "consent.json")
+	if home == "" {
+		return "", errSupervisorConsentNoHome
+	}
+	return filepath.Join(home, ".knirv", "supervisor", "consent.json"), nil
 }
 
 // loadSupervisorConsent reads the record at path. A missing file means no
 // consent (not granted, no error).
 func loadSupervisorConsent(path string) (supervisorConsentRecord, error) {
+	if path == "" {
+		return supervisorConsentRecord{}, errSupervisorConsentNoHome
+	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return supervisorConsentRecord{Scope: supervisorConsentScope}, nil
@@ -79,6 +88,9 @@ func loadSupervisorConsent(path string) (supervisorConsentRecord, error) {
 // writeSupervisorConsent stores a grant or revoke at path, atomically (write a
 // temp file, then rename). The directory is 0700 and the file 0600, as in the CLI.
 func writeSupervisorConsent(path string, granted bool, now time.Time) error {
+	if path == "" {
+		return errSupervisorConsentNoHome
+	}
 	rec := supervisorConsentRecord{
 		Scope:         supervisorConsentScope,
 		Granted:       granted,

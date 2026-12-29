@@ -50,6 +50,13 @@ func supervisorConsentPanel(win fyne.Window, path string, now func() time.Time) 
 	revoke.OnTapped = func() { write(false) }
 
 	refresh = func() {
+		if path == "" {
+			// No KNIRV_HOME or HOME: there is nowhere to keep the decision (T-1040).
+			status.SetText("No KNIRV_HOME or HOME is set, so consent cannot be recorded. Capture stays OFF.")
+			grant.Disable()
+			revoke.Disable()
+			return
+		}
 		rec, err := loadSupervisorConsent(path)
 		if err != nil {
 			// A record we cannot read counts as not granted: fail closed.
