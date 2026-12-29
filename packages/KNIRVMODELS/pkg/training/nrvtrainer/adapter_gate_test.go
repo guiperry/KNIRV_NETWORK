@@ -223,7 +223,10 @@ func TestDeleteDatasetRemovesAdapters(t *testing.T) {
 	_, ho := SplitHeldOut(mkRecords(100, "d1"), 0.2)
 	_, _ = r.Gate("d1", "a1", ho, ev)
 
-	removed := r.DeleteDataset("d1")
+	removed, err := r.DeleteDataset("d1")
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
 	if len(removed) != 2 || removed[0] != "a1" || removed[1] != "a2" {
 		t.Fatalf("removed = %v", removed)
 	}
@@ -233,7 +236,8 @@ func TestDeleteDatasetRemovesAdapters(t *testing.T) {
 	if _, err := r.Gate("d1", "a1", ho, ev); !errors.Is(err, ErrUnknownAdapter) {
 		t.Fatalf("deleted adapter still gates: %v", err)
 	}
-	if got := r.DeleteDataset("d2"); len(got) != 1 || got[0] != "b1" {
-		t.Fatalf("d2 unaffected expected, got %v", got)
+	got, err := r.DeleteDataset("d2")
+	if err != nil || len(got) != 1 || got[0] != "b1" {
+		t.Fatalf("d2 unaffected expected, got %v (err %v)", got, err)
 	}
 }

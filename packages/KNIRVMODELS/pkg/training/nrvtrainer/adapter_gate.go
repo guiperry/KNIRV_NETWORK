@@ -1,6 +1,6 @@
 package nrvtrainer
 
-// Per-user adapter gate (S-1/27, T-676).
+// Per-user adapter gate (S-1/27, T-676; persistence T-1021 step 1).
 //
 // An adapter trained on a user's records is activated only when it beats the
 // currently active adapter on a held-out split. The previous adapter stays
@@ -12,8 +12,11 @@ package nrvtrainer
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"sync"
 )
@@ -30,11 +33,15 @@ const (
 	MinBeatMargin          = 0.00
 )
 
+// registryFileName is the single state file inside a persistent registry dir.
+const registryFileName = "registry.json"
+
 var (
 	ErrNoHeldOut        = errors.New("adapter gate: held-out split is empty")
 	ErrGateRejected     = errors.New("adapter gate: candidate did not beat the active adapter")
 	ErrNoPreviousActive = errors.New("adapter gate: no previous adapter to roll back to")
 	ErrUnknownAdapter   = errors.New("adapter gate: unknown adapter")
+	ErrActiveChanged    = errors.New("adapter gate: active adapter changed during evaluation; retry")
 )
 
 // Record is one captured interaction. ID must be stable: the split depends on it.
@@ -85,22 +92,140 @@ type Decision struct {
 	Accepted       bool
 }
 
-// Registry tracks adapters per dataset: which is active and which came before.
-// It is in-memory here; the persistent store is a follow-up.
-type Registry struct {
-	mu       sync.Mutex
-	active   map[string]string   // dataset -> active adapter id
-	history  map[string][]string // dataset -> activation stack, oldest first
-	datasets map[string]string   // adapter id -> dataset it was trained on
+// registryState is the full persisted state of a Registry.
+type registryState struct {
+	Active   map[string]string   `json:"active"`   // dataset -> active adapter id
+	History  map[string][]string `json:"history"`  // dataset -> activation stack, oldest first
+	Datasets map[string]string   `json:"datasets"` // adapter id -> dataset it was trained on
 }
 
-// NewRegistry returns an empty registry.
-func NewRegistry() *Registry {
-	return &Registry{
-		active:   map[string]string{},
-		history:  map[string][]string{},
-		datasets: map[string]string{},
+func newRegistryState() registryState {
+	return registryState{
+		Active:   map[string]string{},
+		History:  map[string][]string{},
+		Datasets: map[string]string{},
 	}
+}
+
+// clone returns a deep copy, used to roll back in-memory state when a persist fails.
+func (s registryState) clone() registryState {
+	out := newRegistryState()
+	for k, v := range s.Active {
+		out.Active[k] = v
+	}
+	for k, v := range s.History {
+		out.History[k] = append([]string(nil), v...)
+	}
+	for k, v := range s.Datasets {
+		out.Datasets[k] = v
+	}
+	return out
+}
+
+// Registry tracks adapters per dataset: which is active and which came before.
+// A Registry from NewRegistry is in-memory only. A Registry from
+// NewPersistentRegistry writes its full state to <dir>/registry.json after
+// every mutation (temp file + fsync + rename, mode 0600), so the active pointer
+// and rollback history survive restarts.
+type Registry struct {
+	mu    sync.Mutex
+	dir   string // "" = in-memory only
+	state registryState
+}
+
+// NewRegistry returns an empty in-memory registry.
+func NewRegistry() *Registry {
+	return &Registry{state: newRegistryState()}
+}
+
+// NewPersistentRegistry opens (or creates) a registry persisted under dir. The
+// directory is created with mode 0700 if missing. A missing state file means an
+// empty registry; an unreadable or corrupt state file is an error, never silently
+// reset, because that would lose the rollback history.
+func NewPersistentRegistry(dir string) (*Registry, error) {
+	if dir == "" {
+		return nil, errors.New("adapter gate: persistent registry needs a directory")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("adapter gate: create registry dir: %w", err)
+	}
+	r := &Registry{dir: dir, state: newRegistryState()}
+	data, err := os.ReadFile(filepath.Join(dir, registryFileName))
+	if errors.Is(err, os.ErrNotExist) {
+		return r, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("adapter gate: read registry: %w", err)
+	}
+	var loaded registryState
+	if err := json.Unmarshal(data, &loaded); err != nil {
+		return nil, fmt.Errorf("adapter gate: corrupt registry %s: %w", registryFileName, err)
+	}
+	if loaded.Active == nil {
+		loaded.Active = map[string]string{}
+	}
+	if loaded.History == nil {
+		loaded.History = map[string][]string{}
+	}
+	if loaded.Datasets == nil {
+		loaded.Datasets = map[string]string{}
+	}
+	r.state = loaded
+	return r, nil
+}
+
+// persistLocked writes the state atomically. Caller holds r.mu. In-memory
+// registries are a no-op.
+func (r *Registry) persistLocked() error {
+	if r.dir == "" {
+		return nil
+	}
+	data, err := json.MarshalIndent(r.state, "", "  ")
+	if err != nil {
+		return fmt.Errorf("adapter gate: encode registry: %w", err)
+	}
+	tmp, err := os.CreateTemp(r.dir, "registry-*.tmp")
+	if err != nil {
+		return fmt.Errorf("adapter gate: temp registry: %w", err)
+	}
+	tmpName := tmp.Name()
+	cleanup := func() { _ = os.Remove(tmpName) }
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return fmt.Errorf("adapter gate: chmod registry: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return fmt.Errorf("adapter gate: write registry: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return fmt.Errorf("adapter gate: sync registry: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return fmt.Errorf("adapter gate: close registry: %w", err)
+	}
+	if err := os.Rename(tmpName, filepath.Join(r.dir, registryFileName)); err != nil {
+		cleanup()
+		return fmt.Errorf("adapter gate: activate registry file: %w", err)
+	}
+	return nil
+}
+
+// commitLocked applies mutate, persists, and restores the previous state if the
+// persist fails, so memory never runs ahead of disk. Caller holds r.mu.
+func (r *Registry) commitLocked(mutate func(*registryState)) error {
+	prev := r.state.clone()
+	mutate(&r.state)
+	if err := r.persistLocked(); err != nil {
+		r.state = prev
+		return err
+	}
+	return nil
 }
 
 // Register records a trained adapter for a dataset. It is not active yet.
@@ -110,28 +235,32 @@ func (r *Registry) Register(dataset, adapterID string) error {
 	if adapterID == "" {
 		return errors.New("adapter gate: empty adapter id")
 	}
-	r.datasets[adapterID] = dataset
-	return nil
+	return r.commitLocked(func(s *registryState) {
+		s.Datasets[adapterID] = dataset
+	})
 }
 
 // Active returns the active adapter for a dataset, or "" if none.
 func (r *Registry) Active(dataset string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.active[dataset]
+	return r.state.Active[dataset]
 }
 
 // Gate evaluates candidate and the active adapter on held-out records and
 // activates candidate only if it scores at least MinHeldOutScore and beats the
 // active adapter by more than MinBeatMargin (see the rule above). When no
 // adapter is active yet, candidate must still clear MinHeldOutScore.
+//
+// The switch is atomic: if the active pointer moved while the evaluators ran,
+// Gate returns ErrActiveChanged and changes nothing.
 func (r *Registry) Gate(dataset, candidate string, heldOut []Record, eval Evaluator) (Decision, error) {
 	if len(heldOut) == 0 {
 		return Decision{Candidate: candidate}, ErrNoHeldOut
 	}
 	r.mu.Lock()
-	known := r.datasets[candidate] == dataset
-	active := r.active[dataset]
+	known := r.state.Datasets[candidate] == dataset
+	active := r.state.Active[dataset]
 	r.mu.Unlock()
 	if !known {
 		return Decision{Candidate: candidate}, fmt.Errorf("%w: %s not registered for %s", ErrUnknownAdapter, candidate, dataset)
@@ -160,10 +289,17 @@ func (r *Registry) Gate(dataset, candidate string, heldOut []Record, eval Evalua
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if prev := r.active[dataset]; prev != "" {
-		r.history[dataset] = append(r.history[dataset], prev)
+	if cur := r.state.Active[dataset]; cur != active {
+		return d, ErrActiveChanged
 	}
-	r.active[dataset] = candidate
+	if err := r.commitLocked(func(s *registryState) {
+		if prev := s.Active[dataset]; prev != "" {
+			s.History[dataset] = append(s.History[dataset], prev)
+		}
+		s.Active[dataset] = candidate
+	}); err != nil {
+		return d, fmt.Errorf("adapter gate: persist activation: %w", err)
+	}
 	return d, nil
 }
 
@@ -171,30 +307,42 @@ func (r *Registry) Gate(dataset, candidate string, heldOut []Record, eval Evalua
 func (r *Registry) Rollback(dataset string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	h := r.history[dataset]
+	h := r.state.History[dataset]
 	if len(h) == 0 {
 		return "", ErrNoPreviousActive
 	}
 	prev := h[len(h)-1]
-	r.history[dataset] = h[:len(h)-1]
-	r.active[dataset] = prev
+	if err := r.commitLocked(func(s *registryState) {
+		s.History[dataset] = s.History[dataset][:len(h)-1]
+		s.Active[dataset] = prev
+	}); err != nil {
+		return "", fmt.Errorf("adapter gate: persist rollback: %w", err)
+	}
 	return prev, nil
 }
 
 // DeleteDataset removes a dataset and every adapter trained from it. It returns
-// the removed adapter ids so the caller can delete the weight files.
-func (r *Registry) DeleteDataset(dataset string) []string {
+// the removed adapter ids so the caller can delete the weight files. The error
+// is non-nil only when the persistent state could not be written; in that case
+// nothing was removed.
+func (r *Registry) DeleteDataset(dataset string) ([]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var removed []string
-	for id, ds := range r.datasets {
-		if ds == dataset {
-			removed = append(removed, id)
-			delete(r.datasets, id)
+	err := r.commitLocked(func(s *registryState) {
+		removed = nil
+		for id, ds := range s.Datasets {
+			if ds == dataset {
+				removed = append(removed, id)
+				delete(s.Datasets, id)
+			}
 		}
+		delete(s.Active, dataset)
+		delete(s.History, dataset)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("adapter gate: persist delete: %w", err)
 	}
-	delete(r.active, dataset)
-	delete(r.history, dataset)
 	sort.Strings(removed)
-	return removed
+	return removed, nil
 }
