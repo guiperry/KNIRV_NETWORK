@@ -775,7 +775,7 @@ func (f *Follower) fetchState(ctx context.Context, source Source, current []ledg
 					return nil, nil, fmt.Errorf("%w: state record %d is not committed to the MMR", replication.ErrDiverged, record.Seq)
 				}
 			}
-			if err := ledger.Apply(state, record); err != nil {
+			if err := ledger.ApplyReplay(state, record); err != nil {
 				return nil, nil, fmt.Errorf("%w: apply state record %d: %v", replication.ErrDiverged, record.Seq, err)
 			}
 			records = append(records, record)

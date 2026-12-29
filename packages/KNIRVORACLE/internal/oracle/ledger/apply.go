@@ -39,7 +39,22 @@ func decodeUseNumber(payload []byte, v any) error {
 //
 // It has no wall clock, no randomness and no map-iteration dependence: adding a
 // record can only touch the keys named in its payload.
+//
+// Apply applies one LIVE record to s (the oracle's write path). Live writes refuse
+// an empty or non-canonical money-moving amount (T-1031 ruling OQ-1409); every
+// amount is checked before any state moves, so a refused record leaves s unchanged.
 func Apply(s *State, r Record) error {
+	return applyRecord(s, r, true)
+}
+
+// ApplyReplay applies one HISTORIC record (replay or catch-up of an existing log).
+// It takes HEAD's reading of every money-moving amount, so records written before
+// T-1031 replay to the same state whatever their amounts. No strict check runs.
+func ApplyReplay(s *State, r Record) error {
+	return applyRecord(s, r, false)
+}
+
+func applyRecord(s *State, r Record, live bool) error {
 	ensureOptionalMaps(s)
 	switch r.Kind {
 	case KindGenesis:
@@ -75,6 +90,9 @@ func Apply(s *State, r Record) error {
 		if err := json.Unmarshal(r.Payload, &t); err != nil {
 			return fmt.Errorf("token_transfer: %w", err)
 		}
+		if err := strictAmount(t.Amount, live); err != nil {
+			return fmt.Errorf("token_transfer: %w", err)
+		}
 		if err := subFromBalance(s, t.From, t.Amount); err != nil {
 			return err
 		}
@@ -89,6 +107,12 @@ func Apply(s *State, r Record) error {
 		var f TokenFee
 		if err := json.Unmarshal(r.Payload, &f); err != nil {
 			return fmt.Errorf("token_fee: %w", err)
+		}
+		if err := strictAmount(f.Burn, live); err != nil {
+			return fmt.Errorf("token_fee burn: %w", err)
+		}
+		if err := strictAmount(f.Reward, live); err != nil {
+			return fmt.Errorf("token_fee reward: %w", err)
 		}
 		total := addDecimal(f.Burn, f.Reward)
 		if err := subFromBalance(s, f.From, total); err != nil {
@@ -239,6 +263,9 @@ func Apply(s *State, r Record) error {
 		sh, ok := s.SpendHolds[c.HoldID]
 		if !ok {
 			return fmt.Errorf("spend_capture: unknown hold %q", c.HoldID)
+		}
+		if err := strictAmount(c.Burn, live); err != nil {
+			return fmt.Errorf("spend_capture burn: %w", err)
 		}
 		// A capture against a signed delivery receipt (T-235 K1) is checked
 		// against its ticket and the resource's record seq before anything moves.
@@ -582,7 +609,7 @@ func Apply(s *State, r Record) error {
 func Replay(records []Record) (*State, error) {
 	s := NewState()
 	for _, r := range records {
-		if err := Apply(s, r); err != nil {
+		if err := applyRecord(s, r, false); err != nil {
 			return nil, fmt.Errorf("replay seq %d: %w", r.Seq, err)
 		}
 	}
@@ -600,6 +627,7 @@ const maxAmountDigits = 78
 // ruling, T-1016: accepted and documented, not refused). They count toward the
 // maxAmountDigits limit, so a padded amount longer than 78 characters is refused.
 func parseAmount(v string) (*big.Int, error) {
+	// Errors never echo v: a refused amount may be attacker-chosen or large.
 	if v == "" {
 		return nil, fmt.Errorf("amount is empty")
 	}
@@ -608,12 +636,12 @@ func parseAmount(v string) (*big.Int, error) {
 	}
 	for i := 0; i < len(v); i++ {
 		if v[i] < '0' || v[i] > '9' {
-			return nil, fmt.Errorf("amount %q is not an unsigned decimal integer", v)
+			return nil, fmt.Errorf("amount is not an unsigned decimal integer")
 		}
 	}
 	n, ok := new(big.Int).SetString(v, 10)
 	if !ok {
-		return nil, fmt.Errorf("amount %q is not an unsigned decimal integer", v)
+		return nil, fmt.Errorf("amount is not an unsigned decimal integer")
 	}
 	return n, nil
 }
@@ -676,6 +704,17 @@ func applyBurn(s *State, b TokenBurn) error {
 	return nil
 }
 
+// strictAmount validates a money-moving field of a LIVE record before any state
+// moves. Replay (live=false) skips it entirely, so a historic record replays
+// exactly as HEAD did, whatever its amount.
+func strictAmount(v string, live bool) error {
+	if !live {
+		return nil
+	}
+	_, err := parseAmount(v)
+	return err
+}
+
 // parseBalance reads a stored balance; an absent entry is zero.
 func parseBalance(v string) (*big.Int, error) {
 	if v == "" {
@@ -696,7 +735,7 @@ func subFromBalance(s *State, address, amount string) error {
 	}
 	next := subDecimal(current, amount)
 	if next[0] == '-' {
-		return fmt.Errorf("insufficient balance for %s: have %s, need %s", address, current, amount)
+		return fmt.Errorf("insufficient balance for %s: have %s", address, current)
 	}
 	s.Balances[address] = next
 	return nil
