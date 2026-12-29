@@ -2,6 +2,9 @@ package computeruse
 
 import (
 	"errors"
+	"fmt"
+	"log"
+	"sync"
 	"time"
 
 	"knirv-installer/internal/computeruse/hotkey"
@@ -20,9 +23,15 @@ type LocalConfig struct {
 	// RevokePath is the JSON file that keeps revoked pairings across restarts
 	// (T-1029). Empty keeps them in memory only.
 	RevokePath string
+	// SettingsPath is the computer-control settings file (T-1018). Empty means
+	// no file: the default Stop chord is used.
+	SettingsPath string
 	// Keys overrides the platform key source (tests). Nil uses the default.
-	Keys  hotkey.KeySource
-	Clock func() time.Time
+	Keys hotkey.KeySource
+	// KeyFor builds the key source for a chord. Nil uses the platform default
+	// (or Keys, when set). Tests use it to fake registration per chord.
+	KeyFor func(hotkey.Chord) hotkey.KeySource
+	Clock  func() time.Time
 }
 
 // LocalControl is the single on-computer control object. Tray, window and the
@@ -32,16 +41,41 @@ type LocalControl struct {
 	core    *Core
 	surface *Surface
 	bind    *hotkey.Binding
+	audit   AuditSink
+	keyFor  func(hotkey.Chord) hotkey.KeySource
+	clock   func() time.Time
+
+	settingsPath string
+
+	// mu guards chord and serialises SetStopChord.
+	mu    sync.Mutex
+	chord hotkey.Chord
 }
 
 // NewLocalControl builds the Core, the Surface and the Stop hotkey binding. The
-// Stop chord is fixed to hotkey.DefaultChord (rev2: no settings store exists).
-// It never fails the caller over the hotkey: a registration failure leaves the
-// hotkey inactive with a reason.
+// Stop chord is read from SettingsPath when set and valid, otherwise it is
+// hotkey.DefaultChord. A corrupt or invalid settings file is logged and the
+// default is used. It never fails the caller over the hotkey: a registration
+// failure leaves the hotkey inactive with a reason.
 func NewLocalControl(cfg LocalConfig) (*LocalControl, error) {
-	chord, err := hotkey.ParseChord(hotkey.DefaultChord)
+	defaultChord, err := hotkey.ParseChord(hotkey.DefaultChord)
 	if err != nil {
 		return nil, err // unreachable: the default is a constant
+	}
+	chord := defaultChord
+	if cfg.SettingsPath != "" {
+		s, serr := LoadSettings(cfg.SettingsPath)
+		if serr != nil {
+			log.Printf("computer control: %v", serr)
+		}
+		if s.StopChord != "" {
+			c, verr := hotkey.ValidateStopChord(s.StopChord)
+			if verr != nil {
+				log.Printf("computer control: stop chord in settings ignored: %v", verr)
+			} else {
+				chord = c
+			}
+		}
 	}
 
 	var audit AuditSink = NopAudit{}
@@ -67,14 +101,28 @@ func NewLocalControl(cfg LocalConfig) (*LocalControl, error) {
 	if err != nil {
 		return nil, err
 	}
-	keys := cfg.Keys
-	if keys == nil {
-		keys = hotkey.DefaultKeySource(chord)
+
+	keyFor := cfg.KeyFor
+	if keyFor == nil {
+		if cfg.Keys != nil {
+			keyFor = func(hotkey.Chord) hotkey.KeySource { return cfg.Keys }
+		} else {
+			keyFor = hotkey.DefaultKeySource
+		}
+	}
+	clock := cfg.Clock
+	if clock == nil {
+		clock = time.Now
 	}
 	return &LocalControl{
-		core:    core,
-		surface: surface,
-		bind:    hotkey.Bind(keys, surface),
+		core:         core,
+		surface:      surface,
+		bind:         hotkey.Bind(keyFor(chord), surface),
+		audit:        audit,
+		keyFor:       keyFor,
+		clock:        clock,
+		settingsPath: cfg.SettingsPath,
+		chord:        chord,
 	}, nil
 }
 
@@ -112,12 +160,59 @@ func (l *LocalControl) RevokePairing(pairingID string) error {
 // AuditPath is the real audit log path for the viewer, "" when unlogged.
 func (l *LocalControl) AuditPath() string { return l.surface.AuditPath() }
 
+// StopChord is the live global Stop chord in canonical form.
+func (l *LocalControl) StopChord() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.chord.String()
+}
+
+// SetStopChord changes the global Stop chord. It validates text, moves the
+// hotkey to the new chord, saves the settings file, and audits the change. Any
+// failure keeps the previous chord active (rollback) and is returned. Nothing
+// is written when the input is invalid or the new key cannot be registered.
+func (l *LocalControl) SetStopChord(text string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	old := l.chord
+	next, err := hotkey.ValidateStopChord(text)
+	if err != nil {
+		l.auditChord(fmt.Sprintf("%s -> %s: rejected: %v", old, text, err))
+		return err
+	}
+	if next == old {
+		return nil
+	}
+	if err := l.bind.Rebind(l.keyFor(next)); err != nil {
+		l.auditChord(fmt.Sprintf("%s -> %s: rejected: %v", old, next, err))
+		return err
+	}
+	if l.settingsPath != "" {
+		if err := SaveSettings(l.settingsPath, Settings{StopChord: next.String()}); err != nil {
+			if rerr := l.bind.Rebind(l.keyFor(old)); rerr != nil {
+				l.auditChord(fmt.Sprintf("%s -> %s: rollback failed: %v", old, next, rerr))
+				return fmt.Errorf("%w (previous chord also lost: %v)", err, rerr)
+			}
+			l.auditChord(fmt.Sprintf("%s -> %s: rollback: save failed: %v", old, next, err))
+			return err
+		}
+	}
+	l.chord = next
+	l.auditChord(fmt.Sprintf("%s -> %s: applied", old, next))
+	return nil
+}
+
+func (l *LocalControl) auditChord(reason string) {
+	l.audit.Record(Event{Time: l.clock(), Kind: EventHotkeyChange, Reason: reason})
+}
+
 // HotkeyStatus is the one-line hotkey state for the indicator. It starts with
 // "hotkey unavailable" when the key could not be registered.
 func (l *LocalControl) HotkeyStatus() string {
 	st := l.bind.Status()
 	if st.Active {
-		return "Stop hotkey: " + hotkey.DefaultChord
+		return "Stop hotkey: " + l.StopChord()
 	}
 	return st.Reason
 }

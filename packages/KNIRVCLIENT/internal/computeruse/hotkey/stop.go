@@ -8,6 +8,7 @@
 package hotkey
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 )
@@ -40,6 +41,9 @@ type Binding struct {
 	src  KeySource
 	stop Stopper
 
+	// op serialises Rebind and Close, so a chord change never races a close.
+	op sync.Mutex
+
 	mu     sync.Mutex
 	status Status
 	closed bool
@@ -54,7 +58,7 @@ func Bind(src KeySource, stop Stopper) *Binding {
 		b.status = Status{Reason: "hotkey unavailable: not configured"}
 		return b
 	}
-	if err := b.register(); err != nil {
+	if err := tryRegister(src, b.press); err != nil {
 		b.status = Status{Reason: "hotkey unavailable: " + err.Error()}
 		return b
 	}
@@ -62,13 +66,14 @@ func Bind(src KeySource, stop Stopper) *Binding {
 	return b
 }
 
-func (b *Binding) register() (err error) {
+// tryRegister registers src and turns a platform panic into an error.
+func tryRegister(src KeySource, onPress func()) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("platform panic: %v", r)
 		}
 	}()
-	return b.src.Register(b.press)
+	return src.Register(onPress)
 }
 
 // press runs on the key source's goroutine. The closed flag is checked under
@@ -85,6 +90,55 @@ func (b *Binding) press() {
 	}
 }
 
+// Rebind moves the Stop key to next. The old key is released first. If next
+// cannot be registered, the old key is registered again (rollback) and the
+// returned error says why. The binding stays active on the old key after a
+// rollback. If the rollback also fails, the binding is inactive with a Reason.
+func (b *Binding) Rebind(next KeySource) error {
+	b.op.Lock()
+	defer b.op.Unlock()
+
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return errors.New("hotkey: binding closed")
+	}
+	if next == nil {
+		b.mu.Unlock()
+		return errors.New("hotkey: no key source for the new chord")
+	}
+	prev := b.src
+	wasActive := b.status.Active
+	b.mu.Unlock()
+
+	if wasActive {
+		// Fail closed: if the old chord cannot be released, keep the binding on it
+		// and do not register the new chord (T-1018 gap, t2j spike).
+		if uerr := prev.Unregister(); uerr != nil {
+			return fmt.Errorf("hotkey: cannot release previous chord: %v (previous chord kept)", uerr)
+		}
+	}
+	err := tryRegister(next, b.press)
+	if err == nil {
+		b.mu.Lock()
+		b.src = next
+		b.status = Status{Active: true}
+		b.mu.Unlock()
+		return nil
+	}
+	if !wasActive {
+		return err
+	}
+	if rerr := tryRegister(prev, b.press); rerr != nil {
+		b.mu.Lock()
+		b.src = prev
+		b.status = Status{Reason: "hotkey unavailable: " + rerr.Error()}
+		b.mu.Unlock()
+		return fmt.Errorf("hotkey: %v; previous chord also lost: %v", err, rerr)
+	}
+	return fmt.Errorf("hotkey: %v (previous chord kept)", err)
+}
+
 // Status reports whether the hotkey is live.
 func (b *Binding) Status() Status {
 	b.mu.Lock()
@@ -95,6 +149,9 @@ func (b *Binding) Status() Status {
 // Close unregisters the key. It is idempotent and safe on an inactive binding.
 // After Close, press never calls Stop again (except the documented race above).
 func (b *Binding) Close() error {
+	b.op.Lock()
+	defer b.op.Unlock()
+
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
@@ -106,6 +163,7 @@ func (b *Binding) Close() error {
 		return nil
 	}
 	b.status = Status{Reason: "hotkey closed"}
+	src := b.src
 	b.mu.Unlock()
-	return b.src.Unregister()
+	return src.Unregister()
 }

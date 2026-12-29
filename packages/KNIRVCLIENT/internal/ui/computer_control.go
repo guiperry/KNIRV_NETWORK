@@ -189,6 +189,17 @@ func computerControlAuditPath() string {
 	return filepath.Join(dir, "computer-control-audit.jsonl")
 }
 
+// computerControlSettingsPath is the per-user computer-control settings file
+// (T-1018). It returns "" when no config dir exists, which keeps the default
+// Stop chord. The file is created on the first chord change, not here.
+func computerControlSettingsPath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return computeruse.SettingsPathFor(dir)
+}
+
 // computerControlItem is the tray entry. Without a control object it is a
 // disabled line, so the menu shape never changes.
 func (gs *guiState) computerControlItem() *fyne.MenuItem {

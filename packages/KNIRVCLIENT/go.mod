@@ -8,6 +8,7 @@ require (
 	github.com/guiperry/knirv-sdk-go v0.2.5
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/zalando/go-keyring v0.2.9
+	golang.design/x/hotkey v0.6.6
 	go.uber.org/zap v1.27.0
 	golang.org/x/crypto v0.53.0
 	golang.org/x/term v0.44.0

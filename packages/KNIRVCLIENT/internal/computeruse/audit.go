@@ -1,6 +1,7 @@
 package computeruse
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"sync"
@@ -18,6 +19,10 @@ const (
 	EventLocalOff = "local_off"
 	EventLocalOn  = "local_on"
 )
+
+// EventHotkeyChange records a Stop chord change: applied, rejected, or rolled
+// back. Reason holds the old and new chord text only.
+const EventHotkeyChange = "hotkey_change"
 
 // Event is one audit record. It never holds payload bytes, only identifiers,
 // risk class and a short reason.
@@ -67,9 +72,12 @@ func (f *FileAudit) Record(e Event) {
 		return
 	}
 	defer fh.Close()
-	line, err := json.Marshal(e)
-	if err != nil {
+	// SetEscapeHTML(false): keep "->" literal in the audit reason, not "-\u003e".
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(e); err != nil {
 		return
 	}
-	_, _ = fh.Write(append(line, '\n'))
+	_, _ = fh.Write(buf.Bytes())
 }

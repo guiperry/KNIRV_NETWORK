@@ -141,15 +141,16 @@ func TestCloseIsIdempotent(t *testing.T) {
 
 func TestBindingHasNoGrantPath(t *testing.T) {
 	// The package API must not offer any way to grant, enable or revoke. Only
-	// Close and Status are exported on Binding; the only other capability is the
-	// Stopper given to Bind, whose single method is Stop.
+	// Close, Status and Rebind are exported on Binding. Rebind only swaps the
+	// stop chord (T-1018 settings); it grants nothing. The only other capability
+	// is the Stopper given to Bind, whose single method is Stop.
 	typ := reflect.TypeOf(&Binding{})
 	var got []string
 	for i := 0; i < typ.NumMethod(); i++ {
 		got = append(got, typ.Method(i).Name)
 	}
 	sort.Strings(got)
-	if want := []string{"Close", "Status"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"Close", "Rebind", "Status"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("exported Binding methods = %v, want %v", got, want)
 	}
 	stopType := reflect.TypeOf((*Stopper)(nil)).Elem()

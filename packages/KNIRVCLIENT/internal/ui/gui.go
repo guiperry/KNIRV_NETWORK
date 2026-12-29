@@ -323,7 +323,11 @@ func Launch(rt Runtime) {
 		rt:           rt,
 	}
 	gState = gs
-	if cc, err := computeruse.NewLocalControl(computeruse.LocalConfig{AuditPath: computerControlAuditPath(), RevokePath: computerControlRevokePath()}); err != nil {
+	if cc, err := computeruse.NewLocalControl(computeruse.LocalConfig{
+		AuditPath:    computerControlAuditPath(),
+		RevokePath:   computerControlRevokePath(),
+		SettingsPath: computerControlSettingsPath(),
+	}); err != nil {
 		log.Printf("computer control: %v", err)
 	} else {
 		gs.cc = cc
