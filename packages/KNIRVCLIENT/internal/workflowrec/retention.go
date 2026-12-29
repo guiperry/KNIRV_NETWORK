@@ -88,9 +88,10 @@ func (r *Recorder) expiredLocked(id string, cutoff time.Time) (bool, error) {
 }
 
 // DeleteAll removes every recording, cancels the active one, and runs the
-// adapter removers for each recording. It deletes the store key last, and only
-// when every recording was removed. If anything fails, the failed recordings
-// and the key are kept and the error is returned, so the delete can be retried.
+// adapter removers for each recording. It also removes any legacy key file left
+// in the recordings directory, and only when every recording was removed. The
+// provider key is per user and is kept. If anything fails, the failed
+// recordings are kept and the error is returned, so the delete can be retried.
 func (r *Recorder) DeleteAll() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -110,10 +111,8 @@ func (r *Recorder) DeleteAll() error {
 		errs = append(errs, err)
 	}
 	if len(errs) == 0 {
-		if err := os.Remove(filepath.Join(r.dir, storeKeyFileName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.Remove(filepath.Join(r.dir, legacyKeyFileName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
-		} else {
-			r.key = nil
 		}
 	}
 	return errors.Join(errs...)

@@ -6,8 +6,9 @@
 // Recordings are encrypted at rest, stay local, are pending review after Stop,
 // and can be exported only once approved.
 //
-// Part 1 stores the store key beside the recordings in the same directory. This
-// is NOT safe against a stolen folder. See T-1013 (OS keystore key).
+// The store key comes from a KeyProvider and is never written into the
+// recordings directory, so a copied folder alone cannot be decrypted (T-1013).
+// A recorder without a key refuses to write.
 package workflowrec
 
 import (
@@ -43,7 +44,6 @@ const (
 	defaultMaxEvents = 5000
 	defaultMaxBytes  = 1 << 20
 	defaultRetention = 30 * 24 * time.Hour
-	storeKeyFileName = ".key"
 	recordingFileExt = ".json"
 )
 
@@ -101,13 +101,30 @@ type Recorder struct {
 	maxBytes  int
 	retention time.Duration
 	removers  []func(id string) error
-	key       []byte
+	keys      KeyProvider
 }
 
-// NewRecorder creates a recorder that stores recordings under dir (mode 0700).
-// A nil redactor selects the default rules. Nothing is written until a
-// recording is saved, so a refused Start leaves the directory untouched.
+// NewRecorder creates a recorder that stores recordings under dir (mode 0700)
+// with the default per-user profile key. A nil redactor selects the default
+// rules. Nothing is written until a recording is saved, so a refused Start
+// leaves the directory untouched.
 func NewRecorder(dir string, redactor *Redactor) (*Recorder, error) {
+	p, err := DefaultProfileKeyPath()
+	if err != nil {
+		return nil, err
+	}
+	return NewRecorderWithKeys(dir, redactor, NewProfileKeyProvider(p))
+}
+
+// NewRecorderWithKeys is NewRecorder with an explicit key provider. A nil
+// provider fails closed. A profile key file inside dir is refused.
+func NewRecorderWithKeys(dir string, redactor *Redactor, keys KeyProvider) (*Recorder, error) {
+	if keys == nil {
+		return nil, ErrKeyUnavailable
+	}
+	if pk, ok := keys.(*ProfileKeyProvider); ok && insideDir(dir, pk.path) {
+		return nil, errors.New("workflowrec: profile key must live outside the recordings directory")
+	}
 	if redactor == nil {
 		redactor = NewRedactor()
 	}
@@ -122,6 +139,7 @@ func NewRecorder(dir string, redactor *Redactor) (*Recorder, error) {
 		maxBytes:  defaultMaxBytes,
 		retention: defaultRetention,
 		excluded:  map[string]bool{},
+		keys:      keys,
 	}, nil
 }
 

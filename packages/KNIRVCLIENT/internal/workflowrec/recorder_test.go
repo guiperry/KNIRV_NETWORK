@@ -15,12 +15,20 @@ func granted() Consent {
 
 func newTestRecorder(t *testing.T) (*Recorder, string) {
 	t.Helper()
-	dir := t.TempDir()
-	r, err := NewRecorder(dir, nil)
-	if err != nil {
-		t.Fatalf("NewRecorder: %v", err)
-	}
+	r, dir, _ := newTestRecorderKeys(t)
 	return r, dir
+}
+
+// newTestRecorderKeys uses an in-memory key provider, so no key touches disk.
+func newTestRecorderKeys(t *testing.T) (*Recorder, string, *fakeKeys) {
+	t.Helper()
+	dir := t.TempDir()
+	fk := &fakeKeys{}
+	r, err := NewRecorderWithKeys(dir, nil, fk)
+	if err != nil {
+		t.Fatalf("NewRecorderWithKeys: %v", err)
+	}
+	return r, dir, fk
 }
 
 func TestNoRecordingWithoutExplicitStart(t *testing.T) {

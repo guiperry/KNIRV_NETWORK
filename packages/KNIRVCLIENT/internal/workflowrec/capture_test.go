@@ -186,12 +186,8 @@ func TestRecordingsEncryptedAtRest(t *testing.T) {
 			t.Fatalf("stored file holds plaintext %q", p)
 		}
 	}
-	info, err := os.Stat(filepath.Join(dir, storeKeyFileName))
-	if err != nil {
-		t.Fatalf("store key missing: %v", err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("store key mode %o; want 0600", info.Mode().Perm())
+	if _, err := os.Stat(filepath.Join(dir, legacyKeyFileName)); !os.IsNotExist(err) {
+		t.Fatalf("key file written beside the recordings: %v", err)
 	}
 	if _, err := r.Load(id); err != nil {
 		t.Fatalf("Load: %v", err)
@@ -199,7 +195,7 @@ func TestRecordingsEncryptedAtRest(t *testing.T) {
 }
 
 func TestWrongKeyCannotRead(t *testing.T) {
-	r, dir := newTestRecorder(t)
+	r, _, fk := newTestRecorderKeys(t)
 	id, err := r.Start(granted(), "key")
 	if err != nil {
 		t.Fatal(err)
@@ -211,10 +207,7 @@ func TestWrongKeyCannotRead(t *testing.T) {
 	for i := range other {
 		other[i] = byte(i + 1)
 	}
-	if err := os.WriteFile(filepath.Join(dir, storeKeyFileName), other, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r.key = nil
+	fk.key = other
 	if _, err := r.Load(id); !errors.Is(err, ErrDecrypt) {
 		t.Fatalf("Load with wrong key: %v; want ErrDecrypt", err)
 	}
@@ -225,7 +218,7 @@ func TestLoadDoesNotCreateKey(t *testing.T) {
 	if _, err := r.Load(strings.Repeat("a", 32)); err == nil {
 		t.Fatal("Load of missing recording succeeded")
 	}
-	if _, err := os.Stat(filepath.Join(dir, storeKeyFileName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, legacyKeyFileName)); !os.IsNotExist(err) {
 		t.Fatalf("read path created a store key: %v", err)
 	}
 }
@@ -265,7 +258,7 @@ func TestDeleteAllRemovesRecordsAndAdapters(t *testing.T) {
 			t.Fatalf("recording %s still on disk: %v", id, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, storeKeyFileName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, legacyKeyFileName)); !os.IsNotExist(err) {
 		t.Fatalf("store key still on disk: %v", err)
 	}
 	pending, err := r.ListPending()
@@ -290,8 +283,8 @@ func TestDeleteKeepsRecordWhenAdapterRemovalFails(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, id+".json")); err != nil {
 		t.Fatalf("recording removed although its adapter was not: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, storeKeyFileName)); err != nil {
-		t.Fatalf("store key removed while a recording remains: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, id+".json")); err != nil {
+		t.Fatalf("recording vanished: %v", err)
 	}
 }
 
