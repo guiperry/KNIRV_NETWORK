@@ -15,6 +15,12 @@ import (
 // trayMenu builds the whole system-tray menu. Tray labels are fixed when set,
 // so the menu is rebuilt after every Services action to show new states.
 func (gs *guiState) trayMenu() *fyne.Menu {
+	consent := fyne.NewMenuItem("Supervisor capture consent", gs.openSupervisorConsent)
+	if _, err := supervisorConsentPath(); err != nil {
+		// No KNIRV_HOME or HOME: the entry explains instead of opening a screen
+		// that cannot save. Nil action makes it a disabled label.
+		consent = fyne.NewMenuItem("Supervisor capture consent (set HOME)", nil)
+	}
 	return fyne.NewMenu("KNIRV Client",
 		fyne.NewMenuItem("Open Client", func() {
 			gs.window.Show()
@@ -23,6 +29,7 @@ func (gs *guiState) trayMenu() *fyne.Menu {
 		fyne.NewMenuItem("Connect Controller by QR", gs.beginControllerLogin),
 		fyne.NewMenuItem("Pair Controller with Host", gs.pairControllerWithHost),
 		fyne.NewMenuItem("Pair Controller with CLI", gs.startCLISupervisorPairing),
+		consent,
 		fyne.NewMenuItem("Open CLI", gs.openCLI),
 		fyne.NewMenuItem("Open KNIRV Command Center", gs.openCommandCenter),
 		fyne.NewMenuItem("See Logs", func() { openExternalLogs(gs.rt.ContainerName()) }),

@@ -266,6 +266,9 @@ type guiState struct {
 	loginMu           sync.Mutex
 	loginActive       bool
 
+	// consentWin is the supervisor capture consent window (T-1039). Nil when closed.
+	consentWin fyne.Window
+
 	entitlementMode     *canvas.Text
 	entitlementFrontend *canvas.Text
 	entitlementAccess   *canvas.Text
@@ -336,6 +339,20 @@ func Launch(rt Runtime) {
 	gs.cleanOrphansAtStart()
 	// Every quit path ends in a.Quit(), so this one hook stops all children.
 	a.Lifecycle().SetOnStopped(gs.stopServicesOnExit)
+	// First run with no consent record: ask before anything else. Capture stays
+	// OFF until the operator grants it on that screen (T-1039).
+	a.Lifecycle().SetOnStarted(func() {
+		path, err := supervisorConsentPath()
+		if err != nil {
+			// No KNIRV_HOME or HOME: no consent record can be kept, so do not
+			// prompt. Capture stays OFF (T-1040 removed the /tmp fallback).
+			log.Printf("supervisor consent: %v", err)
+			return
+		}
+		if supervisorConsentPromptNeeded(path) {
+			gs.openSupervisorConsent()
+		}
+	})
 
 	// A SIGTERM/SIGINT (logout, systemd/launchd stop, Ctrl-C from a terminal)
 	// would otherwise kill this process without ever running the cleanup
