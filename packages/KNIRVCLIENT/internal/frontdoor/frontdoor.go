@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"knirv-installer/internal/arenahome"
+	"knirv-installer/pkg/lessons"
 )
 
 // ExchangePath is the path a launcher opens once, with ?token=<session token>,
@@ -229,6 +230,15 @@ func (fd *FrontDoor) MountLocal(prefix string, h http.Handler) error {
 func (fd *FrontDoor) MountArenaHome(b arenahome.Backend) error {
 	return fd.MountLocal(arenahome.Prefix+"/", arenahome.Handler(arenahome.Config{
 		Backend:      b,
+		SessionCheck: fd.sessionOK,
+	}))
+}
+
+// MountLessons mounts the lesson API (lessons.Prefix, PM3.3) on this front door, backed by s. The
+// lesson API's own session check is this front door's cookie check, so the cookie is required too.
+func (fd *FrontDoor) MountLessons(s *lessons.Store) error {
+	return fd.MountLocal(lessons.Prefix+"/", lessons.Handler(lessons.Config{
+		Store:        s,
 		SessionCheck: fd.sessionOK,
 	}))
 }
