@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { useRef, useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useThemeStore } from "../../stores/useThemeStore";
-import { ErrorNode } from "./stores/useKnirvana";
+import { ErrorNode } from "./stores/useKnirvarena";
 import { sampleGridDip } from "./gridDepthField";
 
 interface Particle {

@@ -67,7 +67,7 @@ export default function BountyBoard() {
         poc_hash: await sha256(pocReference.trim()),
         report_hash: await sha256(reportReference.trim()),
         scope_hash: await sha256(selectedCodeError.id),
-        dve_id: 'knirvana-cde',
+        dve_id: 'knirvarena-cde',
         dve_session_id: crypto.randomUUID(),
       });
       setSubmissionState('done');

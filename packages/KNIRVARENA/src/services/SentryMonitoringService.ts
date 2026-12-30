@@ -128,7 +128,7 @@ export class SentryMonitoringService {
 
     Sentry.withScope((scope) => {
       scope.setTag('game_event', eventType);
-      scope.setTag('component', 'knirvana_bridge');
+      scope.setTag('component', 'knirvarena_bridge');
       scope.setContext('game_details', details);
       Sentry.captureMessage(`Game ${eventType}`, 'info');
     });

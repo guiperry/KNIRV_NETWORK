@@ -5,7 +5,7 @@ import { useFrame } from "@react-three/fiber";
 import { useGLTF, useAnimations } from "@react-three/drei";
 import * as THREE from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { Agent as AgentType, useKnirvana } from "./stores/useKnirvana";
+import { Agent as AgentType, useKnirvarena } from "./stores/useKnirvarena";
 
 interface AIAgentProps {
   agent: AgentType;
@@ -26,7 +26,7 @@ export default function AIAgent({ agent, isSelected, onSelect, onStage, isStaged
   const clonedScene = React.useMemo(() => clone(scene), [scene]);
   const { actions } = useAnimations(animations, groupRef);
   const activeAction = useRef<THREE.AnimationAction | null>(null);
-  const targetNode = useKnirvana(s => s.errorNodes.find(n => n.id === agent.target));
+  const targetNode = useKnirvarena(s => s.errorNodes.find(n => n.id === agent.target));
   const destination = useRef(new THREE.Vector3());
   const heading = useRef(new THREE.Quaternion());
   const up = React.useMemo(() => new THREE.Vector3(0, 1, 0), []);
@@ -63,7 +63,7 @@ export default function AIAgent({ agent, isSelected, onSelect, onStage, isStaged
     }
     if (distance - step <= stopDistance + 0.01) {
       const position = { x: group.position.x, y: agent.position.y, z: group.position.z };
-      useKnirvana.setState(s => ({ agents: s.agents.map(a =>
+      useKnirvarena.setState(s => ({ agents: s.agents.map(a =>
         a.id === agent.id && a.target === targetNode.id && a.status === 'moving'
           ? { ...a, position, status: 'working' as const } : a
       ) }));

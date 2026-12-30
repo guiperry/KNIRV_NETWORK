@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { useState, useEffect } from 'react';
-import { useKnirvana } from '../components/game/stores/useKnirvana';
+import { useKnirvarena } from '../components/game/stores/useKnirvarena';
 import { useNavigate } from 'react-router-dom';
 import { Search, Bot, Upload, Coins } from 'lucide-react';
 import { agentManagementService, AgentUploadRequest } from '../services/AgentManagementService';
@@ -37,7 +37,7 @@ export default function ArenaModels() {
   const [isLoading, setIsLoading] = useState(true);
   const [uploadingModel, setUploadingModel] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const nrnBalance = useKnirvana(s => s.nrnBalance);
+  const nrnBalance = useKnirvarena(s => s.nrnBalance);
   const [, setSelectedFile] = useState<File | null>(null);
 
   // Load cortex models
@@ -52,7 +52,7 @@ export default function ArenaModels() {
         // Get wallet balance
         const currentAccount = walletIntegrationService.getCurrentAccount();
         if (currentAccount) {
-          // Balance is now managed centrally in useKnirvana store
+          // Balance is now managed centrally in useKnirvarena store
         }
 
         console.log('Cortex models loaded:', cortexModelsOnly.length);

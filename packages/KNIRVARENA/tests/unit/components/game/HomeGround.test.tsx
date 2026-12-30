@@ -6,7 +6,7 @@
  */
 import React from 'react';
 import { render, screen } from '@testing-library/react';
-import { useKnirvana } from '../../../../src/components/game/stores/useKnirvana';
+import { useKnirvarena } from '../../../../src/components/game/stores/useKnirvarena';
 import { SabotageEngine, SabotageType } from '../../../../src/engine/Sabotage';
 import { TrainingManager } from '../../../../src/engine/TrainingManager';
 import GameUI from '../../../../src/components/game/GameUI';
@@ -21,10 +21,10 @@ jest.mock('../../../../src/engine/TournamentControllerIntegration', () => ({
 const SIMULATED_LABELS = ['Tournament', 'Run Epoch', 'Results', 'Sabotage', 'Apply'];
 
 describe('T1/T2: GameUI on each ground', () => {
-  afterEach(() => useKnirvana.setState({ ground: 'public' }));
+  afterEach(() => useKnirvarena.setState({ ground: 'public' }));
 
   it('T1: Home ground renders no simulated controls', () => {
-    useKnirvana.setState({ ground: 'home', gamePhase: 'playing' });
+    useKnirvarena.setState({ ground: 'home', gamePhase: 'playing' });
     render(<GameUI />);
     for (const label of SIMULATED_LABELS) {
       expect(screen.queryByText(label, { exact: false })).toBeNull();
@@ -32,7 +32,7 @@ describe('T1/T2: GameUI on each ground', () => {
   });
 
   it('T2: Public ground still renders Run Epoch', () => {
-    useKnirvana.setState({ ground: 'public', gamePhase: 'playing' });
+    useKnirvarena.setState({ ground: 'public', gamePhase: 'playing' });
     render(<GameUI />);
     expect(screen.getByText('Run Epoch')).toBeTruthy();
   });
@@ -40,22 +40,22 @@ describe('T1/T2: GameUI on each ground', () => {
 
 describe('T3: store guards on Home ground', () => {
   afterEach(() => {
-    useKnirvana.setState({ ground: 'public' });
+    useKnirvarena.setState({ ground: 'public' });
     jest.restoreAllMocks();
   });
 
   it('runEpoch, applySabotage, startTraining, hardenAgent do nothing and call no engine', async () => {
     const applySpy = jest.spyOn(SabotageEngine, 'applyEffect');
     const hardenSpy = jest.spyOn(TrainingManager.prototype, 'harden');
-    useKnirvana.setState({ ground: 'home', gamePhase: 'playing', epochNumber: 3, nrnBalance: 100 });
-    const before = useKnirvana.getState();
+    useKnirvarena.setState({ ground: 'home', gamePhase: 'playing', epochNumber: 3, nrnBalance: 100 });
+    const before = useKnirvarena.getState();
 
     await before.runEpoch();
-    useKnirvana.getState().applySabotage('agent-1', SabotageType.NOISE_INJECTION, 2);
-    useKnirvana.getState().startTraining('agent-1');
-    useKnirvana.getState().hardenAgent('agent-1');
+    useKnirvarena.getState().applySabotage('agent-1', SabotageType.NOISE_INJECTION, 2);
+    useKnirvarena.getState().startTraining('agent-1');
+    useKnirvarena.getState().hardenAgent('agent-1');
 
-    const after = useKnirvana.getState();
+    const after = useKnirvarena.getState();
     expect(after.epochNumber).toBe(3);
     expect(after.nrnBalance).toBe(100);
     expect(after.gamePhase).toBe('playing');
@@ -64,9 +64,9 @@ describe('T3: store guards on Home ground', () => {
   });
 
   it('setGround switches the guard back on', () => {
-    useKnirvana.getState().setGround('home');
-    expect(useKnirvana.getState().ground).toBe('home');
-    useKnirvana.getState().setGround('public');
-    expect(useKnirvana.getState().ground).toBe('public');
+    useKnirvarena.getState().setGround('home');
+    expect(useKnirvarena.getState().ground).toBe('home');
+    useKnirvarena.getState().setGround('public');
+    expect(useKnirvarena.getState().ground).toBe('public');
   });
 });

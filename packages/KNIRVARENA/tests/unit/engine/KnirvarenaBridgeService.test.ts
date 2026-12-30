@@ -1,12 +1,12 @@
 /**
- * Comprehensive tests for KNIRVANA Bridge Service
+ * Comprehensive tests for KNIRVARENA Bridge Service
  * Tests game mechanics integration with personal graph and collective network features
  */
 
-import { knirvanaBridgeService } from '../../../src/services/KnirvanaBridgeService';
+import { knirvarenaBridgeService } from '../../../src/services/KnirvarenaBridgeService';
 import { personalKNIRVGRAPHService } from '../../../src/services/PersonalKNIRVGRAPHService';
-import { KnirvanaAgent } from '../../../src/services/KnirvanaBridgeService';
-import { ErrorNode } from '../../../src/components/game/stores/useKnirvana';
+import { KnirvarenaAgent } from '../../../src/services/KnirvarenaBridgeService';
+import { ErrorNode } from '../../../src/components/game/stores/useKnirvarena';
 
 // Mock the browser store (replaced KNIRVBASE — §3.3)
 jest.mock('../../../src/storage/arenaStore', () => ({
@@ -35,12 +35,12 @@ jest.mock('../../../src/services/PersonalKNIRVGRAPHService', () => ({
   }
 }));
 
-describe('KnirvanaBridgeService', () => {
+describe('KnirvarenaBridgeService', () => {
   // The service returns game state as a copy, so tests that need a
   // deterministic NRN balance reset the live state directly — the
   // same pattern this file already uses for awardNRN/spendNRN.
   const setNRNBalance = (balance: number): void => {
-    (knirvanaBridgeService as unknown as { gameState: { nrnBalance: number } }).gameState.nrnBalance = balance;
+    (knirvarenaBridgeService as unknown as { gameState: { nrnBalance: number } }).gameState.nrnBalance = balance;
   };
 
   let mockPersonalGraph: {
@@ -91,92 +91,92 @@ describe('KnirvanaBridgeService', () => {
     // The service is a singleton and initialize() early-returns once
     // initialized, so reset its internal state to ensure each test
     // re-initializes against the freshly created mockPersonalGraph.
-    (knirvanaBridgeService as unknown as {
+    (knirvarenaBridgeService as unknown as {
       isInitialized: boolean;
       personalGraph: unknown;
     }).isInitialized = false;
-    (knirvanaBridgeService as unknown as { personalGraph: unknown }).personalGraph = null;
+    (knirvarenaBridgeService as unknown as { personalGraph: unknown }).personalGraph = null;
   });
 
   describe('Initialization', () => {
     test('should initialize with personal graph', async () => {
-      await knirvanaBridgeService.initialize();
+      await knirvarenaBridgeService.initialize();
 
       expect(personalKNIRVGRAPHService.loadPersonalGraph).toHaveBeenCalledWith('current_user');
     });
 
     test('should sync personal graph to game state', async () => {
-      await knirvanaBridgeService.initialize();
+      await knirvarenaBridgeService.initialize();
 
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       expect(gameState.errorNodes).toHaveLength(1);
       expect(gameState.errorNodes[0].type).toBe('TypeScript Error');
     });
 
     test('should initialize with default NRN balance', async () => {
-      await knirvanaBridgeService.initialize();
+      await knirvarenaBridgeService.initialize();
 
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       expect(gameState.nrnBalance).toBe(500);
     });
   });
 
   describe('Game Mechanics', () => {
     beforeEach(async () => {
-      await knirvanaBridgeService.initialize();
+      await knirvarenaBridgeService.initialize();
     });
 
     test('should start game session', () => {
-      knirvanaBridgeService.startGame();
+      knirvarenaBridgeService.startGame();
 
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       expect(gameState.gamePhase).toBe('playing');
     });
 
     test('should pause game session', () => {
-      knirvanaBridgeService.startGame();
-      knirvanaBridgeService.pauseGame();
+      knirvarenaBridgeService.startGame();
+      knirvarenaBridgeService.pauseGame();
 
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       expect(gameState.gamePhase).toBe('paused');
     });
 
     test('should select error node', () => {
-      knirvanaBridgeService.selectErrorNode('error_test_1');
+      knirvarenaBridgeService.selectErrorNode('error_test_1');
 
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       expect(gameState.selectedErrorNode).toBe('error_test_1');
     });
 
     test('should select agent', () => {
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       const agentId = gameState.agents[0].id;
 
-      knirvanaBridgeService.selectAgent(agentId);
+      knirvarenaBridgeService.selectAgent(agentId);
 
-      const updatedGameState = knirvanaBridgeService.getGameState();
+      const updatedGameState = knirvarenaBridgeService.getGameState();
       expect(updatedGameState.selectedAgent).toBe(agentId);
     });
   });
 
   describe('Agent Management', () => {
     beforeEach(async () => {
-      await knirvanaBridgeService.initialize();
+      await knirvarenaBridgeService.initialize();
     });
 
     test('should have initial agents after initialization', async () => {
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       expect(gameState.agents).toHaveLength(2);
       expect(gameState.agents[0].type).toBe('Analyzer');
       expect(gameState.agents[1].type).toBe('Optimizer');
     });
 
     test('should create new agent with sufficient NRN', async () => {
-      const success = await knirvanaBridgeService.createAgent('Debugger');
+      const success = await knirvarenaBridgeService.createAgent('Debugger');
 
       expect(success).toBe(true);
 
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       expect(gameState.agents).toHaveLength(3);
       expect(gameState.agents[2].type).toBe('Debugger');
       expect(gameState.nrnBalance).toBe(450); // 500 - 50
@@ -186,11 +186,11 @@ describe('KnirvanaBridgeService', () => {
       // Simulate low balance
       setNRNBalance(10);
 
-      const success = await knirvanaBridgeService.createAgent('Debugger');
+      const success = await knirvarenaBridgeService.createAgent('Debugger');
 
       expect(success).toBe(false);
 
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       expect(gameState.agents).toHaveLength(2); // No new agent added
     });
   });
@@ -200,22 +200,22 @@ describe('KnirvanaBridgeService', () => {
     let errorNodeId: string;
 
     beforeEach(async () => {
-      await knirvanaBridgeService.initialize();
+      await knirvarenaBridgeService.initialize();
 
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       agentId = gameState.agents[0].id;
       errorNodeId = gameState.errorNodes[0].id;
     });
 
     test('should deploy agent to solve error with sufficient NRN', async () => {
-      const success = await knirvanaBridgeService.deployAgent(agentId, errorNodeId);
+      const success = await knirvarenaBridgeService.deployAgent(agentId, errorNodeId);
 
       expect(success).toBe(true);
 
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       expect(gameState.nrnBalance).toBe(490); // 500 - 10
 
-      const deployedAgent = gameState.agents.find((a: KnirvanaAgent) => a.id === agentId);
+      const deployedAgent = gameState.agents.find((a: KnirvarenaAgent) => a.id === agentId);
       expect(deployedAgent?.status).toBe('working');
       expect(deployedAgent?.target).toBe(errorNodeId);
 
@@ -228,16 +228,16 @@ describe('KnirvanaBridgeService', () => {
       // Simulate low balance
       setNRNBalance(5);
 
-      const success = await knirvanaBridgeService.deployAgent(agentId, errorNodeId);
+      const success = await knirvarenaBridgeService.deployAgent(agentId, errorNodeId);
 
       expect(success).toBe(false);
 
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       expect(gameState.nrnBalance).toBe(5); // Unchanged
     });
 
     test('should not deploy invalid agent', async () => {
-      const success = await knirvanaBridgeService.deployAgent('invalid_agent', errorNodeId);
+      const success = await knirvarenaBridgeService.deployAgent('invalid_agent', errorNodeId);
 
       expect(success).toBe(false);
     });
@@ -248,25 +248,25 @@ describe('KnirvanaBridgeService', () => {
     let errorNodeId: string;
 
     beforeEach(async () => {
-      await knirvanaBridgeService.initialize();
+      await knirvarenaBridgeService.initialize();
 
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       agentId = gameState.agents[0].id;
       errorNodeId = gameState.errorNodes[0].id;
 
       // Deploy agent
-      await knirvanaBridgeService.deployAgent(agentId, errorNodeId);
+      await knirvarenaBridgeService.deployAgent(agentId, errorNodeId);
     });
 
     test('should update error progress during game loop', () => {
-      knirvanaBridgeService.startGame();
+      knirvarenaBridgeService.startGame();
 
       // Simulate some game time
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       const initialProgress = gameState.errorNodes[0].progress;
 
       // Trigger update
-      knirvanaBridgeService.getGameState(); // This would normally trigger updates
+      knirvarenaBridgeService.getGameState(); // This would normally trigger updates
 
       // Note: In a real scenario, we'd need to mock the game loop timing
       // For now, we verify the deployment worked correctly
@@ -277,7 +277,7 @@ describe('KnirvanaBridgeService', () => {
 
   describe('Collective Network Integration', () => {
     beforeEach(async () => {
-      await knirvanaBridgeService.initialize();
+      await knirvarenaBridgeService.initialize();
     });
 
     test('should merge personal graph with collective network', async () => {
@@ -287,7 +287,7 @@ describe('KnirvanaBridgeService', () => {
         insights: ['advanced_patterns', 'predictive_debugging']
       };
 
-      await knirvanaBridgeService.mergeToCollectiveNetwork(mockCollectiveGraph);
+      await knirvarenaBridgeService.mergeToCollectiveNetwork(mockCollectiveGraph);
 
       // Verify that collective insights were added to personal graph
       expect(personalKNIRVGRAPHService.addSkillNode).toHaveBeenCalledTimes(2);
@@ -307,58 +307,58 @@ describe('KnirvanaBridgeService', () => {
       // Mock empty personal graph
       (personalKNIRVGRAPHService.getCurrentGraph as jest.Mock).mockReturnValue(null);
 
-      await expect(knirvanaBridgeService.mergeToCollectiveNetwork({})).resolves.not.toThrow();
+      await expect(knirvarenaBridgeService.mergeToCollectiveNetwork({})).resolves.not.toThrow();
     });
   });
 
   describe('NRN Management', () => {
     beforeEach(async () => {
-      await knirvanaBridgeService.initialize();
+      await knirvarenaBridgeService.initialize();
     });
 
     test('should award NRN correctly', () => {
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       const initialBalance = gameState.nrnBalance;
 
       // Directly access private method for testing (would be better with a public method)
-      const bridgeInstance = knirvanaBridgeService as unknown as { awardNRN: (amount: number) => void };
+      const bridgeInstance = knirvarenaBridgeService as unknown as { awardNRN: (amount: number) => void };
       bridgeInstance.awardNRN(100);
 
-      const updatedGameState = knirvanaBridgeService.getGameState();
+      const updatedGameState = knirvarenaBridgeService.getGameState();
       expect(updatedGameState.nrnBalance).toBe(initialBalance + 100);
     });
 
     test('should spend NRN correctly when sufficient balance', () => {
-      const bridgeInstance = knirvanaBridgeService as unknown as { spendNRN: (amount: number) => boolean };
+      const bridgeInstance = knirvarenaBridgeService as unknown as { spendNRN: (amount: number) => boolean };
       const spendResult = bridgeInstance.spendNRN(50);
 
       expect(spendResult).toBe(true);
 
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       expect(gameState.nrnBalance).toBe(450); // 500 - 50
     });
 
     test('should not spend NRN when insufficient balance', () => {
-      const bridgeInstance = knirvanaBridgeService as unknown as { spendNRN: (amount: number) => boolean };
+      const bridgeInstance = knirvarenaBridgeService as unknown as { spendNRN: (amount: number) => boolean };
       const spendResult = bridgeInstance.spendNRN(600); // More than 500
 
       expect(spendResult).toBe(false);
 
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       expect(gameState.nrnBalance).toBe(500); // Unchanged
     });
   });
 
   describe('Agent Capabilities', () => {
     beforeEach(async () => {
-      await knirvanaBridgeService.initialize();
+      await knirvarenaBridgeService.initialize();
     });
 
     test('should assign correct capabilities for Analyzer agent', async () => {
-      await knirvanaBridgeService.createAgent('Analyzer');
+      await knirvarenaBridgeService.createAgent('Analyzer');
 
-      const gameState = knirvanaBridgeService.getGameState();
-      const analyzerAgents = gameState.agents.filter((a: KnirvanaAgent) => a.type === 'Analyzer');
+      const gameState = knirvarenaBridgeService.getGameState();
+      const analyzerAgents = gameState.agents.filter((a: KnirvarenaAgent) => a.type === 'Analyzer');
       const analyzerAgent = analyzerAgents[analyzerAgents.length - 1];
 
       expect(analyzerAgent?.capabilities).toEqual([
@@ -369,10 +369,10 @@ describe('KnirvanaBridgeService', () => {
     });
 
     test('should assign correct capabilities for Optimizer agent', async () => {
-      await knirvanaBridgeService.createAgent('Optimizer');
+      await knirvarenaBridgeService.createAgent('Optimizer');
 
-      const gameState = knirvanaBridgeService.getGameState();
-      const optimizerAgents = gameState.agents.filter((a: KnirvanaAgent) => a.type === 'Optimizer');
+      const gameState = knirvarenaBridgeService.getGameState();
+      const optimizerAgents = gameState.agents.filter((a: KnirvarenaAgent) => a.type === 'Optimizer');
       const optimizerAgent = optimizerAgents[optimizerAgents.length - 1];
 
       expect(optimizerAgent?.capabilities).toEqual([
@@ -383,10 +383,10 @@ describe('KnirvanaBridgeService', () => {
     });
 
     test('should assign default capabilities for unknown agent type', async () => {
-      await knirvanaBridgeService.createAgent('UnknownType');
+      await knirvarenaBridgeService.createAgent('UnknownType');
 
-      const gameState = knirvanaBridgeService.getGameState();
-      const unknownAgent = gameState.agents.find((a: KnirvanaAgent) => a.type === 'UnknownType');
+      const gameState = knirvarenaBridgeService.getGameState();
+      const unknownAgent = gameState.agents.find((a: KnirvarenaAgent) => a.type === 'UnknownType');
 
       expect(unknownAgent?.capabilities).toEqual(['general_problem_solving']);
     });
@@ -394,11 +394,11 @@ describe('KnirvanaBridgeService', () => {
 
   describe('Graph Synchronization', () => {
     beforeEach(async () => {
-      await knirvanaBridgeService.initialize();
+      await knirvarenaBridgeService.initialize();
     });
 
     test('should sync error node updates back to personal graph', async () => {
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       const errorNode = gameState.errorNodes[0];
 
       // Modify error node in game state
@@ -407,7 +407,7 @@ describe('KnirvanaBridgeService', () => {
       errorNode.solverAgent = 'test_agent';
 
       // Sync back (would normally be called internally)
-      const bridgeInstance = knirvanaBridgeService as unknown as { syncErrorNodeToPersonalGraph: (node: unknown) => Promise<void> };
+      const bridgeInstance = knirvarenaBridgeService as unknown as { syncErrorNodeToPersonalGraph: (node: unknown) => Promise<void> };
       await bridgeInstance.syncErrorNodeToPersonalGraph(errorNode);
 
       // Verify the personal graph node was updated in place
@@ -429,7 +429,7 @@ describe('KnirvanaBridgeService', () => {
         capabilities: ['testing']
       };
 
-      const bridgeInstance = knirvanaBridgeService as unknown as { syncAgentToPersonalGraph: (agent: unknown) => Promise<void> };
+      const bridgeInstance = knirvarenaBridgeService as unknown as { syncAgentToPersonalGraph: (agent: unknown) => Promise<void> };
       await bridgeInstance.syncAgentToPersonalGraph(newAgent);
 
       expect(personalKNIRVGRAPHService.addSkillNode).toHaveBeenCalledWith({
@@ -446,13 +446,13 @@ describe('KnirvanaBridgeService', () => {
     test('should handle personal graph load failure', async () => {
       (personalKNIRVGRAPHService.loadPersonalGraph as jest.Mock).mockRejectedValue(new Error('Graph load failed'));
 
-      await expect(knirvanaBridgeService.initialize()).resolves.not.toThrow();
+      await expect(knirvarenaBridgeService.initialize()).resolves.not.toThrow();
     });
 
     test('should handle invalid agent deployment gracefully', async () => {
-      await knirvanaBridgeService.initialize();
+      await knirvarenaBridgeService.initialize();
 
-      const success = await knirvanaBridgeService.deployAgent('nonexistent', 'nonexistent');
+      const success = await knirvarenaBridgeService.deployAgent('nonexistent', 'nonexistent');
 
       expect(success).toBe(false);
     });
@@ -460,19 +460,19 @@ describe('KnirvanaBridgeService', () => {
 
   describe('Cleanup', () => {
     test('should cleanup properly', async () => {
-      await knirvanaBridgeService.initialize();
-      knirvanaBridgeService.startGame();
+      await knirvarenaBridgeService.initialize();
+      knirvarenaBridgeService.startGame();
 
-      knirvanaBridgeService.cleanup();
+      knirvarenaBridgeService.cleanup();
 
-      const gameState = knirvanaBridgeService.getGameState();
+      const gameState = knirvarenaBridgeService.getGameState();
       expect(gameState.gamePhase).toBe('menu');
       expect(gameState.gameTime).toBe(0);
       expect(gameState.nrnBalance).toBe(500);
     });
 
     test('should handle cleanup when not initialized', () => {
-      expect(() => knirvanaBridgeService.cleanup()).not.toThrow();
+      expect(() => knirvarenaBridgeService.cleanup()).not.toThrow();
     });
   });
 });

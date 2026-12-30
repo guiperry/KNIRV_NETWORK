@@ -1,8 +1,8 @@
 import React, { useEffect } from 'react';
 import { KeyboardControls } from '@react-three/drei';
-import { useKnirvana } from './game/stores/useKnirvana';
+import { useKnirvarena } from './game/stores/useKnirvarena';
 import { useAudio } from './game/stores/useAudio';
-import KnirvanaGame from './game/KnirvanaGame';
+import KnirvarenaGame from './game/KnirvarenaGame';
 
 // Define control keys for the RTS game
 const controls = [
@@ -21,7 +21,7 @@ const controls = [
 ];
 
 export default function GameArena() {
-  const { gamePhase, startGame } = useKnirvana();
+  const { gamePhase, startGame } = useKnirvarena();
   const { setBackgroundMusic, setHitSound, setSuccessSound } = useAudio();
 
   useEffect(() => {
@@ -41,7 +41,7 @@ export default function GameArena() {
   return (
     <div className="w-full h-full rounded-2xl overflow-hidden relative">
       <KeyboardControls map={controls}>
-        <KnirvanaGame />
+        <KnirvarenaGame />
       </KeyboardControls>
     </div>
   );

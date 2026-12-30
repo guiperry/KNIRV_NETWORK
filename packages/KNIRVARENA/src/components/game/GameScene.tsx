@@ -6,7 +6,7 @@ import GameLights from "./GameLights";
 import KnirvGraph from "./KnirvGraph";
 import CameraController from "./CameraController";
 import RewardAnchor3D from "./RewardAnchor3D";
-import { useKnirvana } from "./stores/useKnirvana";
+import { useKnirvarena } from "./stores/useKnirvarena";
 import { useThemeStore } from "../../stores/useThemeStore";
 import DeployAnimation from "./DeployAnimation";
 import GridParticleSystem from "./GridParticleSystem";
@@ -16,7 +16,7 @@ import ArenaGrid from "./ArenaGrid";
 export default function GameScene() {
   const sceneRef = useRef<THREE.Group>(null);
 
-  const { selectedAgent, rewardAnchors, isSculpting, errorNodes } = useKnirvana();
+  const { selectedAgent, rewardAnchors, isSculpting, errorNodes } = useKnirvarena();
   const { themeMode } = useThemeStore();
 
   // Floor clicks do nothing — anchors are placed only via spike clicks on ErrorNode
@@ -57,7 +57,7 @@ export default function GameScene() {
 
   useFrame((state, delta) => {
     // Update game time
-    useKnirvana.getState().updateGameTime(delta);
+    useKnirvarena.getState().updateGameTime(delta);
 
     // Pause rotation while placing anchors so the spike positions stay stable
     if (sceneRef.current && !isSculpting) {

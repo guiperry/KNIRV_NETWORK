@@ -5,7 +5,7 @@ import { useFrame } from "@react-three/fiber";
 import { useGLTF, useAnimations } from "@react-three/drei";
 import * as THREE from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { useKnirvana, getStagingPosition } from "./stores/useKnirvana";
+import { useKnirvarena, getStagingPosition } from "./stores/useKnirvarena";
 
 // ── Proxy agent ───────────────────────────────────────────────────────────
 
@@ -116,10 +116,10 @@ function ProxyAgent({ startPos, targetPos, index, timeRef }: ProxyAgentProps) {
 // ── Sequence controller ───────────────────────────────────────────────────
 
 export default function AnchorStraighteningSequence() {
-  const isStraighteningAnchors = useKnirvana(s => s.isStraighteningAnchors);
-  const rewardAnchors           = useKnirvana(s => s.rewardAnchors);
-  const agents                  = useKnirvana(s => s.agents);
-  const completeStraightening   = useKnirvana(s => s.completeStraightening);
+  const isStraighteningAnchors = useKnirvarena(s => s.isStraighteningAnchors);
+  const rewardAnchors           = useKnirvarena(s => s.rewardAnchors);
+  const agents                  = useKnirvarena(s => s.agents);
+  const completeStraightening   = useKnirvarena(s => s.completeStraightening);
 
   const timeRef     = useRef(0);
   const doneRef     = useRef(false);

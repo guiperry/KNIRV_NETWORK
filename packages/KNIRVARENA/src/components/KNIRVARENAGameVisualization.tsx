@@ -1,19 +1,19 @@
 /**
- * KNIRVANA Game Visualization Component
+ * KNIRVARENA Game Visualization Component
  * Enhanced 3D graph visualization with game mechanics and agent deployment
- * Bridges personal KNIRVGRAPH with KNIRVANA collective game mechanics
+ * Bridges personal KNIRVGRAPH with KNIRVARENA collective game mechanics
  */
 
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Text, Html } from '@react-three/drei';
 import * as THREE from 'three';
-import { knirvanaBridgeService, KnirvanaErrorNode, KnirvanaSkillNode, KnirvanaAgent } from '../services/KnirvanaBridgeService';
+import { knirvarenaBridgeService, KnirvarenaErrorNode, KnirvarenaSkillNode, KnirvarenaAgent } from '../services/KnirvarenaBridgeService';
 import GridParticleSystem from './game/GridParticleSystem';
 
 interface GameNodeProps {
-  node: KnirvanaErrorNode | KnirvanaSkillNode;
-  onClick?: (node: KnirvanaErrorNode | KnirvanaSkillNode) => void;
+  node: KnirvarenaErrorNode | KnirvarenaSkillNode;
+  onClick?: (node: KnirvarenaErrorNode | KnirvarenaSkillNode) => void;
   isSelected?: boolean;
   gameState?: string;
 }
@@ -24,8 +24,8 @@ function GameNode({ node, onClick, isSelected, gameState: _gameState }: GameNode
 
   // Determine if this is an error node or skill node
   const isErrorNode = 'bounty' in node;
-  const errorNode = node as KnirvanaErrorNode;
-  const skillNode = node as KnirvanaSkillNode;
+  const errorNode = node as KnirvarenaErrorNode;
+  const skillNode = node as KnirvarenaSkillNode;
 
   // Node colors based on type and state
   const getNodeColor = (): string => {
@@ -135,8 +135,8 @@ function GameNode({ node, onClick, isSelected, gameState: _gameState }: GameNode
 }
 
 interface AgentUnitProps {
-  agent: KnirvanaAgent;
-  onClick?: (agent: KnirvanaAgent) => void;
+  agent: KnirvarenaAgent;
+  onClick?: (agent: KnirvarenaAgent) => void;
   isSelected?: boolean;
 }
 
@@ -235,13 +235,13 @@ function GameScene({
   onAgentClick,
   gameState
 }: {
-  errorNodes: KnirvanaErrorNode[];
-  skillNodes: KnirvanaSkillNode[];
-  agents: KnirvanaAgent[];
+  errorNodes: KnirvarenaErrorNode[];
+  skillNodes: KnirvarenaSkillNode[];
+  agents: KnirvarenaAgent[];
   selectedNodeId: string | null;
   selectedAgentId: string | null;
-  onNodeClick?: (node: KnirvanaErrorNode | KnirvanaSkillNode) => void;
-  onAgentClick?: (agent: KnirvanaAgent) => void;
+  onNodeClick?: (node: KnirvarenaErrorNode | KnirvarenaSkillNode) => void;
+  onAgentClick?: (agent: KnirvarenaAgent) => void;
   gameState: string;
 }) {
   return (
@@ -331,16 +331,16 @@ function GameScene({
   );
 }
 
-export default function KNIRVANAGameVisualization() {
-  const [gameState, setGameState] = useState(knirvanaBridgeService.getGameState());
+export default function KNIRVARENAGameVisualization() {
+  const [gameState, setGameState] = useState(knirvarenaBridgeService.getGameState());
   const [isInitialized, setIsInitialized] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
 
   // Initialize bridge service
   const initializeGame = useCallback(async () => {
     if (!isInitialized) {
-      await knirvanaBridgeService.initialize();
-      setGameState(knirvanaBridgeService.getGameState());
+      await knirvarenaBridgeService.initialize();
+      setGameState(knirvarenaBridgeService.getGameState());
       setIsInitialized(true);
     }
   }, [isInitialized]);
@@ -351,50 +351,50 @@ export default function KNIRVANAGameVisualization() {
 
   // Handle game controls
   const handleStartGame = () => {
-    knirvanaBridgeService.startGame();
+    knirvarenaBridgeService.startGame();
     setIsPlaying(true);
-    setGameState(knirvanaBridgeService.getGameState());
+    setGameState(knirvarenaBridgeService.getGameState());
   };
 
   const handlePauseGame = () => {
-    knirvanaBridgeService.pauseGame();
+    knirvarenaBridgeService.pauseGame();
     setIsPlaying(false);
-    setGameState(knirvanaBridgeService.getGameState());
+    setGameState(knirvarenaBridgeService.getGameState());
   };
 
-  const handleNodeClick = (node: KnirvanaErrorNode | KnirvanaSkillNode) => {
+  const handleNodeClick = (node: KnirvarenaErrorNode | KnirvarenaSkillNode) => {
     if ('bounty' in node) {
       // Error node
-      knirvanaBridgeService.selectErrorNode(node.id);
+      knirvarenaBridgeService.selectErrorNode(node.id);
     } else {
       // Skill node - could implement skill learning here
       console.log('Skill node clicked:', node.name);
     }
-    setGameState(knirvanaBridgeService.getGameState());
+    setGameState(knirvarenaBridgeService.getGameState());
   };
 
-  const handleAgentClick = (agent: KnirvanaAgent) => {
-    knirvanaBridgeService.selectAgent(agent.id);
-    setGameState(knirvanaBridgeService.getGameState());
+  const handleAgentClick = (agent: KnirvarenaAgent) => {
+    knirvarenaBridgeService.selectAgent(agent.id);
+    setGameState(knirvarenaBridgeService.getGameState());
   };
 
   const handleDeployAgent = async (agentId: string, nodeId: string) => {
-    const success = await knirvanaBridgeService.deployAgent(agentId, nodeId);
+    const success = await knirvarenaBridgeService.deployAgent(agentId, nodeId);
     if (success) {
-      setGameState(knirvanaBridgeService.getGameState());
+      setGameState(knirvarenaBridgeService.getGameState());
     }
   };
 
   const handleCreateAgent = async (type: string) => {
-    const success = await knirvanaBridgeService.createAgent(type);
+    const success = await knirvarenaBridgeService.createAgent(type);
     if (success) {
-      setGameState(knirvanaBridgeService.getGameState());
+      setGameState(knirvarenaBridgeService.getGameState());
     }
   };
 
   const handleMergeToCollective = async () => {
-    await knirvanaBridgeService.mergeToCollectiveNetwork({});
-    setGameState(knirvanaBridgeService.getGameState());
+    await knirvarenaBridgeService.mergeToCollectiveNetwork({});
+    setGameState(knirvarenaBridgeService.getGameState());
   };
 
   // Auto-update game state
@@ -402,7 +402,7 @@ export default function KNIRVANAGameVisualization() {
     if (!isPlaying) return;
 
     const interval = setInterval(() => {
-      setGameState(knirvanaBridgeService.getGameState());
+      setGameState(knirvarenaBridgeService.getGameState());
     }, 100);
 
     return () => clearInterval(interval);
@@ -412,7 +412,7 @@ export default function KNIRVANAGameVisualization() {
     return (
       <div className="bg-gray-800/80 backdrop-blur-xl rounded-xl p-6 border border-gray-600/50">
         <div className="flex items-center justify-center h-64">
-          <div className="text-white">Initializing KNIRVANA Game Bridge...</div>
+          <div className="text-white">Initializing KNIRVARENA Game Bridge...</div>
         </div>
       </div>
     );
@@ -429,7 +429,7 @@ export default function KNIRVANAGameVisualization() {
             </svg>
           </div>
           <div>
-            <h3 className="text-lg font-semibold text-white">KNIRVANA Game Bridge</h3>
+            <h3 className="text-lg font-semibold text-white">KNIRVARENA Game Bridge</h3>
             <p className="text-sm text-gray-400">Personal graph meets collective game mechanics</p>
           </div>
         </div>

@@ -3,11 +3,11 @@ import { createRoot } from 'react-dom/client';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import AIAgent from '../../src/components/game/AIAgent';
-import { useKnirvana } from '../../src/components/game/stores/useKnirvana';
+import { useKnirvarena } from '../../src/components/game/stores/useKnirvarena';
 
-const original = useKnirvana.getState().agents[0];
+const original = useKnirvarena.getState().agents[0];
 function reset() {
-  useKnirvana.setState({
+  useKnirvarena.setState({
     nrnBalance: 100,
     agents: [{ ...original, id: 'preview-bot', staged: false, target: null,
       status: 'idle', position: { x: -4, y: 1, z: -3 } }],
@@ -16,11 +16,11 @@ function reset() {
   });
 }
 reset();
-Object.assign(window, { arenaPreviewStore: useKnirvana });
+Object.assign(window, { arenaPreviewStore: useKnirvarena });
 function Preview() {
-  const agent = useKnirvana(s => s.agents[0]);
+  const agent = useKnirvarena(s => s.agents[0]);
   return <><aside><h2>Game integration · {agent.status}</h2><button onClick={() => {
-    reset(); useKnirvana.getState().deployAgent('preview-bot', 'preview-error');
+    reset(); useKnirvarena.getState().deployAgent('preview-bot', 'preview-error');
   }}>Deploy to error node</button></aside><Canvas camera={{ position: [5, 5, 8], fov: 45 }}>
     <ambientLight intensity={2} /><directionalLight position={[3, 6, 5]} intensity={3} />
     <gridHelper args={[30, 30]} /><OrbitControls target={[-1, .6, -1]} />

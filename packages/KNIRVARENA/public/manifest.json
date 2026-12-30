@@ -96,10 +96,10 @@
   
   "shortcuts": [
     {
-      "name": "KNIRVANA Game",
+      "name": "KNIRVARENA Game",
       "short_name": "Game",
-      "description": "Launch KNIRVANA Graph Game",
-      "url": "/?action=knirvana-game",
+      "description": "Launch KNIRVARENA Graph Game",
+      "url": "/?action=knirvarena-game",
       "icons": [
         {
           "src": "/icons/game-shortcut.png",

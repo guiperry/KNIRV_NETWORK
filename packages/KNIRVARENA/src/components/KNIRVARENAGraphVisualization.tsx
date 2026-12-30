@@ -1,5 +1,5 @@
 /**
- * KNIRVANA Graph Visualization Component
+ * KNIRVARENA Graph Visualization Component
  * 3D graph visualization for personal KNIRVGRAPH with Three.js
  */
 
@@ -157,7 +157,7 @@ function GraphScene({ nodes, edges, onNodeClick }: GraphSceneProps) {
   );
 }
 
-export default function KNIRVANAGraphVisualization() {
+export default function KNIRVARENAGraphVisualization() {
   const [graphData, setGraphData] = useState<{ nodes: GraphNode[]; edges: GraphEdge[] } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
@@ -256,7 +256,7 @@ export default function KNIRVANAGraphVisualization() {
     return (
       <div className="bg-gray-800/80 backdrop-blur-xl rounded-xl p-6 border border-gray-600/50">
         <div className="flex items-center justify-center h-64">
-          <div className="text-white">Loading KNIRVANA Graph...</div>
+          <div className="text-white">Loading KNIRVARENA Graph...</div>
         </div>
       </div>
     );
@@ -272,7 +272,7 @@ export default function KNIRVANAGraphVisualization() {
             </svg>
           </div>
           <div>
-            <h3 className="text-lg font-semibold text-white">KNIRVANA Graph Visualization</h3>
+            <h3 className="text-lg font-semibold text-white">KNIRVARENA Graph Visualization</h3>
             <p className="text-sm text-gray-400">Personal knowledge graph with error mapping</p>
           </div>
         </div>

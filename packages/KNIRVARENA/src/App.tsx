@@ -56,7 +56,7 @@ const SyndicatePortfolio = lazy(() => import('./pages/SyndicatePortfolio'));
 
 // Types
 import { Agent } from './types/common';
-import { useKnirvana } from './components/game/stores/useKnirvana';
+import { useKnirvarena } from './components/game/stores/useKnirvarena';
 import { getKNIRVSERVERClient } from './services/KNIRVSERVERClient';
 
 // Window interface for global modal functions
@@ -219,7 +219,7 @@ const MenuItem: React.FC<MenuItemProps> = ({ onClick, children, icon, className 
   const ReceiverInterface = () => {
     const [searchParams] = useSearchParams();
     const pairingId = searchParams.get('pair') ?? '';
-    const gameStore = useKnirvana();
+    const gameStore = useKnirvarena();
     const nrnBalance = gameStore.nrnBalance;
     const gamePhase = gameStore.gamePhase;
     const [shellStatus, setShellStatus] = useState<'idle' | 'processing' | 'listening' | 'error'>(
@@ -244,7 +244,7 @@ const MenuItem: React.FC<MenuItemProps> = ({ onClick, children, icon, className 
       knirvChain: 'connected',
       knirvGraph: 'connected',
       knirvWallet: 'connected',
-      knirvana: 'connected',
+      knirvarena: 'connected',
       knirvServer: 'connected',
     });
 
@@ -1257,7 +1257,7 @@ const AgentProfile = () => {
       agentId === 'codet5-alpha'
         ? 'KNIRV-CORTEX'
         : agentId === 'seal-beta'
-          ? 'KNIRVANA'
+          ? 'KNIRVARENA'
           : agentId === 'lora-gamma'
             ? 'DVE'
             : 'Unknown',

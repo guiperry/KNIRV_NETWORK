@@ -1,12 +1,12 @@
 import React, { useRef, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { useKnirvana } from './stores/useKnirvana';
+import { useKnirvarena } from './stores/useKnirvarena';
 import * as THREE from 'three';
 import { useThemeStore } from '../../stores/useThemeStore';
 
 export default function DeployAnimation() {
   const meshRef = useRef<THREE.Mesh>(null);
-  const { deployAnimations } = useKnirvana();
+  const { deployAnimations } = useKnirvarena();
   const { themeMode } = useThemeStore();
 
   // Theme-aware colors

@@ -1,15 +1,15 @@
 import { useRef, useEffect } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { useKnirvana } from "./stores/useKnirvana";
+import { useKnirvarena } from "./stores/useKnirvarena";
 import ErrorNode from "./ErrorNode";
 import SkillNode from "./SkillNode";
 import AIAgent from "./AIAgent";
 
 export default function KnirvGraph() {
   const graphRef = useRef<THREE.Group>(null);
-  const { errorNodes, skillNodes, agents, selectedErrorNode, selectedAgent } = useKnirvana();
-  const isStraighteningAnchors = useKnirvana(s => s.isStraighteningAnchors);
+  const { errorNodes, skillNodes, agents, selectedErrorNode, selectedAgent } = useKnirvarena();
+  const isStraighteningAnchors = useKnirvarena(s => s.isStraighteningAnchors);
 
   const deployedAgents = agents.filter(agent => !agent.staged);
   const stagedAgents = agents.filter(agent => agent.staged);
@@ -22,7 +22,7 @@ export default function KnirvGraph() {
           key={node.id}
           node={node}
           isSelected={selectedErrorNode === node.id}
-          onSelect={() => useKnirvana.getState().selectErrorNode(node.id)}
+          onSelect={() => useKnirvarena.getState().selectErrorNode(node.id)}
         />
       ))}
       
@@ -40,7 +40,7 @@ export default function KnirvGraph() {
           key={agent.id}
           agent={agent}
           isSelected={selectedAgent === agent.id}
-          onSelect={() => useKnirvana.getState().selectAgent(agent.id)}
+          onSelect={() => useKnirvarena.getState().selectAgent(agent.id)}
           isStaged={true}
           stagingIndex={index}
         />
@@ -52,7 +52,7 @@ export default function KnirvGraph() {
           key={agent.id}
           agent={agent}
           isSelected={selectedAgent === agent.id}
-          onSelect={() => useKnirvana.getState().selectAgent(agent.id)}
+          onSelect={() => useKnirvarena.getState().selectAgent(agent.id)}
           onStage={() => console.log(`Staging agent ${agent.id}`)}
         />
       ))}

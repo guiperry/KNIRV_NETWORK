@@ -217,7 +217,7 @@ export interface EpochResult {
   timestamp: number;
 }
 
-export interface KnirvanaState {
+export interface KnirvarenaState {
   // Game state
   gamePhase: GamePhase;
   ground: GameGround;
@@ -358,7 +358,7 @@ export interface KnirvanaState {
 
 // ── Persistence helpers ───────────────────────────────────────────────────
 
-const STORAGE_KEY = 'knirvana_progress_v1';
+const STORAGE_KEY = 'knirvarena_progress_v1';
 
 interface PersistedState {
   nrnBalance: number;
@@ -375,7 +375,7 @@ function saveToStorage(state: Partial<PersistedState>) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch (e) {
-    console.warn('[Knirvana] Could not persist state:', e);
+    console.warn('[Knirvarena] Could not persist state:', e);
   }
 }
 
@@ -495,7 +495,7 @@ const initialPersonas: AgentPersona[] = persisted.personas?.length
 
 // ── Store ─────────────────────────────────────────────────────────────────
 
-export const useKnirvana = create<KnirvanaState>()(
+export const useKnirvarena = create<KnirvarenaState>()(
   subscribeWithSelector((set, get) => ({
     // Initial state
     gamePhase: "playing",

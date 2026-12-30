@@ -120,7 +120,7 @@ Scripts: `integration-tests/run-modp-tests.sh` · `scripts/run-full-demo.sh` · 
 
 Source is flat under `packages/KNIRVARENA/src/` — there is no `packages/KNIRVARENA/packages/ts_client_2/` layer.
 
-Key files: `src/components/KNIRVANAGameVisualization.tsx` · `src/components/game/GameScene.tsx` · `src/networking/ArenaClient.ts`
+Key files: `src/components/KNIRVARENAGameVisualization.tsx` · `src/components/game/GameScene.tsx` · `src/networking/ArenaClient.ts`
 
 `packages/KNIRVARENA/Makefile` and `packages/KNIRVARENA/scripts/run-all-tests.sh` do **not** exist; use `make build-knirvarena` / `make test-knirvarena` from the repo root instead.
 

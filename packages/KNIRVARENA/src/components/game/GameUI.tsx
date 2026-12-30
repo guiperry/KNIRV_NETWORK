@@ -1,5 +1,5 @@
 import React, { useState, useEffect, lazy, Suspense } from 'react';
-import { useKnirvana, isSimulatedAllowed, isRingSet, isRingCommitted, ringCount, RING_SIZE } from './stores/useKnirvana';
+import { useKnirvarena, isSimulatedAllowed, isRingSet, isRingCommitted, ringCount, RING_SIZE } from './stores/useKnirvarena';
 import { useAudio } from './stores/useAudio';
 import type { SabotageType } from '../../engine/Sabotage';
 import VerifierOverlay from './VerifierOverlay';
@@ -60,29 +60,29 @@ export default function GameUI() {
     lastEpochResult,
     saveProgress,
     startStraighteningSequence,
-  } = useKnirvana();
+  } = useKnirvarena();
 
   const stagedAgents = agents.filter(a => a.staged);
-  const isStraighteningAnchors = useKnirvana(s => s.isStraighteningAnchors);
+  const isStraighteningAnchors = useKnirvarena(s => s.isStraighteningAnchors);
 
-  const errorNodes = useKnirvana(s => s.errorNodes);
-  const isAnalyzing = useKnirvana(s => s.isAnalyzing);
-  const setAnalyzing = useKnirvana(s => s.setAnalyzing);
-  const isSculpting = useKnirvana(s => s.isSculpting);
-  const setSculpting = useKnirvana(s => s.setSculpting);
-  const rewardAnchors = useKnirvana(s => s.rewardAnchors);
-  const selectedRewardAnchor = useKnirvana(s => s.selectedRewardAnchor);
-  const showAnchorConfigModal = useKnirvana(s => s.showAnchorConfigModal);
-  const updateRewardAnchor = useKnirvana(s => s.updateRewardAnchor);
-  const removeRewardAnchor = useKnirvana(s => s.removeRewardAnchor);
-  const showAgentManagementModal = useKnirvana(s => s.showAgentManagementModal);
-  const setShowAgentManagementModal = useKnirvana(s => s.setShowAgentManagementModal);
+  const errorNodes = useKnirvarena(s => s.errorNodes);
+  const isAnalyzing = useKnirvarena(s => s.isAnalyzing);
+  const setAnalyzing = useKnirvarena(s => s.setAnalyzing);
+  const isSculpting = useKnirvarena(s => s.isSculpting);
+  const setSculpting = useKnirvarena(s => s.setSculpting);
+  const rewardAnchors = useKnirvarena(s => s.rewardAnchors);
+  const selectedRewardAnchor = useKnirvarena(s => s.selectedRewardAnchor);
+  const showAnchorConfigModal = useKnirvarena(s => s.showAnchorConfigModal);
+  const updateRewardAnchor = useKnirvarena(s => s.updateRewardAnchor);
+  const removeRewardAnchor = useKnirvarena(s => s.removeRewardAnchor);
+  const showAgentManagementModal = useKnirvarena(s => s.showAgentManagementModal);
+  const setShowAgentManagementModal = useKnirvarena(s => s.setShowAgentManagementModal);
 
-  const commitSetAnchors = useKnirvana(s => s.commitSetAnchors);
-  const setAllStraightenedAnchors = useKnirvana(s => s.setAllStraightenedAnchors);
-  const toasts = useKnirvana(s => s.toasts);
-  const pushToast = useKnirvana(s => s.pushToast);
-  const openDVEWorkspace = useKnirvana(s => s.openDVEWorkspace);
+  const commitSetAnchors = useKnirvarena(s => s.commitSetAnchors);
+  const setAllStraightenedAnchors = useKnirvarena(s => s.setAllStraightenedAnchors);
+  const toasts = useKnirvarena(s => s.toasts);
+  const pushToast = useKnirvarena(s => s.pushToast);
+  const openDVEWorkspace = useKnirvarena(s => s.openDVEWorkspace);
 
   const { isMuted, toggleMute, playSfx } = useAudio();
   const [isEpochRunning, setIsEpochRunning] = useState(false);
@@ -227,7 +227,7 @@ export default function GameUI() {
                   <button
                     onClick={() => {
                       if (selectedAgent) {
-                        useKnirvana.getState().stageAgent(selectedAgent);
+                        useKnirvarena.getState().stageAgent(selectedAgent);
                       }
                     }}
                     className="mt-2 w-full bg-orange-700 hover:bg-orange-600 text-white px-2 py-1 rounded text-xs pointer-events-auto transition-colors"
@@ -394,7 +394,7 @@ export default function GameUI() {
                     <button
                       onClick={() => {
                         // Request App to open the existing Agent Management modal
-                        useKnirvana.getState().setShowAgentManagementModal(true);
+                        useKnirvarena.getState().setShowAgentManagementModal(true);
                       }}
                       className="bg-purple-700 hover:bg-purple-600 text-white px-2 py-1 rounded text-xs pointer-events-auto transition-colors"
                     >
@@ -552,7 +552,7 @@ export default function GameUI() {
           <button
             onClick={() => {
               if (selectedRewardAnchor) {
-                useKnirvana.getState().setShowAnchorConfigModal(true);
+                useKnirvarena.getState().setShowAnchorConfigModal(true);
               }
             }}
             disabled={!selectedRewardAnchor}
@@ -675,7 +675,7 @@ export default function GameUI() {
              <VerifierOverlay
               anchor={anchor}
               onClose={() => {
-                useKnirvana.getState().setShowAnchorConfigModal(false);
+                useKnirvarena.getState().setShowAnchorConfigModal(false);
               }}
               updateRewardAnchor={updateRewardAnchor}
               removeRewardAnchor={removeRewardAnchor}

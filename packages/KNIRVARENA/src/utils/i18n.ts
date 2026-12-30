@@ -64,8 +64,8 @@ export const translations: Record<SupportedLanguage, Record<string, string>> = {
     'status.success': 'Success',
     'status.complete': 'Complete',
     
-    // KNIRVANA Game
-    'game.title': 'KNIRVANA Graph',
+    // KNIRVARENA Game
+    'game.title': 'KNIRVARENA Graph',
     'game.start': 'Start Game',
     'game.pause': 'Pause Game',
     'game.nrv.balance': 'NRV Balance',
@@ -153,8 +153,8 @@ export const translations: Record<SupportedLanguage, Record<string, string>> = {
     'status.success': 'Éxito',
     'status.complete': 'Completo',
     
-    // KNIRVANA Game
-    'game.title': 'Gráfico KNIRVANA',
+    // KNIRVARENA Game
+    'game.title': 'Gráfico KNIRVARENA',
     'game.start': 'Iniciar Juego',
     'game.pause': 'Pausar Juego',
     'game.nrv.balance': 'Balance NRV',

@@ -111,8 +111,8 @@ test_cloudflare_endpoints() {
         "KNIRVNEXUS_DVE:https://nexus-dve-testnet.knirv.com:/health"
         "KNIRVORACLE:https://oracle-testnet.knirv.com:/health"
         "KNIRVROUTER:https://router-testnet.knirv.com:/health"
-        "KNIRVANA:https://knirvana-api-testnet.knirv.com:/health"
-        "KNIRVANA_GRAPH:https://interactive-graph-testnet.knirv.com:/"
+        "KNIRVARENA:https://knirvarena-api-testnet.knirv.com:/health"
+        "KNIRVARENA_GRAPH:https://interactive-graph-testnet.knirv.com:/"
         "KNIRVANALYTICS:https://analytics-testnet.knirv.com:/health"
     )
 

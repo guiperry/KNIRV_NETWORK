@@ -2,7 +2,7 @@ import React from 'react';
 import { Wallet, ArrowUpRight, ArrowDownLeft, Zap, TrendingUp, Copy, Shield, QrCode, X, CheckCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useState, useEffect } from 'react';
-import { useKnirvana } from '../components/game/stores/useKnirvana';
+import { useKnirvarena } from '../components/game/stores/useKnirvarena';
 import { SlidingPanel } from '@components/SlidingPanel';
 import { NetworkStatus } from '@components/NetworkStatus';
 import { AgentManager } from '@components/AgentManager';
@@ -90,7 +90,7 @@ export default function WalletPage() {
 
   const [currentNRVs] = useState([]);
   const [selectedNRV] = useState(null);
-  const nrnBalance = useKnirvana(s => s.nrnBalance);
+  const nrnBalance = useKnirvarena(s => s.nrnBalance);
 
   const walletData = {
     usdValue: 312.75,

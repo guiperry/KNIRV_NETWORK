@@ -2,7 +2,7 @@ import { useRef, useEffect, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useKeyboardControls } from "@react-three/drei";
 import * as THREE from "three";
-import { useKnirvana } from "./stores/useKnirvana";
+import { useKnirvarena } from "./stores/useKnirvarena";
 
 export default function CameraController() {
   const { camera, gl } = useThree();
@@ -10,7 +10,7 @@ export default function CameraController() {
   const cameraPositionRef = useRef(new THREE.Vector3(15, 20, 15));
 
   const [, get] = useKeyboardControls();
-  const { selectedAgent, agents, selectedErrorNode, errorNodes, isAnalyzing } = useKnirvana();
+  const { selectedAgent, agents, selectedErrorNode, errorNodes, isAnalyzing } = useKnirvarena();
 
   // Mouse/pointer control state
   const [isPointerDown, setIsPointerDown] = useState(false);
@@ -95,7 +95,7 @@ export default function CameraController() {
           }
         } else if (!isDragging && isAnalyzing) {
           // Single click on canvas background while analyzing - deselect anchor
-          useKnirvana.getState().selectRewardAnchor(null);
+          useKnirvarena.getState().selectRewardAnchor(null);
         }
 
         setLastClickTime(currentTime);
@@ -268,7 +268,7 @@ export default function CameraController() {
       const nextIndex = (currentIndex + 1) % errorNodes.length;
       if (errorNodes.length > 0) {
         const nextNode = errorNodes[nextIndex];
-        useKnirvana.getState().selectErrorNode(nextNode.id);
+        useKnirvarena.getState().selectErrorNode(nextNode.id);
         if (!isAnalyzing) setUserControlled(false); // Allow auto-focus to work only when not analyzing
       }
     }
@@ -277,7 +277,7 @@ export default function CameraController() {
       const prevIndex = currentIndex <= 0 ? errorNodes.length - 1 : currentIndex - 1;
       if (errorNodes.length > 0) {
         const prevNode = errorNodes[prevIndex];
-        useKnirvana.getState().selectErrorNode(prevNode.id);
+        useKnirvarena.getState().selectErrorNode(prevNode.id);
         if (!isAnalyzing) setUserControlled(false); // Allow auto-focus to work only when not analyzing
       }
     }

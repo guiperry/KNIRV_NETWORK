@@ -12,8 +12,8 @@ endpoints:
   KNIRVNEXUS_API: "https://nexus.knirv.com"
   KNIRVORACLE_API: "https://oracle.knirv.com"
   KNIRVROUTER_API: "https://router.knirv.com"
-  KNIRVANA_API: "https://knirvana-api.knirv.com"
-  KNIRVANA_INTERACTIVE_GRAPH: "https://knirvana.knirv.com"
+  KNIRVARENA_API: "https://knirvarena-api.knirv.com"
+  KNIRVARENA_INTERACTIVE_GRAPH: "https://knirvarena.knirv.com"
 
 # Production Configuration
 config:

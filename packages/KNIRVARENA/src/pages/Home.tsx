@@ -8,7 +8,7 @@ import AnalyticsDashboard from '../components/AnalyticsDashboard';
 import TaskScheduler from '../components/TaskScheduler';
 import UDCManager from '../components/UDCManager';
 import PerformanceMonitor from '../components/PerformanceMonitor';
-import KNIRVANAGameVisualization from '../components/KNIRVANAGameVisualization';
+import KNIRVARENAGameVisualization from '../components/KNIRVARENAGameVisualization';
 import { desktopConnection } from '../services/DesktopConnection';
 import { agentManagementService } from '../services/AgentManagementService';
 import { ChatBrainProvider, useChatBrain } from '../contexts/ChatBrainContext';
@@ -275,7 +275,7 @@ export default function Home() {
   const [showTaskScheduler, setShowTaskScheduler] = useState(false);
   const [showUDCManager, setShowUDCManager] = useState(false);
   const [showPerformanceMonitor, setShowPerformanceMonitor] = useState(false);
-  const [showKNIRVANAGame, setShowKNIRVANAGame] = useState(false);
+  const [showKNIRVARENAGame, setShowKNIRVARENAGame] = useState(false);
 
   useEffect(() => {
     desktopConnection.setConnectionChangeHandler(setConnectionStatus);
@@ -308,8 +308,8 @@ export default function Home() {
     setShowUDCManager(true);
   };
 
-  const handleKNIRVANAGame = () => {
-    setShowKNIRVANAGame(true);
+  const handleKNIRVARENAGame = () => {
+    setShowKNIRVARENAGame(true);
   };
 
   const agents = [
@@ -504,9 +504,9 @@ export default function Home() {
               />
               <ActionButton
                 icon={Eye}
-                title="KNIRVANA Graph"
+                title="KNIRVARENA Graph"
                 description="Game mechanics visualization"
-                onClick={handleKNIRVANAGame}
+                onClick={handleKNIRVARENAGame}
               />
             </div>
           </div>
@@ -564,15 +564,15 @@ export default function Home() {
           onClose={() => setShowPerformanceMonitor(false)}
         />
 
-        {/* KNIRVANA Game Visualization Modal */}
-        <div className={`fixed inset-0 z-50 ${showKNIRVANAGame ? 'block' : 'hidden'}`}>
-          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setShowKNIRVANAGame(false)} />
+        {/* KNIRVARENA Game Visualization Modal */}
+        <div className={`fixed inset-0 z-50 ${showKNIRVARENAGame ? 'block' : 'hidden'}`}>
+          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setShowKNIRVARENAGame(false)} />
           <div className="absolute inset-4 max-w-6xl mx-auto">
             <div className="bg-slate-900/95 backdrop-blur-xl rounded-xl overflow-hidden shadow-2xl">
               <div className="flex justify-between items-center p-4 border-b border-slate-700">
-                <h2 className="text-xl font-semibold text-white">KNIRVANA Game Bridge</h2>
+                <h2 className="text-xl font-semibold text-white">KNIRVARENA Game Bridge</h2>
                 <button
-                  onClick={() => setShowKNIRVANAGame(false)}
+                  onClick={() => setShowKNIRVARENAGame(false)}
                   className="text-slate-400 hover:text-white transition-colors"
                 >
                   <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -581,7 +581,7 @@ export default function Home() {
                 </button>
               </div>
               <div className="max-h-[80vh] overflow-y-auto p-4">
-                <KNIRVANAGameVisualization />
+                <KNIRVARENAGameVisualization />
               </div>
             </div>
           </div>

@@ -286,7 +286,7 @@ ERGO/
 │   │   └── ...
 │   ├── services/            # Business logic services
 │   │   ├── ApiKeyService.ts
-│   │   ├── KnirvanaBridgeService.ts
+│   │   ├── KnirvarenaBridgeService.ts
 │   │   ├── knirvGraphService.ts    # KNIRVGRAPH integration
 │   │   ├── llmProviderService.ts   # Multi-LLM support
 │   │   ├── chatBrainService.ts     # Chat-Brain logic

@@ -1,4 +1,4 @@
-import { ErrorNode, SkillNode, IdeaNode, PropertyNode, Agent } from '../components/game/stores/useKnirvana';
+import { ErrorNode, SkillNode, IdeaNode, PropertyNode, Agent } from '../components/game/stores/useKnirvarena';
 
 export interface GameState {
     // Game state

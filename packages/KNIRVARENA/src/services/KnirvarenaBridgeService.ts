@@ -1,6 +1,6 @@
 /**
- * KNIRVANA Bridge Service
- * Bridges KNIRVARENA personal graphs with KNIRVANA collective graph mechanics
+ * KNIRVARENA Bridge Service
+ * Bridges KNIRVARENA personal graphs with KNIRVARENA collective graph mechanics
  * Provides game-like interactions and agent deployment visualization
  */
 
@@ -36,8 +36,8 @@ interface CollectiveInsight {
   timestamp: number;
 }
 
-// Re-export types from KNIRVANA concepts but adapted for KNIRVARENA
-export interface KnirvanaErrorNode {
+// Re-export types from KNIRVARENA concepts but adapted for KNIRVARENA
+export interface KnirvarenaErrorNode {
   id: string;
   position: { x: number; y: number; z: number };
   type: string;
@@ -51,7 +51,7 @@ export interface KnirvanaErrorNode {
   timestamp: number;
 }
 
-export interface KnirvanaSkillNode {
+export interface KnirvarenaSkillNode {
   id: string;
   position: { x: number; y: number; z: number };
   name: string;
@@ -62,7 +62,7 @@ export interface KnirvanaSkillNode {
   description: string;
 }
 
-export interface KnirvanaAgent {
+export interface KnirvarenaAgent {
   id: string;
   position: { x: number; y: number; z: number };
   target: string | null;
@@ -79,14 +79,14 @@ interface GameState {
   nrnBalance: number;
   skillsLearned: number;
   errorsResolved: number;
-  errorNodes: KnirvanaErrorNode[];
-  skillNodes: KnirvanaSkillNode[];
-  agents: KnirvanaAgent[];
+  errorNodes: KnirvarenaErrorNode[];
+  skillNodes: KnirvarenaSkillNode[];
+  agents: KnirvarenaAgent[];
   selectedErrorNode: string | null;
   selectedAgent: string | null;
 }
 
-export class KnirvanaBridgeService {
+export class KnirvarenaBridgeService {
   private gameState: GameState;
   private isInitialized = false;
   private personalGraph: PersonalGraph | null = null;
@@ -118,33 +118,33 @@ export class KnirvanaBridgeService {
       // Load or create personal graph
       this.personalGraph = await personalKNIRVGRAPHService.loadPersonalGraph('current_user');
 
-      // Sync graph nodes to KNIRVANA game state
+      // Sync graph nodes to KNIRVARENA game state
       await this.syncPersonalGraphToGame();
 
       // Initialize basic agents
       await this.initializeAgents();
 
       this.isInitialized = true;
-      console.log('KNIRVANA Bridge service initialized');
+      console.log('KNIRVARENA Bridge service initialized');
     } catch (error) {
-      console.error('Failed to initialize KNIRVANA Bridge:', error);
+      console.error('Failed to initialize KNIRVARENA Bridge:', error);
     }
   }
 
   private async syncPersonalGraphToGame(): Promise<void> {
     if (!this.personalGraph) return;
 
-    // Convert personal graph nodes to KNIRVANA format
+    // Convert personal graph nodes to KNIRVARENA format
     this.gameState.errorNodes = this.personalGraph.nodes
       .filter(node => node.type === 'error')
-      .map(node => this.convertToKnirvanaErrorNode(node));
+      .map(node => this.convertToKnirvarenaErrorNode(node));
 
     this.gameState.skillNodes = this.personalGraph.nodes
       .filter(node => node.type === 'skill')
-      .map(node => this.convertToKnirvanaSkillNode(node));
+      .map(node => this.convertToKnirvarenaSkillNode(node));
   }
 
-  private convertToKnirvanaErrorNode(node: GraphNode): KnirvanaErrorNode {
+  private convertToKnirvarenaErrorNode(node: GraphNode): KnirvarenaErrorNode {
     // Type guard to ensure we have error node data
     if (node.type !== 'error') {
       throw new Error(`Expected error node, got ${node.type}`);
@@ -165,7 +165,7 @@ export class KnirvanaBridgeService {
     };
   }
 
-  private convertToKnirvanaSkillNode(node: GraphNode): KnirvanaSkillNode {
+  private convertToKnirvarenaSkillNode(node: GraphNode): KnirvarenaSkillNode {
     // Type guard to ensure we have skill node data
     if (node.type !== 'skill') {
       throw new Error(`Expected skill node, got ${node.type}`);
@@ -186,7 +186,7 @@ export class KnirvanaBridgeService {
 
   private async initializeAgents(): Promise<void> {
     // Create initial agents based on available skills
-    const analyzerAgent: KnirvanaAgent = {
+    const analyzerAgent: KnirvarenaAgent = {
       id: `agent_analyzer_${Date.now()}`,
       position: { x: 0, y: 1, z: 0 },
       target: null,
@@ -197,7 +197,7 @@ export class KnirvanaBridgeService {
       capabilities: ['error_analysis', 'pattern_recognition']
     };
 
-    const optimizerAgent: KnirvanaAgent = {
+    const optimizerAgent: KnirvarenaAgent = {
       id: `agent_optimizer_${Date.now()}`,
       position: { x: 5, y: 1, z: 5 },
       target: null,
@@ -213,14 +213,14 @@ export class KnirvanaBridgeService {
 
   // Game Control Methods
   startGame(): void {
-    console.log('Starting KNIRVANA game session');
+    console.log('Starting KNIRVARENA game session');
     this.gameState.gamePhase = 'playing';
     this.startGameLoop();
     this.demonstrateFlatBuffers();
   }
 
   pauseGame(): void {
-    console.log('Pausing KNIRVANA game session');
+    console.log('Pausing KNIRVARENA game session');
     this.gameState.gamePhase = 'paused';
     this.stopGameLoop();
   }
@@ -389,7 +389,7 @@ export class KnirvanaBridgeService {
       return false;
     }
 
-    const newAgent: KnirvanaAgent = {
+    const newAgent: KnirvarenaAgent = {
       id: `agent_${type.toLowerCase()}_${Date.now()}`,
       position: {
         x: (Math.random() - 0.5) * 10,
@@ -442,23 +442,23 @@ export class KnirvanaBridgeService {
   }
 
   // Sync Methods to Personal Graph
-  private async syncErrorNodeToPersonalGraph(knirvanaNode: KnirvanaErrorNode): Promise<void> {
+  private async syncErrorNodeToPersonalGraph(knirvarenaNode: KnirvarenaErrorNode): Promise<void> {
     if (!this.personalGraph) return;
 
-    const existingNode = this.personalGraph.nodes.find(n => n.id === knirvanaNode.id);
+    const existingNode = this.personalGraph.nodes.find(n => n.id === knirvarenaNode.id);
     if (existingNode && 'errorType' in existingNode.data) {
       // Update the error node data with the current game state
       const updatedData = {
         ...existingNode.data,
-        progress: knirvanaNode.progress,
-        isBeingSolved: knirvanaNode.isBeingSolved,
-        solverAgent: knirvanaNode.solverAgent
+        progress: knirvarenaNode.progress,
+        isBeingSolved: knirvarenaNode.isBeingSolved,
+        solverAgent: knirvarenaNode.solverAgent
       };
       existingNode.data = updatedData;
     }
   }
 
-  private async syncAgentToPersonalGraph(agent: KnirvanaAgent): Promise<void> {
+  private async syncAgentToPersonalGraph(agent: KnirvarenaAgent): Promise<void> {
     await personalKNIRVGRAPHService.addSkillNode({
       skillId: agent.id,
       skillName: `${agent.type} Agent`,
@@ -470,9 +470,9 @@ export class KnirvanaBridgeService {
 
   // Collective Graph Integration
   async mergeToCollectiveNetwork(_collectiveGraph: Record<string, unknown>): Promise<void> {
-    console.log('Merging personal graph to collective KNIRVANA network');
+    console.log('Merging personal graph to collective KNIRVARENA network');
 
-    // This would connect to KNIRVANA collective graph API
+    // This would connect to KNIRVARENA collective graph API
     // For now, simulate the merge
     if (this.personalGraph) {
       // Add collective insights as new nodes
@@ -493,7 +493,7 @@ export class KnirvanaBridgeService {
   }
 
   private async generateCollectiveInsights(): Promise<CollectiveInsight[]> {
-    // Simulate collective insights from KNIRVANA network
+    // Simulate collective insights from KNIRVARENA network
     return [
       {
         id: 'advanced_error_patterns',
@@ -531,4 +531,4 @@ export class KnirvanaBridgeService {
 }
 
 // Export singleton instance
-export const knirvanaBridgeService = new KnirvanaBridgeService();
+export const knirvarenaBridgeService = new KnirvarenaBridgeService();

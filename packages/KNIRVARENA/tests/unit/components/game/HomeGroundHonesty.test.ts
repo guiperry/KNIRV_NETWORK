@@ -5,14 +5,14 @@
  * (so the guard is a real check, not a stub).
  * Limit: the store itself still imports engine modules at top level (split is AT2.1).
  */
-import { useKnirvana } from '../../../../src/components/game/stores/useKnirvana';
+import { useKnirvarena } from '../../../../src/components/game/stores/useKnirvarena';
 import { SabotageEngine, SabotageType } from '../../../../src/engine/Sabotage';
 import { TrainingManager } from '../../../../src/engine/TrainingManager';
 
 const AGENT = { id: 'agent-1', name: 'Agent One' } as any;
 
 function seed(ground: 'home' | 'public') {
-  useKnirvana.setState({
+  useKnirvarena.setState({
     ground,
     gamePhase: 'playing',
     epochNumber: 3,
@@ -35,22 +35,22 @@ describe('T4: simulated actions, behaviour on each ground', () => {
   });
 
   afterEach(() => {
-    useKnirvana.setState({ ground: 'public' });
+    useKnirvarena.setState({ ground: 'public' });
     jest.restoreAllMocks();
   });
 
   it('Home: runEpoch, applySabotage, startTraining, distillTrajectory, hardenAgent change nothing and call no engine', async () => {
     seed('home');
-    const before = useKnirvana.getState();
+    const before = useKnirvarena.getState();
     const agentsBefore = before.agents;
 
-    await useKnirvana.getState().runEpoch();
-    useKnirvana.getState().applySabotage('agent-1', SabotageType.NOISE_INJECTION, 2);
-    useKnirvana.getState().startTraining('agent-1');
-    useKnirvana.getState().distillTrajectory('agent-1');
-    useKnirvana.getState().hardenAgent('agent-1');
+    await useKnirvarena.getState().runEpoch();
+    useKnirvarena.getState().applySabotage('agent-1', SabotageType.NOISE_INJECTION, 2);
+    useKnirvarena.getState().startTraining('agent-1');
+    useKnirvarena.getState().distillTrajectory('agent-1');
+    useKnirvarena.getState().hardenAgent('agent-1');
 
-    const after = useKnirvana.getState();
+    const after = useKnirvarena.getState();
     expect(after.epochNumber).toBe(3);
     expect(after.nrnBalance).toBe(100);
     expect(after.gamePhase).toBe('playing');
@@ -63,31 +63,31 @@ describe('T4: simulated actions, behaviour on each ground', () => {
 
   it('Public: runEpoch advances the epoch (guard is not a stub)', async () => {
     seed('public');
-    await useKnirvana.getState().runEpoch();
-    expect(useKnirvana.getState().epochNumber).toBe(4);
+    await useKnirvarena.getState().runEpoch();
+    expect(useKnirvarena.getState().epochNumber).toBe(4);
   });
 
   it('Public: applySabotage calls the engine', () => {
     seed('public');
-    useKnirvana.getState().applySabotage('agent-1', SabotageType.NOISE_INJECTION, 2);
+    useKnirvarena.getState().applySabotage('agent-1', SabotageType.NOISE_INJECTION, 2);
     expect(applySpy).toHaveBeenCalledTimes(1);
   });
 
   it('Public: startTraining moves to training phase', () => {
     seed('public');
-    useKnirvana.getState().startTraining('agent-1');
-    expect(useKnirvana.getState().gamePhase).toBe('training');
+    useKnirvarena.getState().startTraining('agent-1');
+    expect(useKnirvarena.getState().gamePhase).toBe('training');
   });
 
   it('Public: distillTrajectory logs the distillation', () => {
     seed('public');
-    useKnirvana.getState().distillTrajectory('agent-1');
+    useKnirvarena.getState().distillTrajectory('agent-1');
     expect(logSpy.mock.calls.some(c => String(c[0]).includes('Distilling trajectory'))).toBe(true);
   });
 
   it('Public: hardenAgent calls the trainer', () => {
     seed('public');
-    useKnirvana.getState().hardenAgent('agent-1');
+    useKnirvarena.getState().hardenAgent('agent-1');
     expect(hardenSpy).toHaveBeenCalledTimes(1);
   });
 });

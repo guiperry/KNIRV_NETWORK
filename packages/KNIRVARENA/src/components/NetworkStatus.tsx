@@ -31,7 +31,7 @@ export const NetworkStatus: React.FC<NetworkStatusProps> = ({ connections }) => 
     knirvChain: 'KNIRV-CHAIN',
     knirvGraph: 'KNIRV-GRAPH',
     knirvWallet: 'KNIRV-WALLET',
-    knirvana: 'KNIRVANA',
+    knirvarena: 'KNIRVARENA',
     knirvServer: 'KNIRV-SERVER'
   };
 

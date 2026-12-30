@@ -1,7 +1,7 @@
 import { useRef, useMemo } from "react";
 import { useFrame, ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
-import { useKnirvana, getCommittedRingNodes } from "./stores/useKnirvana";
+import { useKnirvarena, getCommittedRingNodes } from "./stores/useKnirvarena";
 import {
   GRID_SINK_DEPTH,
   GRID_SINK_RADIUS,
@@ -47,8 +47,8 @@ export default function ArenaGrid({ floorColor, gridColor, floorOpacity, gridOpa
   // id → animated depth; survives across renders for smooth transitions
   const depthsRef = useRef<Map<string, { x: number; z: number; depth: number }>>(new Map());
 
-  const errorNodes = useKnirvana(s => s.errorNodes);
-  const rewardAnchors = useKnirvana(s => s.rewardAnchors);
+  const errorNodes = useKnirvarena(s => s.errorNodes);
+  const rewardAnchors = useKnirvarena(s => s.rewardAnchors);
 
   const sunkTargets = useMemo(
     () => getCommittedRingNodes(errorNodes, rewardAnchors)

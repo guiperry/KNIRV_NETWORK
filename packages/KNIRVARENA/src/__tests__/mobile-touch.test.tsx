@@ -43,8 +43,8 @@ if (typeof TouchEvent === 'undefined') {
 }
 
 // Mock components and services
-jest.mock('../services/KnirvanaBridgeService', () => ({
-  knirvanaBridgeService: {
+jest.mock('../services/KnirvarenaBridgeService', () => ({
+  knirvarenaBridgeService: {
     initialize: jest.fn(),
     startGame: jest.fn(),
     pauseGame: jest.fn(),
@@ -67,7 +67,7 @@ jest.mock('../services/DesktopConnection', () => ({
   },
 }));
 
-import KNIRVANAGameVisualization from '../components/KNIRVANAGameVisualization';
+import KNIRVARENAGameVisualization from '../components/KNIRVARENAGameVisualization';
 
 // Helper function to create touch points
 const createTouch = (x: number, y: number, identifier = 1): Touch => {
@@ -230,7 +230,7 @@ describe('Mobile Touch Interactions', () => {
     test('should support touch-based camera controls', async () => {
       const { container } = render(
         <div style={{ width: 800, height: 600 }}>
-          <KNIRVANAGameVisualization />
+          <KNIRVARENAGameVisualization />
         </div>
       );
 

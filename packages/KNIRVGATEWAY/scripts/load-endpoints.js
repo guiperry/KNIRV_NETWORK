@@ -31,8 +31,8 @@ const DEFAULT_ENDPOINTS = {
   KNIRVNEXUS_API: 'http://localhost:8082',
   KNIRVORACLE_API: 'http://localhost:1317',
   KNIRVROUTER_API: 'http://localhost:8086',
-  KNIRVANA_API: 'http://localhost:3000',
-  KNIRVANA_INTERACTIVE_GRAPH: 'http://localhost:3000'
+  KNIRVARENA_API: 'http://localhost:3000',
+  KNIRVARENA_INTERACTIVE_GRAPH: 'http://localhost:3000'
 };
 
 function loadEndpoints(environment = 'development') {
@@ -127,11 +127,11 @@ window.KNIRV_CONFIG = {
     nexus: '${endpoints.KNIRVNEXUS_API}',
     oracle: '${endpoints.KNIRVORACLE_API}',
     router: '${endpoints.KNIRVROUTER_API}',
-    knirvana: '${endpoints.KNIRVANA_API}'
+    knirvarena: '${endpoints.KNIRVARENA_API}'
   },
   features: {
     interactiveGraph: true,
-    interactiveGraphUrl: '${endpoints.KNIRVANA_INTERACTIVE_GRAPH}',
+    interactiveGraphUrl: '${endpoints.KNIRVARENA_INTERACTIVE_GRAPH}',
     testnetMode: ${config.TESTNET_MODE},
     debugMode: ${config.DEBUG_MODE}
   }

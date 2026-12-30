@@ -1,5 +1,5 @@
 /**
- * GameLLMService — powers the KNIRVANA tournament loop.
+ * GameLLMService — powers the KNIRVARENA tournament loop.
  *
  * Two operations:
  *   propose(challenge, persona)  → agent proposes a solution

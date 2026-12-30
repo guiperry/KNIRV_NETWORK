@@ -2,11 +2,11 @@ import { Canvas } from "@react-three/fiber";
 import { Suspense } from "react";
 import GameScene from "./GameScene";
 import GameUI from "./GameUI";
-import { useKnirvana } from "./stores/useKnirvana";
+import { useKnirvarena } from "./stores/useKnirvarena";
 import { useThemeStore } from "../../stores/useThemeStore";
 
-export default function KnirvanaGame() {
-  const { gamePhase } = useKnirvana();
+export default function KnirvarenaGame() {
+  const { gamePhase } = useKnirvarena();
   const { themeMode } = useThemeStore();
 
   // Theme-aware background colors

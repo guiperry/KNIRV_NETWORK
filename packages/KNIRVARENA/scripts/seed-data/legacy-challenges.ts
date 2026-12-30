@@ -1,5 +1,5 @@
 /**
- * Curated challenge dataset for KNIRVANA game.
+ * Curated challenge dataset for KNIRVARENA game.
  * Each challenge maps to an ErrorNode type and gives LLM agents
  * a real debugging problem to solve.
  */

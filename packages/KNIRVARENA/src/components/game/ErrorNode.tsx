@@ -2,7 +2,7 @@ import { useRef, useState, useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
 import { ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
-import { ErrorNode as ErrorNodeType, useKnirvana } from "./stores/useKnirvana";
+import { ErrorNode as ErrorNodeType, useKnirvarena } from "./stores/useKnirvarena";
 
 interface ErrorNodeProps {
   node: ErrorNodeType;
@@ -19,15 +19,15 @@ export default function ErrorNode({ node, isSelected, onSelect }: ErrorNodeProps
   const elevationRef = useRef(0);
   const [hoveredSpike, setHoveredSpike] = useState<number | null>(null);
 
-  const isAnalyzing = useKnirvana(state => state.isAnalyzing);
-  const isSculpting = useKnirvana(state => state.isSculpting);
-  const isNoiseInjecting = useKnirvana(state => state.isNoiseInjecting);
-  const addRewardAnchor = useKnirvana(state => state.addRewardAnchor);
-  const openDVEWorkspace = useKnirvana(state => state.openDVEWorkspace);
-  const setSculpting = useKnirvana(state => state.setSculpting);
-  const selectedErrorNode = useKnirvana(state => state.selectedErrorNode);
-  const errorNodes = useKnirvana(state => state.errorNodes);
-  const rewardAnchors = useKnirvana(state => state.rewardAnchors);
+  const isAnalyzing = useKnirvarena(state => state.isAnalyzing);
+  const isSculpting = useKnirvarena(state => state.isSculpting);
+  const isNoiseInjecting = useKnirvarena(state => state.isNoiseInjecting);
+  const addRewardAnchor = useKnirvarena(state => state.addRewardAnchor);
+  const openDVEWorkspace = useKnirvarena(state => state.openDVEWorkspace);
+  const setSculpting = useKnirvarena(state => state.setSculpting);
+  const selectedErrorNode = useKnirvarena(state => state.selectedErrorNode);
+  const errorNodes = useKnirvarena(state => state.errorNodes);
+  const rewardAnchors = useKnirvarena(state => state.rewardAnchors);
 
   // True once all 8 spike positions around this node have a committed anchor
   const hasCommittedRing = useMemo(() => {

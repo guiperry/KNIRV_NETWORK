@@ -7,7 +7,7 @@ import { AgentManager } from '../components/AgentManager';
 import { CognitiveShellInterface } from '../components/CognitiveShellInterface';
 import QRScanner from '../components/QRScanner';
 import { Agent } from '../types/common';
-import { useKnirvana } from '../components/game/stores/useKnirvana';
+import { useKnirvarena } from '../components/game/stores/useKnirvarena';
 import type { AgentPersona } from '../services/gameLLMService';
 
 // ── Category badge colours ────────────────────────────────────────────────
@@ -182,12 +182,12 @@ export default function Skills() {
   const navigate = useNavigate();
 
   // Pull persona state from game store (shared with tournament)
-  const personas = useKnirvana(s => s.personas);
-  const updatePersona = useKnirvana(s => s.updatePersona);
-  const addPersona = useKnirvana(s => s.addPersona);
-  const removePersona = useKnirvana(s => s.removePersona);
-  const usingMockLLM = useKnirvana(s => s.usingMockLLM);
-  const nrnBalance = useKnirvana(s => s.nrnBalance);
+  const personas = useKnirvarena(s => s.personas);
+  const updatePersona = useKnirvarena(s => s.updatePersona);
+  const addPersona = useKnirvarena(s => s.addPersona);
+  const removePersona = useKnirvarena(s => s.removePersona);
+  const usingMockLLM = useKnirvarena(s => s.usingMockLLM);
+  const nrnBalance = useKnirvarena(s => s.nrnBalance);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [activePanels, setActivePanels] = useState<string[]>([]);

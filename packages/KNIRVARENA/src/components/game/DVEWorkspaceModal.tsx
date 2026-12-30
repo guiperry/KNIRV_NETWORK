@@ -4,14 +4,14 @@ import {
   CircleDot, ChevronRight, Anchor, Database, Play,
 } from 'lucide-react';
 import {
-  useKnirvana,
+  useKnirvarena,
   getRingAnchors,
   ringCount,
   isRingSet,
   isRingCommitted,
   RING_SIZE,
   type RewardAnchor,
-} from './stores/useKnirvana';
+} from './stores/useKnirvarena';
 import { useAudio } from './stores/useAudio';
 import { actuarialSyndicateService, type BountyPosting } from '../../services/ActuarialSyndicateService';
 import { selectCuratedChallenge } from '../../services/actuarialChallenge';
@@ -50,8 +50,8 @@ const STAGE_DOT: Record<AnchorStage, string> = {
 // ── Validation node detail page ───────────────────────────────────────────
 
 function ValidationNodePage({ anchor, index }: { anchor: RewardAnchor; index: number }) {
-  const updateRewardAnchor = useKnirvana(s => s.updateRewardAnchor);
-  const removeRewardAnchor = useKnirvana(s => s.removeRewardAnchor);
+  const updateRewardAnchor = useKnirvarena(s => s.updateRewardAnchor);
+  const removeRewardAnchor = useKnirvarena(s => s.removeRewardAnchor);
   const [weights, setWeights] = useState(anchor.weights);
   const [constraints, setConstraints] = useState(anchor.constraints);
 
@@ -153,17 +153,17 @@ function ValidationNodePage({ anchor, index }: { anchor: RewardAnchor; index: nu
 // ── Main modal ────────────────────────────────────────────────────────────
 
 export default function DVEWorkspaceModal() {
-  const nodeId = useKnirvana(s => s.dveWorkspaceNodeId);
-  const errorNodes = useKnirvana(s => s.errorNodes);
-  const rewardAnchors = useKnirvana(s => s.rewardAnchors);
-  const agents = useKnirvana(s => s.agents);
-  const dveWorkspaces = useKnirvana(s => s.dveWorkspaces);
-  const closeDVEWorkspace = useKnirvana(s => s.closeDVEWorkspace);
-  const updateDVEWorkspace = useKnirvana(s => s.updateDVEWorkspace);
-  const setAllStraightenedAnchors = useKnirvana(s => s.setAllStraightenedAnchors);
-  const commitSetAnchors = useKnirvana(s => s.commitSetAnchors);
-  const deployAgent = useKnirvana(s => s.deployAgent);
-  const setAnalyzing = useKnirvana(s => s.setAnalyzing);
+  const nodeId = useKnirvarena(s => s.dveWorkspaceNodeId);
+  const errorNodes = useKnirvarena(s => s.errorNodes);
+  const rewardAnchors = useKnirvarena(s => s.rewardAnchors);
+  const agents = useKnirvarena(s => s.agents);
+  const dveWorkspaces = useKnirvarena(s => s.dveWorkspaces);
+  const closeDVEWorkspace = useKnirvarena(s => s.closeDVEWorkspace);
+  const updateDVEWorkspace = useKnirvarena(s => s.updateDVEWorkspace);
+  const setAllStraightenedAnchors = useKnirvarena(s => s.setAllStraightenedAnchors);
+  const commitSetAnchors = useKnirvarena(s => s.commitSetAnchors);
+  const deployAgent = useKnirvarena(s => s.deployAgent);
+  const setAnalyzing = useKnirvarena(s => s.setAnalyzing);
   const playSfx = useAudio(s => s.playSfx);
 
   const node = errorNodes.find(n => n.id === nodeId);

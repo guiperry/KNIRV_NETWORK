@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { Cpu, Zap, AlertTriangle, FileText, Lightbulb, Plus, Camera, Mic, Shield, Wallet, Eye, Lock, ShieldAlert, Brain } from 'lucide-react';
 import GameArena from './GameArena';
 import { useThemeStore } from '../stores/useThemeStore';
-import { useKnirvana } from './game/stores/useKnirvana';
+import { useKnirvarena } from './game/stores/useKnirvarena';
 
 interface KnirvShellProps {
   status: 'idle' | 'processing' | 'listening' | 'error';
@@ -39,8 +39,8 @@ export const KnirvShell: React.FC<KnirvShellProps> = ({
   const [isExpanded, setIsExpanded] = useState(false);
   const [isAdversarySolving, setIsAdversarySolving] = useState(false);
   const { themeMode, toggleTheme } = useThemeStore();
-  const isNoiseInjecting = useKnirvana(s => s.isNoiseInjecting);
-  const setNoiseInjecting = useKnirvana(s => s.setNoiseInjecting);
+  const isNoiseInjecting = useKnirvarena(s => s.isNoiseInjecting);
+  const setNoiseInjecting = useKnirvarena(s => s.setNoiseInjecting);
 
   useEffect(() => {
     const timer = setInterval(() => {

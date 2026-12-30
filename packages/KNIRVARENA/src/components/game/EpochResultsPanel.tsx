@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { X, Trophy, ChevronDown, ChevronUp, Zap, Clock, Code } from 'lucide-react';
-import type { EpochResult } from './stores/useKnirvana';
+import type { EpochResult } from './stores/useKnirvarena';
 
 interface EpochResultsPanelProps {
   result: EpochResult;

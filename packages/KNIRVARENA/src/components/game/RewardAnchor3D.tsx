@@ -1,7 +1,7 @@
 import { useRef, useMemo } from "react";
 import { useFrame, ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
-import { RewardAnchor, useKnirvana } from "./stores/useKnirvana";
+import { RewardAnchor, useKnirvarena } from "./stores/useKnirvarena";
 
 interface RewardAnchor3DProps {
   anchor: RewardAnchor;
@@ -20,11 +20,11 @@ export default function RewardAnchor3D({ anchor }: RewardAnchor3DProps) {
   const straightenProgressRef = useRef(0);
   const commitProgressRef = useRef(0);
 
-  const selectedRewardAnchor = useKnirvana(state => state.selectedRewardAnchor);
-  const selectRewardAnchor = useKnirvana(state => state.selectRewardAnchor);
-  const updateRewardAnchor = useKnirvana(state => state.updateRewardAnchor);
-  const isStraighteningAnchors = useKnirvana(state => state.isStraighteningAnchors);
-  const linkedNode = useKnirvana(state =>
+  const selectedRewardAnchor = useKnirvarena(state => state.selectedRewardAnchor);
+  const selectRewardAnchor = useKnirvarena(state => state.selectRewardAnchor);
+  const updateRewardAnchor = useKnirvarena(state => state.updateRewardAnchor);
+  const isStraighteningAnchors = useKnirvarena(state => state.isStraighteningAnchors);
+  const linkedNode = useKnirvarena(state =>
     anchor.linkedErrorNode ? state.errorNodes.find(n => n.id === anchor.linkedErrorNode) : null
   );
 

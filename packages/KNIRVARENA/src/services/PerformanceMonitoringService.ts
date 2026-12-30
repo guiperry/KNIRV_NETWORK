@@ -295,7 +295,7 @@ export class PerformanceMonitoringService {
     const monitorGameOps = () => {
       if (!this.isMonitoring) return;
 
-      // This would integrate with KnirvanaBridgeService
+      // This would integrate with KnirvarenaBridgeService
       try {
         const gameState = this.getGameState();
         if (gameState) {
@@ -418,7 +418,7 @@ export class PerformanceMonitoringService {
    * Get game state (would integrate with actual game service)
    */
   private getGameState(): { fps: number; activeAgents: number; memoryUsage: number; networkLatency: number; errorsSolved?: number } {
-    // This would integrate with KnirvanaBridgeService
+    // This would integrate with KnirvarenaBridgeService
     // For now, return mock data
     return {
       fps: 60,

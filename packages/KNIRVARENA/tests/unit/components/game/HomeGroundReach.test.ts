@@ -8,7 +8,7 @@
  * Walk: TypeScript AST, top-level import / re-export declarations only. Type-only
  * imports and dynamic import() calls are not edges (lazy loads on Public are allowed).
  *
- * Known limit (accepted, AT2.1): useKnirvana.tsx imports engine modules at top level,
+ * Known limit (accepted, AT2.1): useKnirvarena.tsx imports engine modules at top level,
  * so GameUI reaches them through the store. This test therefore asserts that GameUI
  * adds NO simulated module beyond the store's set, and that the walker is not vacuous.
  */
@@ -19,7 +19,7 @@ import * as ts from 'typescript';
 
 const SRC = path.resolve(__dirname, '../../../../src');
 const GAME_UI = path.join(SRC, 'components/game/GameUI.tsx');
-const STORE = path.join(SRC, 'components/game/stores/useKnirvana.tsx');
+const STORE = path.join(SRC, 'components/game/stores/useKnirvarena.tsx');
 const SIMULATED = /[\\/]engine[\\/]|[\\/]networking[\\/]LoraxClient\.tsx?$/;
 
 function resolveRel(fromFile: string, spec: string): string | null {

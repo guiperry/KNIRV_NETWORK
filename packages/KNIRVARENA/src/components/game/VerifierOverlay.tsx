@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import './VerifierOverlay.css';
-import { RewardAnchor, useKnirvana } from './stores/useKnirvana';
+import { RewardAnchor, useKnirvarena } from './stores/useKnirvarena';
 
 interface VerifierOverlayProps {
   anchor: RewardAnchor;
@@ -94,7 +94,7 @@ export default function VerifierOverlay({ anchor, onClose, updateRewardAnchor, r
   const [copiedTemplate, setCopiedTemplate] = useState(false);
   const [activeTab, setActiveTab] = useState<'config' | 'dataset'>('config');
 
-  const linkedNode = useKnirvana(s =>
+  const linkedNode = useKnirvarena(s =>
     anchor.linkedErrorNode ? s.errorNodes.find(n => n.id === anchor.linkedErrorNode) : null
   );
 

@@ -120,7 +120,7 @@ const NetworkSelector: React.FC<NetworkSelectorProps> = ({
       'KNIRVCHAIN_API',
       'KNIRVGRAPH_API',
       'KNIRVSERVER_API',
-      'KNIRVANA_API'
+      'KNIRVARENA_API'
     ];
 
     const connections: Record<string, ServiceConnection> = {};
